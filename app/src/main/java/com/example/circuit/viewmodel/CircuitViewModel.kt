@@ -1,0 +1,475 @@
+package com.example.circuit.viewmodel
+
+import androidx.compose.ui.geometry.Offset
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.circuit.engine.CircuitSimulator
+import com.example.circuit.engine.WireValidationResult
+import com.example.circuit.model.CircuitComponent
+import com.example.circuit.model.ComponentCategory
+import com.example.circuit.model.ComponentConfig
+import com.example.circuit.model.ComponentType
+import com.example.circuit.model.NodeRef
+import com.example.circuit.model.PendingBuildPlacement
+import com.example.circuit.model.ToolMode
+import com.example.circuit.model.Wire
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class CircuitUiState(
+  val components: List<CircuitComponent> = emptyList(),
+  val wires: List<Wire> = emptyList(),
+  val activeTool: ToolMode = ToolMode.INTERACT,
+  val activeCategory: ComponentCategory = ComponentCategory.DISPLAYS,
+  val selectedBuildType: ComponentType = ComponentType.SCREEN,
+  val pendingPlacement: PendingBuildPlacement? = null,
+  val selectedComponentId: String? = null,
+  val selectedWireOrigin: NodeRef? = null,
+  val statusHint: String? = null,
+  val statusHintIsError: Boolean = false,
+  val cameraOffset: Offset = Offset.Zero,
+  val zoom: Float = 1f,
+) {
+  val selectedComponent: CircuitComponent?
+    get() = components.find { it.id == selectedComponentId }
+}
+
+class CircuitViewModel : ViewModel() {
+
+  private val _uiState = MutableStateFlow(CircuitUiState())
+  val uiState: StateFlow<CircuitUiState> = _uiState.asStateFlow()
+
+  init {
+    viewModelScope.launch {
+      while (isActive) {
+        delay(50L)
+        tickSimulation()
+      }
+    }
+  }
+
+  private fun tickSimulation() {
+    val now = System.currentTimeMillis()
+    _uiState.update { state ->
+      val updated = CircuitSimulator.step(state.components, state.wires, now)
+      if (updated == state.components) state else state.copy(components = updated)
+    }
+  }
+
+  fun selectTool(tool: ToolMode) {
+    _uiState.update { state ->
+      val nextTool = if (state.activeTool == tool) ToolMode.INTERACT else tool
+      state.copy(
+        activeTool = nextTool,
+        pendingPlacement = if (nextTool == ToolMode.BUILD) state.pendingPlacement else null,
+        selectedWireOrigin = if (nextTool == ToolMode.WIRING) state.selectedWireOrigin else null,
+        statusHint = null,
+        statusHintIsError = false,
+      )
+    }
+  }
+
+  fun selectCategory(category: ComponentCategory) {
+    _uiState.update { state ->
+      val defaultType = ComponentType.entries.first { it.category == category }
+      state.copy(
+        activeCategory = category,
+        selectedBuildType =
+          if (state.selectedBuildType.category == category) state.selectedBuildType else defaultType,
+        pendingPlacement = null,
+      )
+    }
+  }
+
+  fun selectBuildComponent(type: ComponentType) {
+    _uiState.update { state ->
+      state.copy(
+        selectedBuildType = type,
+        pendingPlacement =
+          state.pendingPlacement?.let { pending ->
+            val valid = isSpotAvailable(state.components, pending.gridX, pending.gridY, type.gridSpan)
+            pending.copy(type = type, isValidSpot = valid)
+          },
+      )
+    }
+  }
+
+  fun panBy(delta: Offset) {
+    _uiState.update { state ->
+      state.copy(cameraOffset = state.cameraOffset + delta)
+    }
+  }
+
+  fun zoomBy(factor: Float, focusScreen: Offset) {
+    _uiState.update { state ->
+      val oldZoom = state.zoom
+      val newZoom = (oldZoom * factor).coerceIn(0.45f, 2.2f)
+      val scaleRatio = newZoom / oldZoom
+      val newOffset = focusScreen - (focusScreen - state.cameraOffset) * scaleRatio
+      state.copy(zoom = newZoom, cameraOffset = newOffset)
+    }
+  }
+
+  fun onGridTap(gridX: Int, gridY: Int) {
+    val state = _uiState.value
+    when (state.activeTool) {
+      ToolMode.BUILD -> {
+        val type = state.selectedBuildType
+        val span = type.gridSpan
+        // Center the snapped footprint around the tapped grid cell when span >= 2
+        val targetX = gridX - span / 2
+        val targetY = gridY - span / 2
+        val valid = isSpotAvailable(state.components, targetX, targetY, span)
+        _uiState.update {
+          it.copy(
+            pendingPlacement =
+              PendingBuildPlacement(
+                type = type,
+                gridX = targetX,
+                gridY = targetY,
+                rotationSteps = it.pendingPlacement?.rotationSteps ?: 0,
+                isValidSpot = valid,
+              ),
+            statusHint = if (valid) null else "Space occupied",
+            statusHintIsError = !valid,
+          )
+        }
+      }
+      ToolMode.WIRING -> {
+        // Tapping empty space cancels origin node selection
+        if (state.selectedWireOrigin != null) {
+          _uiState.update {
+            it.copy(selectedWireOrigin = null, statusHint = null, statusHintIsError = false)
+          }
+        }
+      }
+      ToolMode.CONFIGURE -> {
+        val hit = findComponentAt(state.components, gridX, gridY)
+        _uiState.update {
+          it.copy(
+            selectedComponentId = hit?.id,
+            statusHint = null,
+            statusHintIsError = false,
+          )
+        }
+      }
+      ToolMode.INTERACT -> {
+        val hit = findComponentAt(state.components, gridX, gridY)
+        if (hit != null && hit.type == ComponentType.BUTTON) {
+          triggerButton(hit.id)
+          _uiState.update { it.copy(selectedComponentId = hit.id) }
+        } else {
+          _uiState.update { it.copy(selectedComponentId = hit?.id) }
+        }
+      }
+    }
+  }
+
+  fun confirmPendingPlacement() {
+    _uiState.update { state ->
+      val pending = state.pendingPlacement ?: return@update state
+      if (!isSpotAvailable(state.components, pending.gridX, pending.gridY, pending.type.gridSpan)) {
+        return@update state.copy(
+          statusHint = "Cannot place on occupied cells",
+          statusHintIsError = true,
+        )
+      }
+      val placed =
+        CircuitComponent(
+          type = pending.type,
+          gridX = pending.gridX,
+          gridY = pending.gridY,
+          rotationSteps = pending.rotationSteps,
+        )
+      val nextComponents = CircuitSimulator.step(state.components + placed, state.wires, System.currentTimeMillis())
+      state.copy(
+        components = nextComponents,
+        pendingPlacement = null,
+        selectedComponentId = placed.id,
+        statusHint = null,
+        statusHintIsError = false,
+      )
+    }
+  }
+
+  fun cancelPendingPlacement() {
+    _uiState.update {
+      it.copy(pendingPlacement = null, statusHint = null, statusHintIsError = false)
+    }
+  }
+
+  fun rotatePendingPlacement() {
+    _uiState.update { state ->
+      val pending = state.pendingPlacement ?: return@update state
+      state.copy(
+        pendingPlacement = pending.copy(rotationSteps = (pending.rotationSteps + 1) % 4),
+      )
+    }
+  }
+
+  fun rotateSelectedComponent() {
+    _uiState.update { state ->
+      val id = state.selectedComponentId ?: return@update state
+      val updated =
+        state.components.map { comp ->
+          if (comp.id == id) comp.copy(rotationSteps = (comp.rotationSteps + 1) % 4) else comp
+        }
+      state.copy(components = updated)
+    }
+  }
+
+  fun deleteSelectedComponent() {
+    _uiState.update { state ->
+      val id = state.selectedComponentId ?: return@update state
+      val remainingComponents = state.components.filterNot { it.id == id }
+      val remainingWires =
+        state.wires.filterNot { it.fromComponentId == id || it.toComponentId == id }
+      val stepped =
+        CircuitSimulator.step(remainingComponents, remainingWires, System.currentTimeMillis())
+      state.copy(
+        components = stepped,
+        wires = remainingWires,
+        selectedComponentId = null,
+      )
+    }
+  }
+
+  fun clearWiresForSelected() {
+    _uiState.update { state ->
+      val id = state.selectedComponentId ?: return@update state
+      val remainingWires =
+        state.wires.filterNot { it.fromComponentId == id || it.toComponentId == id }
+      val stepped =
+        CircuitSimulator.step(state.components, remainingWires, System.currentTimeMillis())
+      state.copy(components = stepped, wires = remainingWires)
+    }
+  }
+
+  fun triggerButton(componentId: String) {
+    val now = System.currentTimeMillis()
+    _uiState.update { state ->
+      val updated =
+        state.components.map { comp ->
+          if (comp.id != componentId || comp.type != ComponentType.BUTTON) {
+            comp
+          } else if (comp.config.buttonToggleable) {
+            val toggled = !comp.runtime.buttonActive
+            comp.copy(
+              runtime = comp.runtime.copy(buttonActive = toggled, buttonPulseUntilMs = 0L),
+            )
+          } else {
+            comp.copy(
+              runtime =
+                comp.runtime.copy(
+                  buttonActive = true,
+                  buttonPulseUntilMs = now + 280L,
+                ),
+            )
+          }
+        }
+      val stepped = CircuitSimulator.step(updated, state.wires, now)
+      state.copy(components = stepped)
+    }
+  }
+
+  fun onNodeTapped(node: NodeRef) {
+    val state = _uiState.value
+    val origin = state.selectedWireOrigin
+    if (origin == null) {
+      _uiState.update {
+        it.copy(
+          selectedWireOrigin = node,
+          statusHint = "Tap target node to connect",
+          statusHintIsError = false,
+        )
+      }
+      return
+    }
+    if (origin == node) {
+      // If tapping an already-selected input node that has a wire, disconnect it; otherwise cancel
+      val existingWire = state.wires.find { it.toComponentId == node.componentId && it.toPortId == node.portId }
+      if (existingWire != null) {
+        removeWire(existingWire.id)
+      }
+      _uiState.update { it.copy(selectedWireOrigin = null, statusHint = null, statusHintIsError = false) }
+      return
+    }
+    connectNodes(origin, node)
+  }
+
+  fun connectNodes(first: NodeRef, second: NodeRef) {
+    _uiState.update { state ->
+      val compA = state.components.find { it.id == first.componentId } ?: return@update state
+      val portA = compA.type.ports.find { it.id == first.portId } ?: return@update state
+      val compB = state.components.find { it.id == second.componentId } ?: return@update state
+      val portB = compB.type.ports.find { it.id == second.portId } ?: return@update state
+
+      when (val result = CircuitSimulator.validateWire(compA, portA, compB, portB)) {
+        is WireValidationResult.Invalid -> {
+          state.copy(
+            selectedWireOrigin = null,
+            statusHint = result.reason,
+            statusHintIsError = true,
+          )
+        }
+        is WireValidationResult.Valid -> {
+          // If the exact same wire already exists, toggle/remove it; otherwise replace any existing wire on the input port
+          val duplicate =
+            state.wires.find {
+              it.fromComponentId == result.outputComponentId &&
+                it.fromPortId == result.outputPortId &&
+                it.toComponentId == result.inputComponentId &&
+                it.toPortId == result.inputPortId
+            }
+          val nextWires =
+            if (duplicate != null) {
+              state.wires.filterNot { it.id == duplicate.id }
+            } else {
+              state.wires.filterNot {
+                it.toComponentId == result.inputComponentId && it.toPortId == result.inputPortId
+              } +
+                Wire(
+                  fromComponentId = result.outputComponentId,
+                  fromPortId = result.outputPortId,
+                  toComponentId = result.inputComponentId,
+                  toPortId = result.inputPortId,
+                )
+            }
+          val stepped = CircuitSimulator.step(state.components, nextWires, System.currentTimeMillis())
+          state.copy(
+            components = stepped,
+            wires = nextWires,
+            selectedWireOrigin = null,
+            statusHint = if (duplicate != null) "Wire disconnected" else null,
+            statusHintIsError = false,
+          )
+        }
+      }
+    }
+  }
+
+  fun removeWire(wireId: String) {
+    _uiState.update { state ->
+      val nextWires = state.wires.filterNot { it.id == wireId }
+      val stepped = CircuitSimulator.step(state.components, nextWires, System.currentTimeMillis())
+      state.copy(components = stepped, wires = nextWires)
+    }
+  }
+
+  fun disconnectNodeIfInput(node: NodeRef) {
+    _uiState.update { state ->
+      val nextWires =
+        state.wires.filterNot {
+          it.toComponentId == node.componentId && it.toPortId == node.portId
+        }
+      if (nextWires.size == state.wires.size) return@update state
+      val stepped = CircuitSimulator.step(state.components, nextWires, System.currentTimeMillis())
+      state.copy(components = stepped, wires = nextWires, statusHint = "Wire removed", statusHintIsError = false)
+    }
+  }
+
+  fun updateCounterStep(componentId: String, stepAmount: Double) {
+    updateComponentConfig(componentId) { it.copy(counterStep = stepAmount) }
+  }
+
+  fun resetCounterValue(componentId: String) {
+    _uiState.update { state ->
+      val updated =
+        state.components.map { comp ->
+          if (comp.id == componentId && comp.type == ComponentType.COUNTER) {
+            comp.copy(runtime = comp.runtime.copy(counterValue = 0.0))
+          } else {
+            comp
+          }
+        }
+      val stepped = CircuitSimulator.step(updated, state.wires, System.currentTimeMillis())
+      state.copy(components = stepped)
+    }
+  }
+
+  fun updateButtonToggleable(componentId: String, toggleable: Boolean) {
+    _uiState.update { state ->
+      val updated =
+        state.components.map { comp ->
+          if (comp.id == componentId && comp.type == ComponentType.BUTTON) {
+            comp.copy(
+              config = comp.config.copy(buttonToggleable = toggleable),
+              runtime =
+                if (!toggleable) {
+                  comp.runtime.copy(buttonActive = false, buttonPulseUntilMs = 0L)
+                } else {
+                  comp.runtime
+                },
+            )
+          } else {
+            comp
+          }
+        }
+      val stepped = CircuitSimulator.step(updated, state.wires, System.currentTimeMillis())
+      state.copy(components = stepped)
+    }
+  }
+
+  fun updateScreenCustomText(componentId: String, customText: String) {
+    updateComponentConfig(componentId) { it.copy(customDisplayText = customText) }
+  }
+
+  fun update8x8Config(componentId: String, colorArgb: Long? = null, keepTrail: Boolean? = null) {
+    updateComponentConfig(componentId) { current ->
+      current.copy(
+        screen8x8ColorArgb = colorArgb ?: current.screen8x8ColorArgb,
+        screen8x8KeepTrail = keepTrail ?: current.screen8x8KeepTrail,
+      )
+    }
+  }
+
+  fun clear8x8Pixels(componentId: String) {
+    _uiState.update { state ->
+      val updated =
+        state.components.map { comp ->
+          if (comp.id == componentId && comp.type == ComponentType.SCREEN_8X8) {
+            comp.copy(runtime = comp.runtime.copy(litPixels = emptySet()))
+          } else {
+            comp
+          }
+        }
+      state.copy(components = updated)
+    }
+  }
+
+  private fun updateComponentConfig(
+    componentId: String,
+    transform: (ComponentConfig) -> ComponentConfig,
+  ) {
+    _uiState.update { state ->
+      val updated =
+        state.components.map { comp ->
+          if (comp.id == componentId) comp.copy(config = transform(comp.config)) else comp
+        }
+      val stepped = CircuitSimulator.step(updated, state.wires, System.currentTimeMillis())
+      state.copy(components = stepped)
+    }
+  }
+
+  private fun findComponentAt(
+    components: List<CircuitComponent>,
+    gridX: Int,
+    gridY: Int,
+  ): CircuitComponent? {
+    return components.lastOrNull { it.occupiesCell(gridX, gridY) }
+  }
+
+  private fun isSpotAvailable(
+    components: List<CircuitComponent>,
+    gridX: Int,
+    gridY: Int,
+    span: Int,
+  ): Boolean {
+    return components.none { it.overlaps(gridX, gridY, span) }
+  }
+}

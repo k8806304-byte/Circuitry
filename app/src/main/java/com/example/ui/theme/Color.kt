@@ -1,0 +1,33 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Pure AMOLED canvas & surfaces
+val AmoledBlack = Color(0xFF000000)
+val GridMinor = Color(0xFF141820)
+val GridMajor = Color(0xFF1F2633)
+val SurfacePanel = Color(0xFF0D1016)
+val SurfaceCard = Color(0xFF151A24)
+val SurfaceElevated = Color(0xFF1E2533)
+val BorderSubtle = Color(0xFF2B3445)
+val BorderActive = Color(0xFF4C5B75)
+
+// Text hierarchy
+val TextPrimary = Color(0xFFF3F6FA)
+val TextSecondary = Color(0xFF9BA5B8)
+val TextMuted = Color(0xFF636D80)
+
+// Circuit Node & Signal colors (exact spec)
+val NodeBoolOrange = Color(0xFFFF9100)
+val NodeBoolOrangeDim = Color(0xFF663B00)
+val NodeNumberGreen = Color(0xFF00E676)
+val NodeNumberGreenDim = Color(0xFF004D28)
+val NodeUniversalWhite = Color(0xFFFFFFFF)
+val NodeUniversalDim = Color(0xFF5A6270)
+
+// Tool & action accents
+val AccentCyan = Color(0xFF38BDF8)
+val ActionConfirmGreen = Color(0xFF00E676)
+val ActionCancelGray = Color(0xFF6B7280)
+val ActionRotateBlue = Color(0xFF60A5FA)
+val ErrorRed = Color(0xFFFF5252)

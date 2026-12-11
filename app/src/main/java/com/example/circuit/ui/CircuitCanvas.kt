@@ -1,0 +1,953 @@
+package com.example.circuit.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.circuit.engine.CircuitSimulator
+import com.example.circuit.engine.WireValidationResult
+import com.example.circuit.model.CircuitComponent
+import com.example.circuit.model.ComponentType
+import com.example.circuit.model.NodeDirection
+import com.example.circuit.model.NodeRef
+import com.example.circuit.model.PendingBuildPlacement
+import com.example.circuit.model.PortSpec
+import com.example.circuit.model.SignalType
+import com.example.circuit.model.SignalValue
+import com.example.circuit.model.ToolMode
+import com.example.circuit.model.Wire
+import com.example.circuit.model.formatNumberClean
+import com.example.circuit.model.rotateNormCoords
+import com.example.circuit.viewmodel.CircuitUiState
+import com.example.ui.theme.AccentCyan
+import com.example.ui.theme.ActionConfirmGreen
+import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.BorderActive
+import com.example.ui.theme.BorderSubtle
+import com.example.ui.theme.ErrorRed
+import com.example.ui.theme.GridMajor
+import com.example.ui.theme.GridMinor
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.NodeBoolOrange
+import com.example.ui.theme.NodeBoolOrangeDim
+import com.example.ui.theme.NodeNumberGreen
+import com.example.ui.theme.NodeNumberGreenDim
+import com.example.ui.theme.NodeUniversalDim
+import com.example.ui.theme.NodeUniversalWhite
+import com.example.ui.theme.SpaceGroteskFontFamily
+import com.example.ui.theme.SurfacePanel
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.hypot
+
+private data class ScreenPortPosition(
+  val nodeRef: NodeRef,
+  val component: CircuitComponent,
+  val port: PortSpec,
+  val screenPos: Offset,
+  val outwardNormal: Offset,
+)
+
+@Composable
+fun CircuitCanvas(
+  uiState: CircuitUiState,
+  onPan: (Offset) -> Unit,
+  onZoom: (Float, Offset) -> Unit,
+  onGridTap: (Int, Int) -> Unit,
+  onNodeTapped: (NodeRef) -> Unit,
+  onConnectNodes: (NodeRef, NodeRef) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val density = LocalDensity.current
+  val viewConfig = LocalViewConfiguration.current
+  val baseCellPx = with(density) { 46.dp.toPx() }
+  val nodeHitRadiusPx = with(density) { 24.dp.toPx() }
+  val textMeasurer = rememberTextMeasurer()
+
+  val currentState by rememberUpdatedState(uiState)
+  val currentOnPan by rememberUpdatedState(onPan)
+  val currentOnZoom by rememberUpdatedState(onZoom)
+  val currentOnGridTap by rememberUpdatedState(onGridTap)
+  val currentOnNodeTapped by rememberUpdatedState(onNodeTapped)
+  val currentOnConnectNodes by rememberUpdatedState(onConnectNodes)
+
+  var dragWireStart by remember { mutableStateOf<NodeRef?>(null) }
+  var dragWirePos by remember { mutableStateOf<Offset?>(null) }
+  var canvasSize by remember { mutableStateOf(Size.Zero) }
+
+  fun worldToScreen(worldX: Float, worldY: Float, state: CircuitUiState, size: Size): Offset {
+    val cellPx = baseCellPx * state.zoom
+    val center = Offset(size.width / 2f, size.height / 2f)
+    return Offset(
+      x = center.x + state.cameraOffset.x + worldX * cellPx,
+      y = center.y + state.cameraOffset.y + worldY * cellPx,
+    )
+  }
+
+  fun screenToGrid(screen: Offset, state: CircuitUiState, size: Size): Pair<Int, Int> {
+    val cellPx = baseCellPx * state.zoom
+    val center = Offset(size.width / 2f, size.height / 2f)
+    val wx = (screen.x - center.x - state.cameraOffset.x) / cellPx
+    val wy = (screen.y - center.y - state.cameraOffset.y) / cellPx
+    return floor(wx).toInt() to floor(wy).toInt()
+  }
+
+  fun computePortPositions(state: CircuitUiState, size: Size): List<ScreenPortPosition> {
+    val cellPx = baseCellPx * state.zoom
+    val center = Offset(size.width / 2f, size.height / 2f)
+    val list = ArrayList<ScreenPortPosition>(state.components.size * 3)
+    for (comp in state.components) {
+      val topLeftX = center.x + state.cameraOffset.x + comp.gridX * cellPx
+      val topLeftY = center.y + state.cameraOffset.y + comp.gridY * cellPx
+      val compSizePx = comp.span * cellPx
+      for (port in comp.type.ports) {
+        val (rx, ry) = rotateNormCoords(port.normX, port.normY, comp.rotationSteps)
+        val pos = Offset(topLeftX + rx * compSizePx, topLeftY + ry * compSizePx)
+        val normal =
+          when {
+            rx <= 0.05f -> Offset(-1f, 0f)
+            rx >= 0.95f -> Offset(1f, 0f)
+            ry <= 0.05f -> Offset(0f, -1f)
+            else -> Offset(0f, 1f)
+          }
+        list.add(
+          ScreenPortPosition(
+            nodeRef = NodeRef(comp.id, port.id),
+            component = comp,
+            port = port,
+            screenPos = pos,
+            outwardNormal = normal,
+          ),
+        )
+      }
+    }
+    return list
+  }
+
+  fun findPortAt(screenPos: Offset, ports: List<ScreenPortPosition>): ScreenPortPosition? {
+    return ports.minByOrNull { hypot(it.screenPos.x - screenPos.x, it.screenPos.y - screenPos.y) }
+      ?.takeIf { hypot(it.screenPos.x - screenPos.x, it.screenPos.y - screenPos.y) <= nodeHitRadiusPx }
+  }
+
+  Box(
+    modifier =
+      modifier
+        .fillMaxSize()
+        .background(AmoledBlack)
+        .pointerInput(Unit) {
+          awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val stateAtDown = currentState
+            val sizeAtDown = Size(size.width.toFloat(), size.height.toFloat())
+            canvasSize = sizeAtDown
+            val touchSlop = viewConfig.touchSlop
+
+            // In WIRING mode, check if user touched a node dot first
+            val portsAtDown =
+              if (stateAtDown.activeTool == ToolMode.WIRING) {
+                computePortPositions(stateAtDown, sizeAtDown)
+              } else {
+                emptyList()
+              }
+            val hitStartPort =
+              if (stateAtDown.activeTool == ToolMode.WIRING) {
+                findPortAt(down.position, portsAtDown)
+              } else {
+                null
+              }
+
+            if (hitStartPort != null) {
+              // Drag-to-connect OR click-to-connect on a node
+              dragWireStart = hitStartPort.nodeRef
+              dragWirePos = down.position
+              var movedPastSlop = false
+              var lastPos = down.position
+
+              while (true) {
+                val event = awaitPointerEvent()
+                val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
+                lastPos = pointer.position
+                val dist = hypot(lastPos.x - down.position.x, lastPos.y - down.position.y)
+                if (dist > touchSlop) {
+                  movedPastSlop = true
+                }
+                dragWirePos = lastPos
+                if (pointer.positionChanged()) {
+                  pointer.consume()
+                }
+                if (!pointer.pressed) {
+                  break
+                }
+              }
+
+              val finalState = currentState
+              val finalPorts = computePortPositions(finalState, sizeAtDown)
+              val hitEndPort = findPortAt(lastPos, finalPorts)
+              if (!movedPastSlop) {
+                currentOnNodeTapped(hitStartPort.nodeRef)
+              } else if (hitEndPort != null && hitEndPort.nodeRef != hitStartPort.nodeRef) {
+                currentOnConnectNodes(hitStartPort.nodeRef, hitEndPort.nodeRef)
+              }
+              dragWireStart = null
+              dragWirePos = null
+              return@awaitEachGesture
+            }
+
+            // Otherwise: unconditional Pan (and pinch zoom) OR single Tap
+            var movedPastSlop = false
+            var lastCentroid = down.position
+
+            while (true) {
+              val event = awaitPointerEvent()
+              val pressedChanges = event.changes.filter { it.pressed }
+
+              if (pressedChanges.isEmpty()) {
+                break
+              }
+
+              if (pressedChanges.size >= 2) {
+                movedPastSlop = true
+                val zoomChange = event.calculateZoom()
+                val centroid =
+                  pressedChanges.fold(Offset.Zero) { acc, c -> acc + c.position } /
+                    pressedChanges.size.toFloat()
+                if (zoomChange != 1f) {
+                  currentOnZoom(zoomChange, centroid)
+                }
+                val panDelta = centroid - lastCentroid
+                if (panDelta != Offset.Zero) {
+                  currentOnPan(panDelta)
+                }
+                lastCentroid = centroid
+                pressedChanges.forEach { it.consume() }
+              } else {
+                val pointer = pressedChanges.first()
+                val totalDist =
+                  hypot(pointer.position.x - down.position.x, pointer.position.y - down.position.y)
+                if (totalDist > touchSlop) {
+                  movedPastSlop = true
+                }
+                if (movedPastSlop) {
+                  val delta = pointer.position - lastCentroid
+                  if (delta != Offset.Zero) {
+                    currentOnPan(delta)
+                  }
+                  pointer.consume()
+                }
+                lastCentroid = pointer.position
+              }
+            }
+
+            if (!movedPastSlop) {
+              val (gx, gy) = screenToGrid(down.position, currentState, sizeAtDown)
+              currentOnGridTap(gx, gy)
+            }
+          }
+        },
+  ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      canvasSize = size
+      val state = uiState
+      val cellPx = baseCellPx * state.zoom
+      val center = Offset(size.width / 2f, size.height / 2f)
+      val origin = center + state.cameraOffset
+
+      // 1. Pure Black AMOLED Grid with small thin lines
+      drawAmoledGrid(origin = origin, cellPx = cellPx)
+
+      // Compute all port screen coordinates
+      val portPositions = computePortPositions(state, size)
+      val portMap = portPositions.associateBy { it.nodeRef }
+
+      // 2. Draw Wires (always visible so circuit connections are clear)
+      drawWires(
+        wires = state.wires,
+        components = state.components,
+        portMap = portMap,
+        isWiringMode = state.activeTool == ToolMode.WIRING,
+      )
+
+      // 3. Draw Components
+      for (comp in state.components) {
+        val topLeft =
+          Offset(
+            x = origin.x + comp.gridX * cellPx,
+            y = origin.y + comp.gridY * cellPx,
+          )
+        val compSize = comp.span * cellPx
+        val isSelected = comp.id == state.selectedComponentId
+        drawCircuitComponent(
+          comp = comp,
+          topLeft = topLeft,
+          compSize = compSize,
+          isSelected = isSelected,
+          isConfigMode = state.activeTool == ToolMode.CONFIGURE,
+          hasAnyInputWire = state.wires.any { it.toComponentId == comp.id },
+          textMeasurer = textMeasurer,
+        )
+      }
+
+      // 4. Draw Pending Build Ghost Preview (double-step build)
+      state.pendingPlacement?.let { pending ->
+        drawPendingPreview(
+          pending = pending,
+          origin = origin,
+          cellPx = cellPx,
+          textMeasurer = textMeasurer,
+        )
+      }
+
+      // 5. Draw Wiring Nodes & Labels ONLY when Wiring tool is equipped
+      if (state.activeTool == ToolMode.WIRING) {
+        drawWiringNodes(
+          ports = portPositions,
+          selectedOrigin = state.selectedWireOrigin,
+          dragStart = dragWireStart,
+          dragCurrentPos = dragWirePos,
+          components = state.components,
+          textMeasurer = textMeasurer,
+        )
+      }
+    }
+  }
+}
+
+private fun DrawScope.drawAmoledGrid(origin: Offset, cellPx: Float) {
+  if (cellPx < 6f) return
+  val startCol = floor(-origin.x / cellPx).toInt() - 1
+  val endCol = ceil((size.width - origin.x) / cellPx).toInt() + 1
+  val startRow = floor(-origin.y / cellPx).toInt() - 1
+  val endRow = ceil((size.height - origin.y) / cellPx).toInt() + 1
+
+  for (col in startCol..endCol) {
+    val x = origin.x + col * cellPx
+    val isMajor = col % 4 == 0
+    drawLine(
+      color = if (isMajor) GridMajor else GridMinor,
+      start = Offset(x, 0f),
+      end = Offset(x, size.height),
+      strokeWidth = if (isMajor) 1.3f else 0.9f,
+    )
+  }
+
+  for (row in startRow..endRow) {
+    val y = origin.y + row * cellPx
+    val isMajor = row % 4 == 0
+    drawLine(
+      color = if (isMajor) GridMajor else GridMinor,
+      start = Offset(0f, y),
+      end = Offset(size.width, y),
+      strokeWidth = if (isMajor) 1.3f else 0.9f,
+    )
+  }
+
+  // Subtle origin crosshair at (0, 0)
+  val crossLen = (cellPx * 0.25f).coerceIn(6f, 16f)
+  drawLine(
+    color = BorderSubtle,
+    start = Offset(origin.x - crossLen, origin.y),
+    end = Offset(origin.x + crossLen, origin.y),
+    strokeWidth = 1.6f,
+  )
+  drawLine(
+    color = BorderSubtle,
+    start = Offset(origin.x, origin.y - crossLen),
+    end = Offset(origin.x, origin.y + crossLen),
+    strokeWidth = 1.6f,
+  )
+}
+
+private fun DrawScope.drawWires(
+  wires: List<Wire>,
+  components: List<CircuitComponent>,
+  portMap: Map<NodeRef, ScreenPortPosition>,
+  isWiringMode: Boolean,
+) {
+  val compMap = components.associateBy { it.id }
+  for (wire in wires) {
+    val fromPort = portMap[NodeRef(wire.fromComponentId, wire.fromPortId)] ?: continue
+    val toPort = portMap[NodeRef(wire.toComponentId, wire.toPortId)] ?: continue
+    val fromComp = compMap[wire.fromComponentId]
+    val signal = fromComp?.runtime?.outputs?.get(wire.fromPortId) ?: SignalValue.Unconnected
+
+    val wireColor =
+      when (fromPort.port.signalType) {
+        SignalType.BOOL -> {
+          val active = (signal as? SignalValue.BoolVal)?.value == true
+          if (active) NodeBoolOrange else NodeBoolOrangeDim
+        }
+        SignalType.NUMBER -> {
+          val valNum = (signal as? SignalValue.NumberVal)?.value ?: 0.0
+          if (valNum != 0.0) NodeNumberGreen else NodeNumberGreenDim
+        }
+        SignalType.UNIVERSAL -> NodeUniversalWhite
+      }
+
+    val start = fromPort.screenPos
+    val end = toPort.screenPos
+    val dist = hypot(end.x - start.x, end.y - start.y)
+    val handleLen = (dist * 0.42f).coerceIn(24f, 110f)
+    val c1 = start + fromPort.outwardNormal * handleLen
+    val c2 = end + toPort.outwardNormal * handleLen
+
+    val path =
+      Path().apply {
+        moveTo(start.x, start.y)
+        cubicTo(c1.x, c1.y, c2.x, c2.y, end.x, end.y)
+      }
+
+    val isLive =
+      (signal as? SignalValue.BoolVal)?.value == true ||
+        ((signal as? SignalValue.NumberVal)?.value ?: 0.0) != 0.0
+
+    if (isLive) {
+      drawPath(
+        path = path,
+        color = wireColor.copy(alpha = 0.25f),
+        style = Stroke(width = 7f, cap = StrokeCap.Round),
+      )
+    }
+
+    drawPath(
+      path = path,
+      color = if (isWiringMode) wireColor else wireColor.copy(alpha = 0.88f),
+      style = Stroke(width = if (isLive) 3.2f else 2.2f, cap = StrokeCap.Round),
+    )
+  }
+}
+
+private fun DrawScope.drawCircuitComponent(
+  comp: CircuitComponent,
+  topLeft: Offset,
+  compSize: Float,
+  isSelected: Boolean,
+  isConfigMode: Boolean,
+  hasAnyInputWire: Boolean,
+  textMeasurer: TextMeasurer,
+) {
+  val pad = compSize * 0.06f
+  val rectTopLeft = Offset(topLeft.x + pad, topLeft.y + pad)
+  val rectSize = Size(compSize - pad * 2f, compSize - pad * 2f)
+  val corner = CornerRadius(compSize * 0.08f)
+
+  // Selection highlight halo
+  if (isSelected) {
+    val highlightColor = if (isConfigMode) AccentCyan else BorderActive
+    drawRoundRect(
+      color = highlightColor.copy(alpha = 0.22f),
+      topLeft = Offset(rectTopLeft.x - 4f, rectTopLeft.y - 4f),
+      size = Size(rectSize.width + 8f, rectSize.height + 8f),
+      cornerRadius = CornerRadius(compSize * 0.11f),
+    )
+  }
+
+  when (comp.type) {
+    ComponentType.SCREEN -> {
+      // Thin border line and Pure black inside
+      drawRoundRect(
+        color = AmoledBlack,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color = if (isSelected) AccentCyan else BorderActive,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected) 2.2f else 1.2f),
+      )
+
+      val inSignal = comp.runtime.inputs["in"] ?: SignalValue.Unconnected
+      val displayText: String
+      val displayColor: Color
+      if (hasAnyInputWire) {
+        when (inSignal) {
+          is SignalValue.BoolVal -> {
+            displayText = if (inSignal.value) "TRUE" else "FALSE"
+            displayColor = if (inSignal.value) NodeBoolOrange else TextSecondary
+          }
+          is SignalValue.NumberVal -> {
+            displayText = formatNumberClean(inSignal.value)
+            displayColor = NodeNumberGreen
+          }
+          SignalValue.Unconnected -> {
+            displayText = "--"
+            displayColor = TextMuted
+          }
+        }
+      } else if (comp.config.customDisplayText.isNotBlank()) {
+        displayText = comp.config.customDisplayText.take(10)
+        displayColor = NodeUniversalWhite
+      } else {
+        displayText = "--"
+        displayColor = TextMuted
+      }
+
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = displayText,
+        center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f),
+        maxWidth = rectSize.width * 0.86f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.16f).coerceIn(10f, 22f).sp / density,
+            color = displayColor,
+          ),
+      )
+    }
+
+    ComponentType.SCREEN_8X8 -> {
+      // Thinner borderline and pure black inside
+      drawRoundRect(
+        color = AmoledBlack,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = CornerRadius(compSize * 0.04f),
+      )
+      drawRoundRect(
+        color = if (isSelected) AccentCyan else Color(0xFF333C4D),
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = CornerRadius(compSize * 0.04f),
+        style = Stroke(width = if (isSelected) 1.8f else 0.9f),
+      )
+
+      val innerPad = rectSize.width * 0.08f
+      val gridArea = rectSize.width - innerPad * 2f
+      val pixelCell = gridArea / 8f
+      val pixelGap = (pixelCell * 0.14f).coerceAtLeast(1f)
+      val pixelColor = Color(comp.config.screen8x8ColorArgb)
+
+      for (py in 0 until 8) {
+        for (px in 0 until 8) {
+          val lit = comp.runtime.litPixels.contains(px to py)
+          val cellLeft = rectTopLeft.x + innerPad + px * pixelCell + pixelGap / 2f
+          val cellTop = rectTopLeft.y + innerPad + py * pixelCell + pixelGap / 2f
+          val cellSide = pixelCell - pixelGap
+          drawRect(
+            color = if (lit) pixelColor else Color(0xFF0E1219),
+            topLeft = Offset(cellLeft, cellTop),
+            size = Size(cellSide, cellSide),
+          )
+        }
+      }
+    }
+
+    ComponentType.BUTTON -> {
+      val active = comp.runtime.buttonActive
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color = if (isSelected) AccentCyan else if (active) NodeBoolOrange else BorderSubtle,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected || active) 2.2f else 1.4f),
+      )
+
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      val btnRadius = rectSize.width * 0.28f
+      if (active) {
+        drawCircle(
+          color = NodeBoolOrange.copy(alpha = 0.25f),
+          radius = btnRadius * 1.28f,
+          center = center,
+        )
+      }
+      drawCircle(
+        color = if (active) NodeBoolOrange else Color(0xFF1A202C),
+        radius = btnRadius,
+        center = center,
+      )
+      drawCircle(
+        color = if (active) NodeUniversalWhite else NodeBoolOrange,
+        radius = btnRadius,
+        center = center,
+        style = Stroke(width = 2f),
+      )
+
+      if (comp.config.buttonToggleable) {
+        drawCircle(
+          color = if (active) AmoledBlack else NodeBoolOrange,
+          radius = btnRadius * 0.24f,
+          center = center,
+        )
+      }
+    }
+
+    ComponentType.ADD,
+    ComponentType.SUBTRACT,
+    ComponentType.DIVIDE,
+    ComponentType.MULTIPLY,
+    ComponentType.COUNTER -> {
+      val outNum = (comp.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: 0.0
+      val isNonZero = outNum != 0.0
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color =
+          when {
+            comp.runtime.divideByZero -> ErrorRed
+            isSelected -> AccentCyan
+            isNonZero -> NodeNumberGreen.copy(alpha = 0.7f)
+            else -> BorderSubtle
+          },
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected) 2.2f else 1.4f),
+      )
+
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      val topLabel =
+        if (comp.type == ComponentType.COUNTER) {
+          "CNT"
+        } else {
+          comp.type.shortLabel
+        }
+      val bottomValue =
+        if (comp.runtime.divideByZero) {
+          "÷0"
+        } else if (comp.type == ComponentType.COUNTER) {
+          formatNumberClean(comp.runtime.counterValue)
+        } else {
+          formatNumberClean(outNum)
+        }
+
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = topLabel,
+        center = Offset(center.x, center.y - rectSize.height * 0.16f),
+        maxWidth = rectSize.width * 0.85f,
+        style =
+          TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (compSize * 0.14f).coerceIn(9f, 16f).sp / density,
+            color = TextSecondary,
+          ),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = bottomValue,
+        center = Offset(center.x, center.y + rectSize.height * 0.16f),
+        maxWidth = rectSize.width * 0.85f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.18f).coerceIn(10f, 22f).sp / density,
+            color = if (comp.runtime.divideByZero) ErrorRed else NodeNumberGreen,
+          ),
+      )
+    }
+
+    ComponentType.AND,
+    ComponentType.OR,
+    ComponentType.NOR,
+    ComponentType.NOT,
+    ComponentType.XNOR -> {
+      val outBool = (comp.runtime.outputs["out"] as? SignalValue.BoolVal)?.value ?: false
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color =
+          when {
+            isSelected -> AccentCyan
+            outBool -> NodeBoolOrange
+            else -> BorderSubtle
+          },
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected || outBool) 2.1f else 1.4f),
+      )
+
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = comp.type.shortLabel,
+        center = Offset(center.x, center.y - rectSize.height * 0.12f),
+        maxWidth = rectSize.width * 0.85f,
+        style =
+          TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.16f).coerceIn(10f, 18f).sp / density,
+            color = if (outBool) NodeBoolOrange else TextPrimary,
+          ),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = if (outBool) "1" else "0",
+        center = Offset(center.x, center.y + rectSize.height * 0.18f),
+        maxWidth = rectSize.width * 0.85f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = (compSize * 0.14f).coerceIn(9f, 15f).sp / density,
+            color = if (outBool) NodeBoolOrange else TextMuted,
+          ),
+      )
+    }
+  }
+}
+
+private fun DrawScope.drawPendingPreview(
+  pending: PendingBuildPlacement,
+  origin: Offset,
+  cellPx: Float,
+  textMeasurer: TextMeasurer,
+) {
+  val spanPx = pending.type.gridSpan * cellPx
+  val topLeft = Offset(origin.x + pending.gridX * cellPx, origin.y + pending.gridY * cellPx)
+  val pad = spanPx * 0.05f
+  val rectTopLeft = Offset(topLeft.x + pad, topLeft.y + pad)
+  val rectSize = Size(spanPx - pad * 2f, spanPx - pad * 2f)
+  val accent = if (pending.isValidSpot) ActionConfirmGreen else ErrorRed
+
+  drawRoundRect(
+    color = accent.copy(alpha = 0.14f),
+    topLeft = rectTopLeft,
+    size = rectSize,
+    cornerRadius = CornerRadius(spanPx * 0.08f),
+  )
+  drawRoundRect(
+    color = accent,
+    topLeft = rectTopLeft,
+    size = rectSize,
+    cornerRadius = CornerRadius(spanPx * 0.08f),
+    style =
+      Stroke(
+        width = 2.5f,
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f),
+      ),
+  )
+
+  drawCenteredText(
+    textMeasurer = textMeasurer,
+    text = pending.type.shortLabel,
+    center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f),
+    maxWidth = rectSize.width * 0.85f,
+    style =
+      TextStyle(
+        fontFamily = SpaceGroteskFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = (spanPx * 0.15f).coerceIn(10f, 18f).sp / density,
+        color = accent,
+      ),
+  )
+
+  // Show port indicators on preview so user sees rotation clearly before confirming
+  for (port in pending.type.ports) {
+    val (rx, ry) = rotateNormCoords(port.normX, port.normY, pending.rotationSteps)
+    val pos = Offset(topLeft.x + rx * spanPx, topLeft.y + ry * spanPx)
+    if (port.direction == NodeDirection.INPUT) {
+      drawCircle(color = port.signalType.color, radius = 6f, center = pos)
+    } else {
+      drawCircle(color = AmoledBlack, radius = 6f, center = pos)
+      drawCircle(color = port.signalType.color, radius = 6f, center = pos, style = Stroke(width = 2f))
+    }
+  }
+}
+
+private fun DrawScope.drawWiringNodes(
+  ports: List<ScreenPortPosition>,
+  selectedOrigin: NodeRef?,
+  dragStart: NodeRef?,
+  dragCurrentPos: Offset?,
+  components: List<CircuitComponent>,
+  textMeasurer: TextMeasurer,
+) {
+  val dotRadius = 7.5f
+  val compMap = components.associateBy { it.id }
+
+  // Draw live drag wire if dragging from a node
+  if (dragStart != null && dragCurrentPos != null) {
+    val startPort = ports.find { it.nodeRef == dragStart }
+    if (startPort != null) {
+      val hoveredTarget =
+        ports
+          .minByOrNull {
+            hypot(it.screenPos.x - dragCurrentPos.x, it.screenPos.y - dragCurrentPos.y)
+          }
+          ?.takeIf {
+            hypot(it.screenPos.x - dragCurrentPos.x, it.screenPos.y - dragCurrentPos.y) <= 36f &&
+              it.nodeRef != dragStart
+          }
+
+      val isValidHover =
+        if (hoveredTarget != null) {
+          val cA = compMap[startPort.component.id]
+          val cB = compMap[hoveredTarget.component.id]
+          cA != null &&
+            cB != null &&
+            (CircuitSimulator.validateWire(cA, startPort.port, cB, hoveredTarget.port) is
+              WireValidationResult.Valid)
+        } else {
+          true
+        }
+
+      val endPoint = hoveredTarget?.screenPos ?: dragCurrentPos
+      val lineColor =
+        if (!isValidHover) ErrorRed else startPort.port.signalType.color
+
+      drawLine(
+        color = lineColor.copy(alpha = 0.3f),
+        start = startPort.screenPos,
+        end = endPoint,
+        strokeWidth = 7f,
+        cap = StrokeCap.Round,
+      )
+      drawLine(
+        color = lineColor,
+        start = startPort.screenPos,
+        end = endPoint,
+        strokeWidth = 2.8f,
+        cap = StrokeCap.Round,
+      )
+    }
+  }
+
+  for (item in ports) {
+    val isSelected = item.nodeRef == selectedOrigin || item.nodeRef == dragStart
+    val nodeColor = item.port.signalType.color
+
+    if (isSelected) {
+      drawCircle(
+        color = nodeColor.copy(alpha = 0.28f),
+        radius = dotRadius * 2.1f,
+        center = item.screenPos,
+      )
+      drawCircle(
+        color = AccentCyan,
+        radius = dotRadius * 1.6f,
+        center = item.screenPos,
+        style = Stroke(width = 2f),
+      )
+    }
+
+    // Filled dot = Input, Hollow dot = Output
+    if (item.port.direction == NodeDirection.INPUT) {
+      drawCircle(
+        color = nodeColor,
+        radius = dotRadius,
+        center = item.screenPos,
+      )
+    } else {
+      drawCircle(
+        color = AmoledBlack,
+        radius = dotRadius,
+        center = item.screenPos,
+      )
+      drawCircle(
+        color = nodeColor,
+        radius = dotRadius,
+        center = item.screenPos,
+        style = Stroke(width = 2.6f),
+      )
+    }
+
+    // Small name beside the dot
+    val labelLayout =
+      textMeasurer.measure(
+        text = item.port.label,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 10.sp,
+            color = nodeColor,
+          ),
+      )
+    val labelOffset =
+      when {
+        item.outwardNormal.x < -0.5f ->
+          Offset(
+            x = item.screenPos.x - dotRadius - 5f - labelLayout.size.width,
+            y = item.screenPos.y - labelLayout.size.height / 2f,
+          )
+        item.outwardNormal.x > 0.5f ->
+          Offset(
+            x = item.screenPos.x + dotRadius + 5f,
+            y = item.screenPos.y - labelLayout.size.height / 2f,
+          )
+        item.outwardNormal.y < -0.5f ->
+          Offset(
+            x = item.screenPos.x - labelLayout.size.width / 2f,
+            y = item.screenPos.y - dotRadius - 4f - labelLayout.size.height,
+          )
+        else ->
+          Offset(
+            x = item.screenPos.x - labelLayout.size.width / 2f,
+            y = item.screenPos.y + dotRadius + 4f,
+          )
+      }
+    drawText(textLayoutResult = labelLayout, topLeft = labelOffset)
+  }
+}
+
+private fun DrawScope.drawCenteredText(
+  textMeasurer: TextMeasurer,
+  text: String,
+  center: Offset,
+  maxWidth: Float,
+  style: TextStyle,
+) {
+  val measured = textMeasurer.measure(text = text, style = style, maxLines = 1)
+  val x = center.x - measured.size.width / 2f
+  val y = center.y - measured.size.height / 2f
+  drawText(
+    textLayoutResult = measured,
+    topLeft = Offset(x.coerceAtLeast(center.x - maxWidth / 2f), y),
+  )
+}

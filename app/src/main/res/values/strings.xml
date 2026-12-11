@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">Circuitry</string>
+    <string name="tool_build">Build</string>
+    <string name="tool_wire">Wiring</string>
+    <string name="tool_config">Config</string>
+    <string name="cat_displays">Displays</string>
+    <string name="cat_math">Math</string>
+    <string name="cat_gates">Gates</string>
+    <string name="cat_interactive">Interactive</string>
+    <string name="action_confirm">Confirm</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_rotate">Rotate</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_reset">Reset</string>
+</resources>
