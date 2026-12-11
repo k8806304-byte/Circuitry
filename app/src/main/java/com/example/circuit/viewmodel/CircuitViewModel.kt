@@ -428,6 +428,12 @@ class CircuitViewModel : ViewModel() {
     }
   }
 
+  fun updateRoundDecimals(componentId: String, decimals: Int) {
+    updateComponentConfig(componentId) { current ->
+      current.copy(roundDecimals = decimals.coerceIn(0, 4))
+    }
+  }
+
   fun clear8x8Pixels(componentId: String) {
     _uiState.update { state ->
       val updated =

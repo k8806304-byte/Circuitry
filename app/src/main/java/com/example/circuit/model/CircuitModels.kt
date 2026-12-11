@@ -17,7 +17,7 @@ enum class ComponentCategory(val displayName: String) {
   DISPLAYS("Displays"),
   MATH("Math"),
   GATES("Gates"),
-  INTERACTIVE("Interactive"),
+  CONTROL("Control"),
 }
 
 enum class SignalType(val displayName: String, val color: Color) {
@@ -57,6 +57,7 @@ enum class ComponentType(
   val description: String,
   val ports: List<PortSpec>,
 ) {
+  // --- DISPLAYS ---
   SCREEN(
     displayName = "Screen",
     shortLabel = "SCR",
@@ -72,14 +73,16 @@ enum class ComponentType(
     displayName = "8x8 Screen",
     shortLabel = "8x8",
     category = ComponentCategory.DISPLAYS,
-    gridSpan = 3,
+    gridSpan = 2,
     description = "8x8 pixel matrix driven by X and Y Number coordinates (0-7).",
     ports =
       listOf(
-        PortSpec("x", "X", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.33f),
-        PortSpec("y", "Y", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.67f),
+        PortSpec("x", "X", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.30f),
+        PortSpec("y", "Y", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.70f),
       ),
   ),
+
+  // --- MATH: (Operations) ---
   ADD(
     displayName = "Add",
     shortLabel = "A+B",
@@ -136,10 +139,67 @@ enum class ComponentType(
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
       ),
   ),
+  MODULO(
+    displayName = "Modulo",
+    shortLabel = "A%B",
+    category = ComponentCategory.MATH,
+    miniCategory = "Operations",
+    gridSpan = 2,
+    description = "Divides A ÷ B and outputs the remainder.",
+    ports =
+      listOf(
+        PortSpec("a", "A", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.30f),
+        PortSpec("b", "%B", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.70f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
+      ),
+  ),
+  POWER(
+    displayName = "Power",
+    shortLabel = "A^B",
+    category = ComponentCategory.MATH,
+    miniCategory = "Operations",
+    gridSpan = 2,
+    description = "Outputs A raised to the power of B.",
+    ports =
+      listOf(
+        PortSpec("a", "A", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.30f),
+        PortSpec("b", "^B", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.70f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
+      ),
+  ),
+  ABSOLUTE(
+    displayName = "Absolute",
+    shortLabel = "|A|",
+    category = ComponentCategory.MATH,
+    miniCategory = "Operations",
+    gridSpan = 2,
+    description = "Outputs the positive magnitude of a number.",
+    ports =
+      listOf(
+        PortSpec("in", "In", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.50f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
+      ),
+  ),
+  NEGATE(
+    displayName = "Negate",
+    shortLabel = "-A",
+    category = ComponentCategory.MATH,
+    miniCategory = "Operations",
+    gridSpan = 2,
+    description = "Reverses the sign of a number.",
+    ports =
+      listOf(
+        PortSpec("in", "In", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.50f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
+      ),
+  ),
+
+  // --- MATH: (State) ---
   COUNTER(
     displayName = "Counter",
     shortLabel = "CNT",
     category = ComponentCategory.MATH,
+    miniCategory = "State",
     gridSpan = 2,
     description = "Increments on +1 pulse and resets to 0 on Rst.",
     ports =
@@ -149,6 +209,75 @@ enum class ComponentType(
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
       ),
   ),
+  ROUND(
+    displayName = "Round",
+    shortLabel = "RND",
+    category = ComponentCategory.MATH,
+    miniCategory = "State",
+    gridSpan = 2,
+    description = "Rounds a number to the nearest integer or decimal place.",
+    ports =
+      listOf(
+        PortSpec("in", "In", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.50f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
+      ),
+  ),
+  FLOOR(
+    displayName = "Floor",
+    shortLabel = "FLR",
+    category = ComponentCategory.MATH,
+    miniCategory = "State",
+    gridSpan = 2,
+    description = "Rounds a number down to the greatest integer <= input.",
+    ports =
+      listOf(
+        PortSpec("in", "In", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.50f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
+      ),
+  ),
+  CEILING(
+    displayName = "Ceiling",
+    shortLabel = "CEIL",
+    category = ComponentCategory.MATH,
+    miniCategory = "State",
+    gridSpan = 2,
+    description = "Rounds a number up to the smallest integer >= input.",
+    ports =
+      listOf(
+        PortSpec("in", "In", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.50f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
+      ),
+  ),
+  MIN(
+    displayName = "Min",
+    shortLabel = "MIN",
+    category = ComponentCategory.MATH,
+    miniCategory = "State",
+    gridSpan = 2,
+    description = "Outputs the lowest of A and B.",
+    ports =
+      listOf(
+        PortSpec("a", "A", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.30f),
+        PortSpec("b", "B", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.70f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
+      ),
+  ),
+  MAX(
+    displayName = "Max",
+    shortLabel = "MAX",
+    category = ComponentCategory.MATH,
+    miniCategory = "State",
+    gridSpan = 2,
+    description = "Outputs the highest of A and B.",
+    ports =
+      listOf(
+        PortSpec("a", "A", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.30f),
+        PortSpec("b", "B", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.70f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
+      ),
+  ),
+
+  // --- GATES: Logic ---
   AND(
     displayName = "AND Gate",
     shortLabel = "AND",
@@ -168,6 +297,19 @@ enum class ComponentType(
     category = ComponentCategory.GATES,
     gridSpan = 2,
     description = "Outputs True when A or B is True.",
+    ports =
+      listOf(
+        PortSpec("a", "A", NodeDirection.INPUT, SignalType.BOOL, 0f, 0.30f),
+        PortSpec("b", "B", NodeDirection.INPUT, SignalType.BOOL, 0f, 0.70f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
+      ),
+  ),
+  NAND(
+    displayName = "NAND Gate",
+    shortLabel = "NAND",
+    category = ComponentCategory.GATES,
+    gridSpan = 2,
+    description = "Outputs False only when both A and B are True.",
     ports =
       listOf(
         PortSpec("a", "A", NodeDirection.INPUT, SignalType.BOOL, 0f, 0.30f),
@@ -200,6 +342,19 @@ enum class ComponentType(
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
       ),
   ),
+  XOR(
+    displayName = "XOR Gate",
+    shortLabel = "XOR",
+    category = ComponentCategory.GATES,
+    gridSpan = 2,
+    description = "Outputs True when A and B are unequal.",
+    ports =
+      listOf(
+        PortSpec("a", "A", NodeDirection.INPUT, SignalType.BOOL, 0f, 0.30f),
+        PortSpec("b", "B", NodeDirection.INPUT, SignalType.BOOL, 0f, 0.70f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
+      ),
+  ),
   XNOR(
     displayName = "XNOR Gate",
     shortLabel = "XNOR",
@@ -213,14 +368,101 @@ enum class ComponentType(
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
       ),
   ),
+
+  // --- GATES: (Numeral) ---
+  EQUAL(
+    displayName = "Equal",
+    shortLabel = "A=B",
+    category = ComponentCategory.GATES,
+    miniCategory = "Numeral",
+    gridSpan = 2,
+    description = "Outputs True if A equals B.",
+    ports =
+      listOf(
+        PortSpec("a", "A", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.30f),
+        PortSpec("b", "B", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.70f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
+      ),
+  ),
+  GREATER_THAN(
+    displayName = "Greater Than",
+    shortLabel = "A>B",
+    category = ComponentCategory.GATES,
+    miniCategory = "Numeral",
+    gridSpan = 2,
+    description = "Outputs True if A is greater than B.",
+    ports =
+      listOf(
+        PortSpec("a", "A", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.30f),
+        PortSpec("b", "B", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.70f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
+      ),
+  ),
+  LESS_THAN(
+    displayName = "Less Than",
+    shortLabel = "A<B",
+    category = ComponentCategory.GATES,
+    miniCategory = "Numeral",
+    gridSpan = 2,
+    description = "Outputs True if A is less than B.",
+    ports =
+      listOf(
+        PortSpec("a", "A", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.30f),
+        PortSpec("b", "B", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.70f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
+      ),
+  ),
+  GREATER_OR_EQUAL(
+    displayName = "Greater or Equal",
+    shortLabel = "A≥B",
+    category = ComponentCategory.GATES,
+    miniCategory = "Numeral",
+    gridSpan = 2,
+    description = "Outputs True if A is greater than or equal to B.",
+    ports =
+      listOf(
+        PortSpec("a", "A", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.30f),
+        PortSpec("b", "B", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.70f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
+      ),
+  ),
+  LESS_OR_EQUAL(
+    displayName = "Less or Equal",
+    shortLabel = "A≤B",
+    category = ComponentCategory.GATES,
+    miniCategory = "Numeral",
+    gridSpan = 2,
+    description = "Outputs True if A is less than or equal to B.",
+    ports =
+      listOf(
+        PortSpec("a", "A", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.30f),
+        PortSpec("b", "B", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.70f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
+      ),
+  ),
+
+  // --- CONTROL ---
   BUTTON(
     displayName = "Button",
     shortLabel = "BTN",
-    category = ComponentCategory.INTERACTIVE,
+    category = ComponentCategory.CONTROL,
     gridSpan = 2,
     description = "Sends a brief Bool pulse, or toggles if configured.",
     ports =
       listOf(
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
+      ),
+  ),
+  SIGNAL_EDGE(
+    displayName = "Signal Edge",
+    shortLabel = "EDGE",
+    category = ComponentCategory.CONTROL,
+    miniCategory = "Boolean",
+    gridSpan = 2,
+    description = "Converts each new Bool signal into a single pulse.",
+    ports =
+      listOf(
+        PortSpec("in", "In", NodeDirection.INPUT, SignalType.BOOL, 0f, 0.50f),
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
       ),
   ),
@@ -231,7 +473,8 @@ data class ComponentConfig(
   val buttonToggleable: Boolean = false,
   val customDisplayText: String = "",
   val screen8x8ColorArgb: Long = 0xFFFFFFFFL,
-  val screen8x8KeepTrail: Boolean = false,
+  val screen8x8KeepTrail: Boolean = true,
+  val roundDecimals: Int = 0,
 )
 
 data class ComponentRuntime(
@@ -239,6 +482,9 @@ data class ComponentRuntime(
   val inputs: Map<String, SignalValue> = emptyMap(),
   val counterValue: Double = 0.0,
   val prevIncSignal: Boolean = false,
+  val prevEdgeInput: Boolean = false,
+  val edgePulseActive: Boolean = false,
+  val edgeFlashUntilMs: Long = 0L,
   val buttonActive: Boolean = false,
   val buttonPulseUntilMs: Long = 0L,
   val litPixels: Set<Pair<Int, Int>> = emptySet(),
@@ -301,11 +547,12 @@ fun rotateNormCoords(normX: Float, normY: Float, rotationSteps: Int): Pair<Float
 
 fun formatNumberClean(value: Double): String {
   if (value.isNaN() || value.isInfinite()) return "ERR"
-  val roundedLong = value.toLong()
-  return if (kotlin.math.abs(value - roundedLong.toDouble()) < 1e-6) {
+  val normalized = if (kotlin.math.abs(value) < 1e-9) 0.0 else value
+  val roundedLong = normalized.toLong()
+  return if (kotlin.math.abs(normalized - roundedLong.toDouble()) < 1e-6) {
     roundedLong.toString()
   } else {
-    String.format(java.util.Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+    String.format(java.util.Locale.US, "%.2f", normalized).trimEnd('0').trimEnd('.')
   }
 }
 

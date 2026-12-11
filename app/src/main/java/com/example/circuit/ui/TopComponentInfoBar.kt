@@ -192,14 +192,31 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
     ComponentType.ADD,
     ComponentType.SUBTRACT,
     ComponentType.DIVIDE,
-    ComponentType.MULTIPLY ->
-      if (comp.runtime.divideByZero) "ERR ÷0"
+    ComponentType.MULTIPLY,
+    ComponentType.MODULO,
+    ComponentType.POWER,
+    ComponentType.ABSOLUTE,
+    ComponentType.NEGATE,
+    ComponentType.ROUND,
+    ComponentType.FLOOR,
+    ComponentType.CEILING,
+    ComponentType.MIN,
+    ComponentType.MAX ->
+      if (comp.runtime.divideByZero) "ERR"
       else "= ${(comp.runtime.outputs["out"] ?: SignalValue.NumberVal(0.0)).formatShort()}"
     ComponentType.AND,
     ComponentType.OR,
+    ComponentType.NAND,
     ComponentType.NOR,
     ComponentType.NOT,
-    ComponentType.XNOR ->
+    ComponentType.XOR,
+    ComponentType.XNOR,
+    ComponentType.EQUAL,
+    ComponentType.GREATER_THAN,
+    ComponentType.LESS_THAN,
+    ComponentType.GREATER_OR_EQUAL,
+    ComponentType.LESS_OR_EQUAL,
+    ComponentType.SIGNAL_EDGE ->
       (comp.runtime.outputs["out"] ?: SignalValue.BoolVal(false)).formatShort()
   }
 }

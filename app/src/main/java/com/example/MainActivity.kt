@@ -105,6 +105,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       onUpdateButtonToggleable = viewModel::updateButtonToggleable,
       onUpdateScreenCustomText = viewModel::updateScreenCustomText,
       onUpdate8x8Config = viewModel::update8x8Config,
+      onUpdateRoundDecimals = viewModel::updateRoundDecimals,
       onClear8x8Pixels = viewModel::clear8x8Pixels,
       modifier = Modifier.align(Alignment.BottomCenter),
     )

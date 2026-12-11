@@ -210,6 +210,7 @@ fun BottomCircuitDock(
   onUpdateButtonToggleable: (String, Boolean) -> Unit,
   onUpdateScreenCustomText: (String, String) -> Unit,
   onUpdate8x8Config: (String, Long?, Boolean?) -> Unit,
+  onUpdateRoundDecimals: (String, Int) -> Unit,
   onClear8x8Pixels: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -277,6 +278,7 @@ fun BottomCircuitDock(
         onUpdateButtonToggleable = onUpdateButtonToggleable,
         onUpdateScreenCustomText = onUpdateScreenCustomText,
         onUpdate8x8Config = onUpdate8x8Config,
+        onUpdateRoundDecimals = onUpdateRoundDecimals,
         onClear8x8Pixels = onClear8x8Pixels,
       )
     }
@@ -386,14 +388,14 @@ private fun BuildPanelWithConnectedCategories(
             ComponentCategory.DISPLAYS -> Icons.Rounded.Monitor
             ComponentCategory.MATH -> Icons.Rounded.Calculate
             ComponentCategory.GATES -> Icons.Rounded.Memory
-            ComponentCategory.INTERACTIVE -> Icons.Rounded.TouchApp
+            ComponentCategory.CONTROL -> Icons.Rounded.TouchApp
           }
         val accent =
           when (category) {
             ComponentCategory.DISPLAYS -> NodeUniversalWhite
             ComponentCategory.MATH -> NodeNumberGreen
             ComponentCategory.GATES -> NodeBoolOrange
-            ComponentCategory.INTERACTIVE -> AccentCyan
+            ComponentCategory.CONTROL -> AccentCyan
           }
 
         Row(
@@ -457,56 +459,68 @@ private fun BuildPanelWithConnectedCategories(
       val items = remember(activeCategory) {
         ComponentType.entries.filter { it.category == activeCategory }
       }
+      val hasMiniCategories = remember(items) { items.any { it.miniCategory != null } }
 
-      if (activeCategory == ComponentCategory.MATH) {
-        val operations = items.filter { it.miniCategory == "Operations" }
-        val others = items.filter { it.miniCategory == null }
+      if (hasMiniCategories) {
+        val grouped =
+          remember(items, activeCategory) {
+            val defaultLabel =
+              when (activeCategory) {
+                ComponentCategory.GATES -> "Logic"
+                ComponentCategory.CONTROL -> "Input"
+                else -> "General"
+              }
+            val ungrouped = items.filter { it.miniCategory == null }
+            val byMini = items.filter { it.miniCategory != null }.groupBy { it.miniCategory!! }
+            buildList {
+              if (ungrouped.isNotEmpty()) {
+                add(defaultLabel to ungrouped)
+              }
+              byMini.forEach { (miniName, groupItems) ->
+                add("($miniName)" to groupItems)
+              }
+            }
+          }
+
+        val categoryAccent =
+          when (activeCategory) {
+            ComponentCategory.DISPLAYS -> NodeUniversalWhite
+            ComponentCategory.MATH -> NodeNumberGreen
+            ComponentCategory.GATES -> NodeBoolOrange
+            ComponentCategory.CONTROL -> AccentCyan
+          }
+
         Row(
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalAlignment = Alignment.Bottom,
         ) {
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-              text = "(Operations)",
-              style = MaterialTheme.typography.labelSmall,
-              color = NodeNumberGreen,
-              modifier = Modifier.padding(start = 4.dp),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              operations.forEach { type ->
-                BuildComponentTile(
-                  type = type,
-                  selected = type == selectedBuildType,
-                  onClick = { onSelectBuildType(type) },
-                )
-              }
+          grouped.forEachIndexed { index, (groupTitle, groupItems) ->
+            if (index > 0) {
+              Box(
+                modifier =
+                  Modifier
+                    .padding(horizontal = 2.dp, vertical = 6.dp)
+                    .width(1.dp)
+                    .height(64.dp)
+                    .background(BorderSubtle),
+              )
             }
-          }
-
-          Box(
-            modifier =
-              Modifier
-                .padding(horizontal = 2.dp, vertical = 6.dp)
-                .width(1.dp)
-                .height(64.dp)
-                .background(BorderSubtle),
-          )
-
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-              text = "State",
-              style = MaterialTheme.typography.labelSmall,
-              color = TextMuted,
-              modifier = Modifier.padding(start = 4.dp),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              others.forEach { type ->
-                BuildComponentTile(
-                  type = type,
-                  selected = type == selectedBuildType,
-                  onClick = { onSelectBuildType(type) },
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(
+                text = groupTitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (groupTitle.startsWith("(")) categoryAccent else TextMuted,
+                modifier = Modifier.padding(start = 4.dp),
+              )
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                groupItems.forEach { type ->
+                  BuildComponentTile(
+                    type = type,
+                    selected = type == selectedBuildType,
+                    onClick = { onSelectBuildType(type) },
+                  )
+                }
               }
             }
           }
@@ -540,7 +554,7 @@ private fun BuildComponentTile(
       ComponentCategory.DISPLAYS -> NodeUniversalWhite
       ComponentCategory.MATH -> NodeNumberGreen
       ComponentCategory.GATES -> NodeBoolOrange
-      ComponentCategory.INTERACTIVE -> AccentCyan
+      ComponentCategory.CONTROL -> AccentCyan
     }
 
   Column(
@@ -603,6 +617,7 @@ private fun ConfigurationPartialPanel(
   onUpdateButtonToggleable: (String, Boolean) -> Unit,
   onUpdateScreenCustomText: (String, String) -> Unit,
   onUpdate8x8Config: (String, Long?, Boolean?) -> Unit,
+  onUpdateRoundDecimals: (String, Int) -> Unit,
   onClear8x8Pixels: (String) -> Unit,
 ) {
   Box(
@@ -715,6 +730,12 @@ private fun ConfigurationPartialPanel(
               comp = comp,
               onUpdateConfig = { color, trail -> onUpdate8x8Config(comp.id, color, trail) },
               onClearPixels = { onClear8x8Pixels(comp.id) },
+            )
+          }
+          ComponentType.ROUND -> {
+            RoundConfigSection(
+              comp = comp,
+              onUpdateDecimals = { onUpdateRoundDecimals(comp.id, it) },
             )
           }
           else -> {
@@ -1023,7 +1044,7 @@ private fun Screen8x8ConfigSection(
         )
       }
 
-      if (comp.config.screen8x8KeepTrail) {
+      if (comp.config.screen8x8KeepTrail || comp.runtime.litPixels.isNotEmpty()) {
         Button(
           onClick = onClearPixels,
           colors =
@@ -1033,6 +1054,51 @@ private fun Screen8x8ConfigSection(
             ),
         ) {
           Text("Clear", fontSize = 12.sp)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun RoundConfigSection(
+  comp: CircuitComponent,
+  onUpdateDecimals: (Int) -> Unit,
+) {
+  Row(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(12.dp))
+        .background(SurfaceCard)
+        .padding(horizontal = 12.dp, vertical = 10.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      text = "Decimal Places",
+      style = MaterialTheme.typography.bodyMedium,
+      color = TextSecondary,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+      listOf(0, 1, 2, 3).forEach { dec ->
+        val active = comp.config.roundDecimals == dec
+        Box(
+          modifier =
+            Modifier
+              .size(36.dp)
+              .clip(RoundedCornerShape(8.dp))
+              .background(if (active) NodeNumberGreen.copy(alpha = 0.2f) else AmoledBlack)
+              .border(1.dp, if (active) NodeNumberGreen else BorderSubtle, RoundedCornerShape(8.dp))
+              .clickable { onUpdateDecimals(dec) }
+              .testTag("round_decimals_$dec"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = dec.toString(),
+            style = MaterialTheme.typography.labelMedium,
+            color = if (active) NodeNumberGreen else TextSecondary,
+          )
         }
       }
     }

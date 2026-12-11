@@ -7,7 +7,11 @@ import com.example.circuit.model.PortSpec
 import com.example.circuit.model.SignalType
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.Wire
+import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.pow
+import kotlin.math.round
 
 sealed interface WireValidationResult {
   data class Valid(
@@ -89,41 +93,50 @@ object CircuitSimulator {
       if (comp.type == ComponentType.BUTTON && !comp.config.buttonToggleable) {
         val active = comp.runtime.buttonPulseUntilMs > nowMs
         if (active != comp.runtime.buttonActive) {
-          stateMap[id] =
-            comp.copy(runtime = comp.runtime.copy(buttonActive = active))
+          stateMap[id] = comp.copy(runtime = comp.runtime.copy(buttonActive = active))
         }
       }
     }
 
-    // 2. Propagate combinational logic until stable (max N + 2 passes)
-    val maxPasses = (components.size + 2).coerceIn(3, 32)
-    repeat(maxPasses) {
-      var changed = false
-      for (comp in components) {
-        val current = stateMap[comp.id] ?: continue
-        val resolvedInputs = resolveInputs(current, wiresByTarget, stateMap)
-        val (newOutputs, divByZero) = evaluateOutputs(current, resolvedInputs)
-        if (
-          newOutputs != current.runtime.outputs ||
-            resolvedInputs != current.runtime.inputs ||
-            divByZero != current.runtime.divideByZero
-        ) {
-          stateMap[comp.id] =
-            current.copy(
-              runtime =
-                current.runtime.copy(
-                  inputs = resolvedInputs,
-                  outputs = newOutputs,
-                  divideByZero = divByZero,
-                ),
-            )
-          changed = true
-        }
+    // 2. Propagate combinational logic until stable
+    propagateCombinational(components, wiresByTarget, stateMap)
+
+    // 3. Process Signal Edge detectors (convert rising Bool input into a single-tick pulse)
+    var edgeChanged = false
+    for (comp in components) {
+      if (comp.type != ComponentType.SIGNAL_EDGE) continue
+      val current = stateMap[comp.id] ?: continue
+      val resolvedInputs = resolveInputs(current, wiresByTarget, stateMap)
+      val inVal = (resolvedInputs["in"] as? SignalValue.BoolVal)?.value ?: false
+      val triggered = !current.runtime.prevEdgeInput && inVal
+      val newFlashUntil = if (triggered) nowMs + 180L else current.runtime.edgeFlashUntilMs
+
+      if (
+        triggered != current.runtime.edgePulseActive ||
+          inVal != current.runtime.prevEdgeInput
+      ) {
+        edgeChanged = true
       }
-      if (!changed) return@repeat
+
+      stateMap[comp.id] =
+        current.copy(
+          runtime =
+            current.runtime.copy(
+              inputs = resolvedInputs,
+              prevEdgeInput = inVal,
+              edgePulseActive = triggered,
+              edgeFlashUntilMs = newFlashUntil,
+              outputs = mapOf("out" to SignalValue.BoolVal(triggered)),
+            ),
+        )
     }
 
-    // 3. Process sequential components (Counter rising-edge +1 and Rst) once per tick
+    // Re-propagate downstream gates if any Signal Edge pulse state changed
+    if (edgeChanged) {
+      propagateCombinational(components, wiresByTarget, stateMap)
+    }
+
+    // 4. Process Counter sequential updates (+1 rising edge and Rst) once per tick
     var sequentialChanged = false
     for (comp in components) {
       if (comp.type != ComponentType.COUNTER) continue
@@ -158,36 +171,12 @@ object CircuitSimulator {
         )
     }
 
-    // 4. Re-propagate if any sequential counter changed so downstream math/displays update immediately
+    // 5. Re-propagate if any sequential counter changed so downstream math/comparators/displays update immediately
     if (sequentialChanged) {
-      repeat(maxPasses) {
-        var changed = false
-        for (comp in components) {
-          val current = stateMap[comp.id] ?: continue
-          val resolvedInputs = resolveInputs(current, wiresByTarget, stateMap)
-          val (newOutputs, divByZero) = evaluateOutputs(current, resolvedInputs)
-          if (
-            newOutputs != current.runtime.outputs ||
-              resolvedInputs != current.runtime.inputs ||
-              divByZero != current.runtime.divideByZero
-          ) {
-            stateMap[comp.id] =
-              current.copy(
-                runtime =
-                  current.runtime.copy(
-                    inputs = resolvedInputs,
-                    outputs = newOutputs,
-                    divideByZero = divByZero,
-                  ),
-              )
-            changed = true
-          }
-        }
-        if (!changed) return@repeat
-      }
+      propagateCombinational(components, wiresByTarget, stateMap)
     }
 
-    // 5. Update Display components (Screen & 8x8 Screen) final visual state
+    // 6. Update Display components (Screen & 8x8 Screen) final visual state
     for (comp in components) {
       val current = stateMap[comp.id] ?: continue
       val resolvedInputs = resolveInputs(current, wiresByTarget, stateMap)
@@ -196,7 +185,7 @@ object CircuitSimulator {
         val hasY = wiresByTarget.containsKey(current.id to "y")
         val newPixels =
           if (!hasX && !hasY) {
-            emptySet()
+            if (current.config.screen8x8KeepTrail) current.runtime.litPixels else emptySet()
           } else {
             val rawX = (resolvedInputs["x"] as? SignalValue.NumberVal)?.value ?: 0.0
             val rawY = (resolvedInputs["y"] as? SignalValue.NumberVal)?.value ?: 0.0
@@ -228,6 +217,39 @@ object CircuitSimulator {
     }
 
     return components.map { stateMap[it.id] ?: it }
+  }
+
+  private fun propagateCombinational(
+    components: List<CircuitComponent>,
+    wiresByTarget: Map<Pair<String, String>, Wire>,
+    stateMap: MutableMap<String, CircuitComponent>,
+  ) {
+    val maxPasses = (components.size + 2).coerceIn(3, 32)
+    repeat(maxPasses) {
+      var changed = false
+      for (comp in components) {
+        val current = stateMap[comp.id] ?: continue
+        val resolvedInputs = resolveInputs(current, wiresByTarget, stateMap)
+        val (newOutputs, divByZero) = evaluateOutputs(current, resolvedInputs)
+        if (
+          newOutputs != current.runtime.outputs ||
+            resolvedInputs != current.runtime.inputs ||
+            divByZero != current.runtime.divideByZero
+        ) {
+          stateMap[comp.id] =
+            current.copy(
+              runtime =
+                current.runtime.copy(
+                  inputs = resolvedInputs,
+                  outputs = newOutputs,
+                  divideByZero = divByZero,
+                ),
+            )
+          changed = true
+        }
+      }
+      if (!changed) return
+    }
   }
 
   private fun resolveInputs(
@@ -267,6 +289,9 @@ object CircuitSimulator {
       ComponentType.BUTTON ->
         mapOf("out" to SignalValue.BoolVal(comp.runtime.buttonActive)) to false
 
+      ComponentType.SIGNAL_EDGE ->
+        mapOf("out" to SignalValue.BoolVal(comp.runtime.edgePulseActive)) to false
+
       ComponentType.COUNTER ->
         mapOf("out" to SignalValue.NumberVal(comp.runtime.counterValue)) to false
 
@@ -281,12 +306,58 @@ object CircuitSimulator {
 
       ComponentType.DIVIDE -> {
         val divisor = num("b")
-        if (kotlin.math.abs(divisor) < 1e-9) {
+        if (abs(divisor) < 1e-9) {
           mapOf("out" to SignalValue.NumberVal(0.0)) to true
         } else {
           mapOf("out" to SignalValue.NumberVal(num("a") / divisor)) to false
         }
       }
+
+      ComponentType.MODULO -> {
+        val divisor = num("b")
+        if (abs(divisor) < 1e-9) {
+          mapOf("out" to SignalValue.NumberVal(0.0)) to true
+        } else {
+          mapOf("out" to SignalValue.NumberVal(num("a") % divisor)) to false
+        }
+      }
+
+      ComponentType.POWER -> {
+        val res = num("a").pow(num("b"))
+        if (res.isNaN() || res.isInfinite()) {
+          mapOf("out" to SignalValue.NumberVal(0.0)) to true
+        } else {
+          mapOf("out" to SignalValue.NumberVal(res)) to false
+        }
+      }
+
+      ComponentType.ABSOLUTE ->
+        mapOf("out" to SignalValue.NumberVal(abs(num("in")))) to false
+
+      ComponentType.NEGATE -> {
+        val v = -num("in")
+        val normalized = if (abs(v) < 1e-9) 0.0 else v
+        mapOf("out" to SignalValue.NumberVal(normalized)) to false
+      }
+
+      ComponentType.ROUND -> {
+        val decimals = comp.config.roundDecimals.coerceIn(0, 4)
+        val factor = 10.0.pow(decimals)
+        val rounded = round(num("in") * factor) / factor
+        mapOf("out" to SignalValue.NumberVal(if (abs(rounded) < 1e-9) 0.0 else rounded)) to false
+      }
+
+      ComponentType.FLOOR ->
+        mapOf("out" to SignalValue.NumberVal(floor(num("in")))) to false
+
+      ComponentType.CEILING ->
+        mapOf("out" to SignalValue.NumberVal(ceil(num("in")))) to false
+
+      ComponentType.MIN ->
+        mapOf("out" to SignalValue.NumberVal(minOf(num("a"), num("b")))) to false
+
+      ComponentType.MAX ->
+        mapOf("out" to SignalValue.NumberVal(maxOf(num("a"), num("b")))) to false
 
       ComponentType.AND ->
         mapOf("out" to SignalValue.BoolVal(bool("a") && bool("b"))) to false
@@ -294,14 +365,35 @@ object CircuitSimulator {
       ComponentType.OR ->
         mapOf("out" to SignalValue.BoolVal(bool("a") || bool("b"))) to false
 
+      ComponentType.NAND ->
+        mapOf("out" to SignalValue.BoolVal(!(bool("a") && bool("b")))) to false
+
       ComponentType.NOR ->
         mapOf("out" to SignalValue.BoolVal(!(bool("a") || bool("b")))) to false
 
       ComponentType.NOT ->
         mapOf("out" to SignalValue.BoolVal(!bool("in"))) to false
 
+      ComponentType.XOR ->
+        mapOf("out" to SignalValue.BoolVal(bool("a") != bool("b"))) to false
+
       ComponentType.XNOR ->
         mapOf("out" to SignalValue.BoolVal(bool("a") == bool("b"))) to false
+
+      ComponentType.EQUAL ->
+        mapOf("out" to SignalValue.BoolVal(abs(num("a") - num("b")) < 1e-6)) to false
+
+      ComponentType.GREATER_THAN ->
+        mapOf("out" to SignalValue.BoolVal(num("a") > num("b") + 1e-9)) to false
+
+      ComponentType.LESS_THAN ->
+        mapOf("out" to SignalValue.BoolVal(num("a") < num("b") - 1e-9)) to false
+
+      ComponentType.GREATER_OR_EQUAL ->
+        mapOf("out" to SignalValue.BoolVal(num("a") >= num("b") - 1e-9)) to false
+
+      ComponentType.LESS_OR_EQUAL ->
+        mapOf("out" to SignalValue.BoolVal(num("a") <= num("b") + 1e-9)) to false
     }
   }
 }

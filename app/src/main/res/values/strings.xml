@@ -6,7 +6,7 @@
     <string name="cat_displays">Displays</string>
     <string name="cat_math">Math</string>
     <string name="cat_gates">Gates</string>
-    <string name="cat_interactive">Interactive</string>
+    <string name="cat_control">Control</string>
     <string name="action_confirm">Confirm</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_rotate">Rotate</string>

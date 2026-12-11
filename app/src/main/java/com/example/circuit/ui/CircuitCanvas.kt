@@ -228,7 +228,9 @@ fun CircuitCanvas(
 
             // Otherwise: unconditional Pan (and pinch zoom) OR single Tap
             var movedPastSlop = false
+            var prevPointerCount = 1
             var lastCentroid = down.position
+            val canvasCenter = Offset(sizeAtDown.width / 2f, sizeAtDown.height / 2f)
 
             while (true) {
               val event = awaitPointerEvent()
@@ -244,30 +246,45 @@ fun CircuitCanvas(
                 val centroid =
                   pressedChanges.fold(Offset.Zero) { acc, c -> acc + c.position } /
                     pressedChanges.size.toFloat()
-                if (zoomChange != 1f) {
-                  currentOnZoom(zoomChange, centroid)
+
+                if (prevPointerCount < 2) {
+                  // Reset centroid on 1->2 finger transition to prevent jump
+                  lastCentroid = centroid
+                } else {
+                  val panDelta = centroid - lastCentroid
+                  if (panDelta != Offset.Zero) {
+                    currentOnPan(panDelta)
+                  }
+                  if (zoomChange != 1f && zoomChange.isFinite()) {
+                    currentOnZoom(zoomChange, centroid - canvasCenter)
+                  }
+                  lastCentroid = centroid
                 }
-                val panDelta = centroid - lastCentroid
-                if (panDelta != Offset.Zero) {
-                  currentOnPan(panDelta)
-                }
-                lastCentroid = centroid
+                prevPointerCount = pressedChanges.size
                 pressedChanges.forEach { it.consume() }
               } else {
                 val pointer = pressedChanges.first()
-                val totalDist =
-                  hypot(pointer.position.x - down.position.x, pointer.position.y - down.position.y)
-                if (totalDist > touchSlop) {
-                  movedPastSlop = true
-                }
-                if (movedPastSlop) {
-                  val delta = pointer.position - lastCentroid
-                  if (delta != Offset.Zero) {
-                    currentOnPan(delta)
-                  }
+                if (prevPointerCount >= 2) {
+                  // Reset anchor on 2->1 finger transition to prevent jump
+                  lastCentroid = pointer.position
+                  prevPointerCount = 1
                   pointer.consume()
+                } else {
+                  val totalDist =
+                    hypot(pointer.position.x - down.position.x, pointer.position.y - down.position.y)
+                  if (totalDist > touchSlop) {
+                    movedPastSlop = true
+                  }
+                  if (movedPastSlop) {
+                    val delta = pointer.position - lastCentroid
+                    if (delta != Offset.Zero) {
+                      currentOnPan(delta)
+                    }
+                    pointer.consume()
+                  }
+                  lastCentroid = pointer.position
+                  prevPointerCount = 1
                 }
-                lastCentroid = pointer.position
               }
             }
 
@@ -533,40 +550,61 @@ private fun DrawScope.drawCircuitComponent(
     }
 
     ComponentType.SCREEN_8X8 -> {
-      // Thinner borderline and pure black inside
+      // Thinner borderline and pure black inside with compacted 8x8 pixels
       drawRoundRect(
         color = AmoledBlack,
         topLeft = rectTopLeft,
         size = rectSize,
-        cornerRadius = CornerRadius(compSize * 0.04f),
-      )
-      drawRoundRect(
-        color = if (isSelected) AccentCyan else Color(0xFF333C4D),
-        topLeft = rectTopLeft,
-        size = rectSize,
-        cornerRadius = CornerRadius(compSize * 0.04f),
-        style = Stroke(width = if (isSelected) 1.8f else 0.9f),
+        cornerRadius = CornerRadius(compSize * 0.03f),
       )
 
-      val innerPad = rectSize.width * 0.08f
-      val gridArea = rectSize.width - innerPad * 2f
-      val pixelCell = gridArea / 8f
-      val pixelGap = (pixelCell * 0.14f).coerceAtLeast(1f)
+      val innerPad = 1.5f
+      val gridW = (rectSize.width - innerPad * 2f).coerceAtLeast(8f)
+      val gridH = (rectSize.height - innerPad * 2f).coerceAtLeast(8f)
+      val pixelW = gridW / 8f
+      val pixelH = gridH / 8f
       val pixelColor = Color(comp.config.screen8x8ColorArgb)
 
       for (py in 0 until 8) {
         for (px in 0 until 8) {
           val lit = comp.runtime.litPixels.contains(px to py)
-          val cellLeft = rectTopLeft.x + innerPad + px * pixelCell + pixelGap / 2f
-          val cellTop = rectTopLeft.y + innerPad + py * pixelCell + pixelGap / 2f
-          val cellSide = pixelCell - pixelGap
-          drawRect(
-            color = if (lit) pixelColor else Color(0xFF0E1219),
-            topLeft = Offset(cellLeft, cellTop),
-            size = Size(cellSide, cellSide),
-          )
+          if (lit) {
+            val cellLeft = rectTopLeft.x + innerPad + px * pixelW
+            val cellTop = rectTopLeft.y + innerPad + py * pixelH
+            drawRect(
+              color = pixelColor,
+              topLeft = Offset(cellLeft, cellTop),
+              size = Size(pixelW + 0.5f, pixelH + 0.5f),
+            )
+          }
         }
       }
+
+      // Subtle hairline matrix lines over pure black interior
+      for (i in 1 until 8) {
+        val x = rectTopLeft.x + innerPad + i * pixelW
+        val y = rectTopLeft.y + innerPad + i * pixelH
+        drawLine(
+          color = Color(0xFF10141C),
+          start = Offset(x, rectTopLeft.y + innerPad),
+          end = Offset(x, rectTopLeft.y + innerPad + gridH),
+          strokeWidth = 0.6f,
+        )
+        drawLine(
+          color = Color(0xFF10141C),
+          start = Offset(rectTopLeft.x + innerPad, y),
+          end = Offset(rectTopLeft.x + innerPad + gridW, y),
+          strokeWidth = 0.6f,
+        )
+      }
+
+      drawRoundRect(
+        color = if (isSelected) AccentCyan else Color(0xFF333C4D),
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = CornerRadius(compSize * 0.03f),
+        style = Stroke(width = if (isSelected) 1.8f else 0.9f),
+      )
     }
 
     ComponentType.BUTTON -> {
@@ -619,7 +657,16 @@ private fun DrawScope.drawCircuitComponent(
     ComponentType.SUBTRACT,
     ComponentType.DIVIDE,
     ComponentType.MULTIPLY,
-    ComponentType.COUNTER -> {
+    ComponentType.MODULO,
+    ComponentType.POWER,
+    ComponentType.ABSOLUTE,
+    ComponentType.NEGATE,
+    ComponentType.COUNTER,
+    ComponentType.ROUND,
+    ComponentType.FLOOR,
+    ComponentType.CEILING,
+    ComponentType.MIN,
+    ComponentType.MAX -> {
       val outNum = (comp.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: 0.0
       val isNonZero = outNum != 0.0
       drawRoundRect(
@@ -643,15 +690,10 @@ private fun DrawScope.drawCircuitComponent(
       )
 
       val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
-      val topLabel =
-        if (comp.type == ComponentType.COUNTER) {
-          "CNT"
-        } else {
-          comp.type.shortLabel
-        }
+      val topLabel = comp.type.shortLabel
       val bottomValue =
         if (comp.runtime.divideByZero) {
-          "÷0"
+          "ERR"
         } else if (comp.type == ComponentType.COUNTER) {
           formatNumberClean(comp.runtime.counterValue)
         } else {
@@ -688,10 +730,24 @@ private fun DrawScope.drawCircuitComponent(
 
     ComponentType.AND,
     ComponentType.OR,
+    ComponentType.NAND,
     ComponentType.NOR,
     ComponentType.NOT,
-    ComponentType.XNOR -> {
+    ComponentType.XOR,
+    ComponentType.XNOR,
+    ComponentType.EQUAL,
+    ComponentType.GREATER_THAN,
+    ComponentType.LESS_THAN,
+    ComponentType.GREATER_OR_EQUAL,
+    ComponentType.LESS_OR_EQUAL,
+    ComponentType.SIGNAL_EDGE -> {
       val outBool = (comp.runtime.outputs["out"] as? SignalValue.BoolVal)?.value ?: false
+      val isFlashing =
+        comp.type == ComponentType.SIGNAL_EDGE &&
+          (outBool || System.currentTimeMillis() < comp.runtime.edgeFlashUntilMs)
+      val isLit = outBool || isFlashing
+      val litColor = if (comp.type == ComponentType.SIGNAL_EDGE) AccentCyan else NodeBoolOrange
+
       drawRoundRect(
         color = SurfacePanel,
         topLeft = rectTopLeft,
@@ -702,13 +758,13 @@ private fun DrawScope.drawCircuitComponent(
         color =
           when {
             isSelected -> AccentCyan
-            outBool -> NodeBoolOrange
+            isLit -> litColor
             else -> BorderSubtle
           },
         topLeft = rectTopLeft,
         size = rectSize,
         cornerRadius = corner,
-        style = Stroke(width = if (isSelected || outBool) 2.1f else 1.4f),
+        style = Stroke(width = if (isSelected || isLit) 2.1f else 1.4f),
       )
 
       val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
@@ -721,13 +777,13 @@ private fun DrawScope.drawCircuitComponent(
           TextStyle(
             fontFamily = SpaceGroteskFontFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = (compSize * 0.16f).coerceIn(10f, 18f).sp / density,
-            color = if (outBool) NodeBoolOrange else TextPrimary,
+            fontSize = (compSize * 0.15f).coerceIn(9f, 17f).sp / density,
+            color = if (isLit) litColor else TextPrimary,
           ),
       )
       drawCenteredText(
         textMeasurer = textMeasurer,
-        text = if (outBool) "1" else "0",
+        text = if (isLit) "1" else "0",
         center = Offset(center.x, center.y + rectSize.height * 0.18f),
         maxWidth = rectSize.width * 0.85f,
         style =
@@ -735,7 +791,7 @@ private fun DrawScope.drawCircuitComponent(
             fontFamily = JetBrainsMonoFontFamily,
             fontWeight = FontWeight.Medium,
             fontSize = (compSize * 0.14f).coerceIn(9f, 15f).sp / density,
-            color = if (outBool) NodeBoolOrange else TextMuted,
+            color = if (isLit) litColor else TextMuted,
           ),
       )
     }
