@@ -14,13 +14,15 @@ enum class ToolMode {
   CONFIGURE,
 }
 
-enum class ComponentCategory(val displayName: String) {
+enum class ComponentCategory(val displayName: String, val isUpcoming: Boolean = false) {
   DISPLAYS("Displays"),
   MATH("Math"),
   GATES("Gates"),
   CONTROL("Control"),
   STRING("String"),
   MEMORY("Memory"),
+  VECTOR2("Vector2(X,Y)", isUpcoming = true),
+  SENSORS("Sensors", isUpcoming = true),
 }
 
 enum class SignalType(val displayName: String, val color: Color) {
@@ -616,6 +618,48 @@ enum class ComponentType(
         PortSpec("out", "Taken", NodeDirection.OUTPUT, SignalType.STRING, 1f, 0.50f),
       ),
   ),
+  STRING_LOWERCASE(
+    displayName = "Lowercase",
+    shortLabel = "LOW",
+    category = ComponentCategory.STRING,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Converts all letters in String Str to lowercase.",
+    ports =
+      listOf(
+        PortSpec("in", "Str", NodeDirection.INPUT, SignalType.STRING, 0f, 0.50f),
+        PortSpec("out", "Str", NodeDirection.OUTPUT, SignalType.STRING, 1f, 0.50f),
+      ),
+  ),
+  STRING_UPPERCASE(
+    displayName = "Uppercase",
+    shortLabel = "UPR",
+    category = ComponentCategory.STRING,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Converts all letters in String Str to UPPERCASE.",
+    ports =
+      listOf(
+        PortSpec("in", "Str", NodeDirection.INPUT, SignalType.STRING, 0f, 0.50f),
+        PortSpec("out", "Str", NodeDirection.OUTPUT, SignalType.STRING, 1f, 0.50f),
+      ),
+  ),
+  STRING_INSERT(
+    displayName = "Insert",
+    shortLabel = "INS",
+    category = ComponentCategory.STRING,
+    miniCategory = "Advanced",
+    gridSpan = 2,
+    description = "Adds Str into Srcstr in between 1-based indexes Ind1 and Ind2.",
+    ports =
+      listOf(
+        PortSpec("ind1", "Ind1", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.16f),
+        PortSpec("ind2", "Ind2", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.39f),
+        PortSpec("str", "Str", NodeDirection.INPUT, SignalType.STRING, 0f, 0.61f),
+        PortSpec("srcstr", "Srcstr", NodeDirection.INPUT, SignalType.STRING, 0f, 0.84f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.STRING, 1f, 0.50f),
+      ),
+  ),
 
   // --- MEMORY ---
   MEMORY_1BIT(
@@ -667,6 +711,24 @@ data class ComponentConfig(
       ConstantMode.NUMBER -> SignalValue.NumberVal(memoryDefaultNumber)
       ConstantMode.STRING -> SignalValue.StringVal(memoryDefaultString)
       ConstantMode.BOOL -> SignalValue.BoolVal(memoryDefaultBool)
+    }
+
+  fun constNumberForPort(portId: String): Double =
+    when (portId) {
+      "a", "ind", "ind1" -> constA
+      "b", "ind2" -> constB
+      "in" -> constIn
+      else -> 0.0
+    }
+
+  fun constStringForPort(type: ComponentType, portId: String): String =
+    when {
+      portId == "a" -> constStrA
+      portId == "b" -> constStrB
+      portId == "srcstr" -> constStrIn
+      type == ComponentType.STRING_INSERT && portId == "str" -> constStrA
+      portId == "in" || portId == "str" -> constStrIn
+      else -> ""
     }
 }
 

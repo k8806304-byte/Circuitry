@@ -564,9 +564,19 @@ private fun LiveComponentPropertyCard(
           }
 
           ComponentType.STRING_LENGTH,
-          ComponentType.STRING_REVERSE -> {
+          ComponentType.STRING_REVERSE,
+          ComponentType.STRING_LOWERCASE,
+          ComponentType.STRING_UPPERCASE -> {
             DbgTextField(
-              label = if (isPortWired.contains("in")) "A (Wired)" else "Const String A",
+              label =
+                if (isPortWired.contains("in")) "Str (Wired)"
+                else if (comp.type == ComponentType.STRING_LOWERCASE ||
+                  comp.type == ComponentType.STRING_UPPERCASE
+                ) {
+                  "Const Str"
+                } else {
+                  "Const String A"
+                },
               value = comp.config.constStrIn,
               enabled = !isPortWired.contains("in"),
               onApply = onUpdateConstStrIn,
@@ -609,6 +619,37 @@ private fun LiveComponentPropertyCard(
               label = if (isPortWired.contains("str")) "Str (Wired)" else "Const Str",
               value = comp.config.constStrIn,
               enabled = !isPortWired.contains("str"),
+              onApply = onUpdateConstStrIn,
+            )
+          }
+
+          ComponentType.STRING_INSERT -> {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              DbgNumberField(
+                label = if (isPortWired.contains("ind1")) "Ind1 (Wired)" else "Const Ind1",
+                value = comp.config.constA,
+                enabled = !isPortWired.contains("ind1"),
+                onApply = onUpdateConstA,
+                modifier = Modifier.weight(1f),
+              )
+              DbgNumberField(
+                label = if (isPortWired.contains("ind2")) "Ind2 (Wired)" else "Const Ind2",
+                value = comp.config.constB,
+                enabled = !isPortWired.contains("ind2"),
+                onApply = onUpdateConstB,
+                modifier = Modifier.weight(1f),
+              )
+            }
+            DbgTextField(
+              label = if (isPortWired.contains("str")) "Str (Wired)" else "Const Str (Insert)",
+              value = comp.config.constStrA,
+              enabled = !isPortWired.contains("str"),
+              onApply = onUpdateConstStrA,
+            )
+            DbgTextField(
+              label = if (isPortWired.contains("srcstr")) "Srcstr (Wired)" else "Const Srcstr",
+              value = comp.config.constStrIn,
+              enabled = !isPortWired.contains("srcstr"),
               onApply = onUpdateConstStrIn,
             )
           }

@@ -353,12 +353,7 @@ object CircuitSimulator {
       return if (sig is SignalValue.NumberVal) {
         sig.value
       } else {
-        when (portId) {
-          "a", "ind", "ind1" -> comp.config.constA
-          "b", "ind2" -> comp.config.constB
-          "in" -> comp.config.constIn
-          else -> 0.0
-        }
+        comp.config.constNumberForPort(portId)
       }
     }
 
@@ -370,24 +365,13 @@ object CircuitSimulator {
         is SignalValue.StringVal -> sig.value
         is SignalValue.NumberVal -> formatNumberClean(sig.value)
         is SignalValue.BoolVal -> if (sig.value) "TRUE" else "FALSE"
-        else ->
-          when (portId) {
-            "a" -> comp.config.constStrA
-            "b" -> comp.config.constStrB
-            "in", "str" -> comp.config.constStrIn
-            else -> ""
-          }
+        else -> comp.config.constStringForPort(comp.type, portId)
       }
 
     fun hasValue(portId: String): Boolean {
       val sig = inputs[portId]
       if (sig != null && sig != SignalValue.Unconnected) return true
-      return when (portId) {
-        "a" -> comp.config.constStrA.isNotEmpty()
-        "b" -> comp.config.constStrB.isNotEmpty()
-        "in", "str" -> comp.config.constStrIn.isNotEmpty()
-        else -> false
-      }
+      return comp.config.constStringForPort(comp.type, portId).isNotEmpty()
     }
 
     return when (comp.type) {
@@ -572,6 +556,22 @@ object CircuitSimulator {
             s.substring(startIdx, endIdx + 1)
           }
         mapOf("out" to SignalValue.StringVal(taken)) to false
+      }
+
+      ComponentType.STRING_LOWERCASE ->
+        mapOf("out" to SignalValue.StringVal(str("in").lowercase(java.util.Locale.US))) to false
+
+      ComponentType.STRING_UPPERCASE ->
+        mapOf("out" to SignalValue.StringVal(str("in").uppercase(java.util.Locale.US))) to false
+
+      ComponentType.STRING_INSERT -> {
+        val src = str("srcstr")
+        val addStr = str("str")
+        val ind1 = floor(num("ind1")).toInt()
+        val ind2 = floor(num("ind2")).toInt()
+        val insertPos = floor((ind1 + ind2) / 2.0).toInt().coerceIn(0, src.length)
+        val combined = src.substring(0, insertPos) + addStr + src.substring(insertPos)
+        mapOf("out" to SignalValue.StringVal(combined)) to false
       }
     }
   }

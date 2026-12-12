@@ -265,7 +265,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         },
         onExportLog = { logText ->
           pendingBugLogText = logText
-          createBugLogLauncher.launch("circuitry_v14_debugger_log.txt")
+          createBugLogLauncher.launch("circuitry_v15_debugger_log.txt")
         },
         onClose = viewModel::closeBugTester,
         onStepTick = viewModel::stepSimulationOnce,

@@ -252,22 +252,10 @@ fun TopComponentInfoBar(
                   } else if (port.signalType == SignalType.NUMBER &&
                     comp.type != ComponentType.SCREEN_8X8
                   ) {
-                    val cVal =
-                      when (port.id) {
-                        "a", "ind", "ind1" -> comp.config.constA
-                        "b", "ind2" -> comp.config.constB
-                        "in" -> comp.config.constIn
-                        else -> 0.0
-                      }
+                    val cVal = comp.config.constNumberForPort(port.id)
                     formatNumberClean(cVal)
                   } else if (port.signalType == SignalType.STRING) {
-                    val sVal =
-                      when (port.id) {
-                        "a" -> comp.config.constStrA
-                        "b" -> comp.config.constStrB
-                        "in", "str" -> comp.config.constStrIn
-                        else -> ""
-                      }
+                    val sVal = comp.config.constStringForPort(comp.type, port.id)
                     if (sVal.isNotEmpty()) "\"$sVal\"" else "--"
                   } else {
                     "--"
@@ -366,7 +354,10 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
     ComponentType.STRING_COMPARE_STR,
     ComponentType.STRING_REVERSE,
     ComponentType.STRING_SPLIT,
-    ComponentType.STRING_SUBSTRING ->
+    ComponentType.STRING_SUBSTRING,
+    ComponentType.STRING_LOWERCASE,
+    ComponentType.STRING_UPPERCASE,
+    ComponentType.STRING_INSERT ->
       (comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()
     ComponentType.STRING_LENGTH ->
       "LEN ${(comp.runtime.outputs["out"] ?: SignalValue.NumberVal(0.0)).formatShort()}"

@@ -802,7 +802,121 @@ class CircuitSimulatorTest {
   }
 
   @Test
-  fun `debugger audits backend storage all 41 components tools and subsystems cleanly`() = runTest {
+  fun `string lowercase uppercase and insert compute accurately including helo example`() {
+    val cStr =
+      CircuitComponent(
+        id = "cs",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 0,
+        config = ComponentConfig(constantMode = ConstantMode.STRING, constantString = "CiRcUiTrY"),
+      )
+    val cIns =
+      CircuitComponent(
+        id = "cins",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 3,
+        config = ComponentConfig(constantMode = ConstantMode.STRING, constantString = "l"),
+      )
+    val cSrc =
+      CircuitComponent(
+        id = "csrc",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 6,
+        config = ComponentConfig(constantMode = ConstantMode.STRING, constantString = "helo"),
+      )
+    val cInd1 =
+      CircuitComponent(
+        id = "ci1",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 9,
+        config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 2.0),
+      )
+    val cInd2 =
+      CircuitComponent(
+        id = "ci2",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 12,
+        config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 4.0),
+      )
+
+    val lower =
+      CircuitComponent(
+        id = "low",
+        type = ComponentType.STRING_LOWERCASE,
+        gridX = 3,
+        gridY = 0,
+        config = ComponentConfig(constStrIn = "HeLLo"),
+      )
+    val upper =
+      CircuitComponent(
+        id = "upr",
+        type = ComponentType.STRING_UPPERCASE,
+        gridX = 3,
+        gridY = 3,
+        config = ComponentConfig(constStrIn = "Logic"),
+      )
+    val insertConst =
+      CircuitComponent(
+        id = "insc",
+        type = ComponentType.STRING_INSERT,
+        gridX = 3,
+        gridY = 6,
+        config = ComponentConfig(constA = 2.0, constB = 4.0, constStrA = "l", constStrIn = "helo"),
+      )
+    val insertWired =
+      CircuitComponent(
+        id = "insw",
+        type = ComponentType.STRING_INSERT,
+        gridX = 3,
+        gridY = 9,
+      )
+
+    // Unwired: evaluate directly from component configuration constants
+    var res =
+      CircuitSimulator.step(listOf(lower, upper, insertConst), emptyList(), 100L).associateBy {
+        it.id
+      }
+    assertEquals(SignalValue.StringVal("hello"), res["low"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.StringVal("LOGIC"), res["upr"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.StringVal("hello"), res["insc"]!!.runtime.outputs["out"])
+
+    // Wired: verify exact "helo" + "l" with Ind1=2, Ind2=4 -> "hello" and Lower/Upper live signals
+    val wires =
+      listOf(
+        Wire("w1", "cs", "out", "low", "in"),
+        Wire("w2", "cs", "out", "upr", "in"),
+        Wire("w3", "ci1", "out", "insw", "ind1"),
+        Wire("w4", "ci2", "out", "insw", "ind2"),
+        Wire("w5", "cins", "out", "insw", "str"),
+        Wire("w6", "csrc", "out", "insw", "srcstr"),
+      )
+    res =
+      CircuitSimulator.step(
+        listOf(cStr, cIns, cSrc, cInd1, cInd2, lower, upper, insertWired),
+        wires,
+        200L,
+      ).associateBy { it.id }
+
+    assertEquals(SignalValue.StringVal("circuitry"), res["low"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.StringVal("CIRCUITRY"), res["upr"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.StringVal("hello"), res["insw"]!!.runtime.outputs["out"])
+  }
+
+  @Test
+  fun `manual repository exposes shortened IO glossary and upcoming categories`() {
+    val tokens = com.example.circuit.data.ManualRepository.shortenedIoGlossary.map { it.symbol }
+    assertTrue(tokens.containsAll(listOf("Str", "Num", "A / B", "Bool", "Uni", "Srcstr", "Ind")))
+    assertTrue(com.example.circuit.model.ComponentCategory.VECTOR2.isUpcoming)
+    assertTrue(com.example.circuit.model.ComponentCategory.SENSORS.isUpcoming)
+  }
+
+  @Test
+  fun `debugger audits backend storage all 44 components tools and subsystems cleanly`() = runTest {
     val tempSavesDir = Files.createTempDirectory("circuitry_dbg_saves").toFile()
     try {
       val progressUpdates = mutableListOf<Int>()
@@ -828,13 +942,14 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals(41, ComponentType.entries.size)
+      assertEquals(44, ComponentType.entries.size)
       assertTrue(report.entries.size >= ComponentType.entries.size + 8)
       assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.BACKEND })
       assertTrue(report.entries.any { it.componentType == ComponentType.MUX })
+      assertTrue(report.entries.any { it.componentType == ComponentType.STRING_INSERT })
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V1.4 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V1.5 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("Full 64x64 Matrix Sweep"))
     } finally {

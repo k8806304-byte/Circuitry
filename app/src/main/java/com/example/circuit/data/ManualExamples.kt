@@ -7,6 +7,13 @@ data class ComputationRow(
   val output: String,
 )
 
+data class ShortenedIoEntry(
+  val symbol: String,
+  val meaning: String,
+  val detail: String,
+  val example: String,
+)
+
 data class ManualEntry(
   val type: ComponentType,
   val explanation: String,
@@ -17,6 +24,52 @@ data class ManualEntry(
 )
 
 object ManualRepository {
+
+  val shortenedIoGlossary: List<ShortenedIoEntry> =
+    listOf(
+      ShortenedIoEntry(
+        symbol = "Str",
+        meaning = "String",
+        detail = "Text sequence signal used by String components and Universal ports.",
+        example = "\"Hello\"",
+      ),
+      ShortenedIoEntry(
+        symbol = "Num",
+        meaning = "Number",
+        detail = "Numeric signal (whole integer or decimal) used by Math, Indexes, and X/Y plots.",
+        example = "42 / -3.5",
+      ),
+      ShortenedIoEntry(
+        symbol = "A / B",
+        meaning = "Placeholder",
+        detail = "Primary (A) and secondary (B) placeholder input nodes inside Math, Gates, and String blocks.",
+        example = "A + B = Out",
+      ),
+      ShortenedIoEntry(
+        symbol = "Bool",
+        meaning = "True or False",
+        detail = "Binary logic signal (TRUE / FALSE) used by Gates, Buttons, Reset, and Mux Action.",
+        example = "TRUE / FALSE",
+      ),
+      ShortenedIoEntry(
+        symbol = "Uni",
+        meaning = "Universal",
+        detail = "Multi-type port that accepts or passes Bool, Number, or String values.",
+        example = "Screen In / Mux Out / Mem",
+      ),
+      ShortenedIoEntry(
+        symbol = "Srcstr",
+        meaning = "Source String",
+        detail = "The main base String to be modified or transformed by advanced String components.",
+        example = "Srcstr = \"helo\"",
+      ),
+      ShortenedIoEntry(
+        symbol = "Ind",
+        meaning = "Index",
+        detail = "1-based character position (Ind, Ind1, Ind2) inside a String or slice range.",
+        example = "Ind1 = 2, Ind2 = 4",
+      ),
+    )
 
   fun getEntry(type: ComponentType): ManualEntry =
     when (type) {
@@ -620,6 +673,51 @@ object ManualRepository {
             ),
           futureUseTitle = "Text Window Extractor",
           futureUseRecipe = "Wire Counter -> ind1 and Counter+2 -> ind2 to slide a 3-letter window across any text.",
+        )
+
+      ComponentType.STRING_LOWERCASE ->
+        ManualEntry(
+          type = type,
+          explanation = "Converts all uppercase letters in String Str into lowercase.",
+          formula = "Out = lowercase(Str)",
+          computations =
+            listOf(
+              ComputationRow("Str = \"HELLO\"", "Out = \"hello\""),
+              ComputationRow("Str = \"CircuitRy\"", "Out = \"circuitry\""),
+              ComputationRow("Str = \"abc123\"", "Out = \"abc123\""),
+            ),
+          futureUseTitle = "Case-Insensitive Matching",
+          futureUseRecipe = "Pass both user text and target text through Lowercase before Compare(Bool) so case differences don't fail.",
+        )
+
+      ComponentType.STRING_UPPERCASE ->
+        ManualEntry(
+          type = type,
+          explanation = "Converts all lowercase letters in String Str into UPPERCASE.",
+          formula = "Out = UPPERCASE(Str)",
+          computations =
+            listOf(
+              ComputationRow("Str = \"hello\"", "Out = \"HELLO\""),
+              ComputationRow("Str = \"Status: ok\"", "Out = \"STATUS: OK\""),
+              ComputationRow("Str = \"ABC\"", "Out = \"ABC\""),
+            ),
+          futureUseTitle = "Alert Banner Formatting",
+          futureUseRecipe = "Route status strings through Uppercase before displaying them on a Screen or concatenating labels.",
+        )
+
+      ComponentType.STRING_INSERT ->
+        ManualEntry(
+          type = type,
+          explanation = "Inserts String Str directly into Source String (Srcstr) in between 1-based indexes Ind1 and Ind2 without altering letter case.",
+          formula = "Out = Srcstr added with Str between Ind1 and Ind2",
+          computations =
+            listOf(
+              ComputationRow("Srcstr=\"helo\" (1234), Ind1=2, Ind2=4, Str=\"l\"", "Out = \"hello\""),
+              ComputationRow("Srcstr=\"ABCD\", Ind1=2, Ind2=3, Str=\"-\"", "Out = \"AB-CD\""),
+              ComputationRow("Srcstr=\"Cat\", Ind1=0, Ind2=1, Str=\"My \"", "Out = \"My Cat\""),
+            ),
+          futureUseTitle = "Dynamic Text Patching",
+          futureUseRecipe = "Insert tags, dividers, or missing letters at computed Ind1/Ind2 positions inside live Strings.",
         )
 
       ComponentType.MEMORY_1BIT ->

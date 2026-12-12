@@ -41,6 +41,7 @@ fun ComponentCategory.toDebuggerCategory(): DebuggerCategory =
     ComponentCategory.CONTROL -> DebuggerCategory.CONTROL
     ComponentCategory.STRING -> DebuggerCategory.STRING
     ComponentCategory.MEMORY -> DebuggerCategory.MEMORY
+    ComponentCategory.VECTOR2, ComponentCategory.SENSORS -> DebuggerCategory.SUBSYSTEMS
   }
 
 data class BugTestTickTrace(
@@ -88,7 +89,7 @@ data class BugTestReport(
   val durationMs: Long,
   val totalTicksSimulated: Int,
   val entries: List<BugTestEntry>,
-  val appVersion: String = "1.4",
+  val appVersion: String = "1.5",
 ) {
   val passedCount: Int = entries.count { it.passed }
   val failedCount: Int = entries.count { !it.passed }
@@ -205,8 +206,8 @@ object CircuitBugTesterBot {
     emitProgress(
       DebuggerCategory.BACKEND,
       "Backend: Codec",
-      "V1.0 - V1.4 JSON Compatibility",
-      "Testing constStr*, MUX, memory defaults, and malformed rejection",
+      "V1.0 - V1.5 JSON Compatibility",
+      "Testing constStr*, String Insert, MUX, memory defaults & malformed rejection",
     )
     run {
       val tStart = System.currentTimeMillis()
@@ -217,10 +218,10 @@ object CircuitBugTesterBot {
           id = "backend_codec_compat",
           category = DebuggerCategory.BACKEND,
           phase = "Backend: Codec",
-          title = "Save/Load Codec V1.0–V1.4 & Error Handling",
+          title = "Save/Load Codec V1.0–V1.5 & Error Handling",
           passed = allOk,
           summary =
-            if (allOk) "Verified V1.4 constStr*/Mux, 64x screen, V1.0 legacy load, and corrupt JSON defense."
+            if (allOk) "Verified V1.5 String Insert/Lower/Upper, MUX, 64x screen, V1.0 legacy load, and corrupt JSON defense."
             else "${traces.count { !it.passed }} codec check(s) failed.",
           durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
           traces = traces,
@@ -284,7 +285,7 @@ object CircuitBugTesterBot {
       )
     }
 
-    // 2. ALL 40 COMPONENTS BY CATEGORY (Core + Reaction + Adaptability)
+    // 2. ALL COMPONENTS BY CATEGORY (Core + Reaction + Adaptability)
     for (type in ComponentType.entries) {
       val dbgCategory = type.category.toDebuggerCategory()
       val phase = "Component: ${type.category.displayName}"
@@ -712,27 +713,37 @@ object CircuitBugTesterBot {
       }
     }
 
+    val glossary = ManualRepository.shortenedIoGlossary
+    val requiredTokens = listOf("Str", "Num", "A / B", "Bool", "Uni", "Srcstr", "Ind")
+    val missingTokens = requiredTokens.filter { tok -> glossary.none { it.symbol == tok && it.meaning.isNotBlank() } }
+    val upcomingOk = ComponentCategory.VECTOR2.isUpcoming && ComponentCategory.SENSORS.isUpcoming
+
     return listOf(
       BugTestTickTrace(
         stepLabel = "All ${ComponentType.entries.size} Component Port & Grid Specs",
         tickMs = 0L,
         inputsSnapshot = "count=${ComponentType.entries.size}, categories=${ComponentCategory.entries.size}",
         outputsSnapshot = "invalidPorts=$invalidPorts, dupNames=$duplicateNames",
-        internalState = "MUX present=${ComponentType.entries.contains(ComponentType.MUX)}",
-        expected = "0 invalid ports, 0 duplicate names",
-        actual = if (invalidPorts.isEmpty() && duplicateNames.isEmpty()) "All valid" else "Errors found",
-        passed = invalidPorts.isEmpty() && duplicateNames.isEmpty(),
+        internalState = "MUX=${ComponentType.entries.contains(ComponentType.MUX)}, upcoming=(VEC2/SENS)=$upcomingOk",
+        expected = "0 invalid ports, 0 duplicate names, upcoming ready",
+        actual = if (invalidPorts.isEmpty() && duplicateNames.isEmpty() && upcomingOk) "All valid" else "Errors found",
+        passed = invalidPorts.isEmpty() && duplicateNames.isEmpty() && upcomingOk,
         taskAspect = "Backend",
       ),
       BugTestTickTrace(
-        stepLabel = "ManualRepository Full Coverage Check",
+        stepLabel = "ManualRepository Coverage & Shortened I/O Glossary",
         tickMs = 0L,
-        inputsSnapshot = "requested=${ComponentType.entries.size} entries",
-        outputsSnapshot = "missingOrIncomplete=$missingManuals",
-        internalState = "computations & futureUse verified",
-        expected = "100% manual coverage",
-        actual = if (missingManuals.isEmpty()) "${ComponentType.entries.size}/${ComponentType.entries.size} complete" else "Missing: $missingManuals",
-        passed = missingManuals.isEmpty(),
+        inputsSnapshot = "requested=${ComponentType.entries.size} entries + ${requiredTokens.size} glossary tokens",
+        outputsSnapshot = "missingManuals=$missingManuals, missingTokens=$missingTokens",
+        internalState = "computations, futureUse & shortenedIoGlossary(${glossary.size}) verified",
+        expected = "100% manual & glossary coverage",
+        actual =
+          if (missingManuals.isEmpty() && missingTokens.isEmpty()) {
+            "${ComponentType.entries.size}/${ComponentType.entries.size} + ${glossary.size} tokens complete"
+          } else {
+            "Missing manuals=$missingManuals tokens=$missingTokens"
+          },
+        passed = missingManuals.isEmpty() && missingTokens.isEmpty(),
         taskAspect = "Backend",
       ),
     )
@@ -1390,6 +1401,54 @@ object CircuitBugTesterBot {
         }
       }
 
+      ComponentType.STRING_LOWERCASE -> {
+        val s = strConst("str", "CIRCUITRY")
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constStrIn = "HeLLo"))
+        runSim("Unwired constStrIn=\"HeLLo\" -> \"hello\"", 100L, listOf(dut), emptyList(), "dut", "Out=\"hello\"", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("hello")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        runSim("Wired Lowercase(\"CIRCUITRY\") -> \"circuitry\"", 200L, listOf(s, dut), listOf(Wire("w1", "str", "out", "dut", "in")), "dut", "Out=\"circuitry\"", "Core") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("circuitry")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+      }
+
+      ComponentType.STRING_UPPERCASE -> {
+        val s = strConst("str", "helo")
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constStrIn = "Logic"))
+        runSim("Unwired constStrIn=\"Logic\" -> \"LOGIC\"", 100L, listOf(dut), emptyList(), "dut", "Out=\"LOGIC\"", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("LOGIC")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        runSim("Wired Uppercase(\"helo\") -> \"HELO\"", 200L, listOf(s, dut), listOf(Wire("w1", "str", "out", "dut", "in")), "dut", "Out=\"HELO\"", "Core") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("HELO")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+      }
+
+      ComponentType.STRING_INSERT -> {
+        val i1 = numConst("i1", 1.0); val i2 = numConst("i2", 3.0)
+        val ins = strConst("ins", "-"); val src = strConst("src", "abcd")
+        val dut =
+          CircuitComponent(
+            id = "dut",
+            type = type,
+            gridX = 3,
+            gridY = 0,
+            config = ComponentConfig(constA = 2.0, constB = 4.0, constStrA = "l", constStrIn = "helo"),
+          )
+        runSim("Unwired consts \"helo\" + \"l\" (Ind1=2, Ind2=4) -> \"hello\"", 100L, listOf(dut), emptyList(), "dut", "Out=\"hello\"", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("hello")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val wires =
+          listOf(
+            Wire("w1", "i1", "out", "dut", "ind1"),
+            Wire("w2", "i2", "out", "dut", "ind2"),
+            Wire("w3", "ins", "out", "dut", "str"),
+            Wire("w4", "src", "out", "dut", "srcstr"),
+          )
+        runSim("Wired Insert(\"abcd\", \"-\", 1, 3) -> \"ab-cd\"", 200L, listOf(i1, i2, ins, src, dut), wires, "dut", "Out=\"ab-cd\"", "Core") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("ab-cd")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+      }
+
       ComponentType.MEMORY_1BIT -> {
         val v = strConst("v", "PIN42")
         val sav = boolConst("sav", true)
@@ -1858,11 +1917,19 @@ object CircuitBugTesterBot {
         gridY = 0,
         rotationSteps = 2,
       )
+    val insComp =
+      CircuitComponent(
+        id = "ins1",
+        type = ComponentType.STRING_INSERT,
+        gridX = 15,
+        gridY = 0,
+        config = ComponentConfig(constA = 2.0, constB = 4.0, constStrA = "l", constStrIn = "helo"),
+      )
     val snap =
       SavedCircuitSnapshot(
         appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
         savedAtMs = 123456L,
-        components = listOf(pxComp, memComp, strComp, subComp, muxComp),
+        components = listOf(pxComp, memComp, strComp, subComp, muxComp, insComp),
         wires = emptyList(),
       )
     val json = CircuitSaveCodec.encode(snap, "BotTest")
@@ -1872,6 +1939,7 @@ object CircuitBugTesterBot {
     val decStr = decoded?.components?.find { it.id == "str1" }
     val decSub = decoded?.components?.find { it.id == "sub1" }
     val decMux = decoded?.components?.find { it.id == "mux1" }
+    val decIns = decoded?.components?.find { it.id == "ins1" }
 
     val pxOk =
       decPx != null &&
@@ -1883,12 +1951,15 @@ object CircuitBugTesterBot {
         approx(decMem.config.memoryDefaultNumber, 99.0) &&
         decMem.runtime.savedMemoryValue == SignalValue.StringVal("LIVE") &&
         decMem.runtime.releasedMemoryValue == SignalValue.NumberVal(42.0)
-    val v14Ok =
+    val v15Ok =
       decStr?.config?.constStrA == "PRE_" &&
         decStr.config.constStrB == "POST" &&
         decSub?.config?.constStrIn == "WORLD" &&
         decMux?.type == ComponentType.MUX &&
-        decMux.rotationSteps == 2
+        decMux.rotationSteps == 2 &&
+        decIns?.type == ComponentType.STRING_INSERT &&
+        decIns.config.constStrA == "l" &&
+        decIns.config.constStrIn == "helo"
 
     val v10Minimal =
       """{"schemaVersion":1,"appVersion":"1.0","components":[{"id":"old_add","type":"ADD","gridX":1,"gridY":2,"rotationSteps":0,"config":{"constA":5,"constB":6}}],"wires":[]}"""
@@ -1922,14 +1993,14 @@ object CircuitBugTesterBot {
         taskAspect = "Backend",
       ),
       BugTestTickTrace(
-        stepLabel = "Encode & Decode V1.4 String Constants & Mux",
+        stepLabel = "Encode & Decode V1.5 String Insert, Constants & Mux",
         tickMs = 0L,
-        inputsSnapshot = "constStrA=\"PRE_\", constStrB=\"POST\", constStrIn=\"WORLD\", MUX rot=180°",
+        inputsSnapshot = "constStrA=\"PRE_\", STRING_INSERT(helo+l), MUX rot=180°",
         outputsSnapshot = "decodedVersion=${decoded?.appVersion}, muxRot=${decMux?.rotationSteps}",
-        internalState = "strIn=${decSub?.config?.constStrIn}",
-        expected = "All V1.4 fields preserved",
-        actual = if (v14Ok) "Exact V1.4 match" else "Missing V1.4 fields",
-        passed = v14Ok,
+        internalState = "insSrc=${decIns?.config?.constStrIn}",
+        expected = "All V1.5 fields preserved",
+        actual = if (v15Ok) "Exact V1.5 match" else "Missing V1.5 fields",
+        passed = v15Ok,
         taskAspect = "Backend",
       ),
       BugTestTickTrace(

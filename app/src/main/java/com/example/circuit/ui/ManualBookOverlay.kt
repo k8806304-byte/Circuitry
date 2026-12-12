@@ -29,9 +29,12 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Monitor
 import androidx.compose.material.icons.rounded.SdCard
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Icon
@@ -77,7 +80,8 @@ fun ManualBookOverlay(
   onClose: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  var selectedCategory by remember { mutableStateOf(ComponentCategory.DISPLAYS) }
+  var selectedCategory by remember { mutableStateOf<ComponentCategory?>(ComponentCategory.DISPLAYS) }
+  var isShortenedIoSelected by remember { mutableStateOf(false) }
   var openedType by remember { mutableStateOf<ComponentType?>(null) }
 
   BackHandler {
@@ -135,10 +139,10 @@ fun ManualBookOverlay(
           )
           Text(
             text =
-              if (openedType != null) {
-                "${openedType!!.category.displayName} • Explanation & Computation"
-              } else {
-                "Select a category, then tap a component"
+              when {
+                openedType != null -> "${openedType!!.category.displayName} • Explanation & Computation"
+                isShortenedIoSelected -> "Shortened Inputs / Outputs Reference Key"
+                else -> "Select a category, then tap a component"
               },
             style = MaterialTheme.typography.labelSmall,
             color = TextMuted,
@@ -170,8 +174,9 @@ fun ManualBookOverlay(
     ) {
       ComponentCategory.entries.forEach { category ->
         val isSelected =
-          (category == selectedCategory && openedType == null) ||
-            (openedType != null && openedType?.category == category)
+          !isShortenedIoSelected &&
+            ((category == selectedCategory && openedType == null) ||
+              (openedType != null && openedType?.category == category))
         val accent = categoryAccent(category)
         val icon = categoryIcon(category)
 
@@ -187,6 +192,7 @@ fun ManualBookOverlay(
                 shape = RoundedCornerShape(12.dp),
               )
               .clickable {
+                isShortenedIoSelected = false
                 selectedCategory = category
                 openedType = null
               }
@@ -201,23 +207,64 @@ fun ManualBookOverlay(
             modifier = Modifier.size(18.dp),
           )
           Text(
-            text = category.displayName,
+            text = if (category.isUpcoming) "${category.displayName} (Soon)" else category.displayName,
             style = MaterialTheme.typography.titleSmall,
-            color = if (isSelected) accent else TextSecondary,
+            color = if (isSelected) accent else if (category.isUpcoming) TextMuted else TextSecondary,
             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
           )
         }
+      }
+
+      // Shortened Inputs/Outputs Reference Category
+      Row(
+        modifier =
+          Modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isShortenedIoSelected) AccentCyan.copy(alpha = 0.16f) else SurfacePanel)
+            .border(
+              width = 1.dp,
+              color = if (isShortenedIoSelected) AccentCyan else BorderSubtle,
+              shape = RoundedCornerShape(12.dp),
+            )
+            .clickable {
+              isShortenedIoSelected = true
+              openedType = null
+            }
+            .padding(horizontal = 14.dp)
+            .testTag("manual_category_shortened_io"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Label,
+          contentDescription = "Shortened Inputs/Outputs",
+          tint = if (isShortenedIoSelected) AccentCyan else TextSecondary,
+          modifier = Modifier.size(18.dp),
+        )
+        Text(
+          text = "Shortened I/O",
+          style = MaterialTheme.typography.titleSmall,
+          color = if (isShortenedIoSelected) AccentCyan else TextSecondary,
+          fontWeight = if (isShortenedIoSelected) FontWeight.SemiBold else FontWeight.Medium,
+        )
       }
     }
 
     Spacer(Modifier.height(8.dp))
 
     val currentDetail = openedType
-    if (currentDetail == null) {
-      val items = remember(selectedCategory) {
-        ComponentType.entries.filter { it.category == selectedCategory }
-      }
-      val accent = categoryAccent(selectedCategory)
+    if (isShortenedIoSelected) {
+      ShortenedIoGlossaryView()
+    } else if (currentDetail == null) {
+      val cat = selectedCategory ?: ComponentCategory.DISPLAYS
+      if (cat.isUpcoming) {
+        UpcomingManualCategoryView(category = cat)
+      } else {
+        val items = remember(cat) {
+          ComponentType.entries.filter { it.category == cat }
+        }
+        val accent = categoryAccent(cat)
 
       LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 152.dp),
@@ -300,6 +347,7 @@ fun ManualBookOverlay(
             }
           }
         }
+      }
       }
     } else {
       val entry = remember(currentDetail) { ManualRepository.getEntry(currentDetail) }
@@ -478,6 +526,149 @@ private fun ManualDetailView(entry: ManualEntry) {
   }
 }
 
+@Composable
+private fun ShortenedIoGlossaryView() {
+  Column(
+    modifier =
+      Modifier
+        .fillMaxSize()
+        .verticalScroll(rememberScrollState())
+        .padding(horizontal = 14.dp, vertical = 6.dp)
+        .testTag("manual_shortened_io_view"),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Column(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(14.dp))
+          .background(SurfacePanel)
+          .border(1.dp, AccentCyan.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+          .padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      Text(
+        text = "Shortened Inputs / Outputs",
+        style = MaterialTheme.typography.titleSmall,
+        color = AccentCyan,
+        fontWeight = FontWeight.Bold,
+      )
+      Text(
+        text = "Reference guide for all compact node labels used across Circuitry components.",
+        style = MaterialTheme.typography.bodySmall,
+        color = TextSecondary,
+      )
+    }
+
+    ManualRepository.shortenedIoGlossary.forEach { item ->
+      val badgeColor =
+        when (item.symbol) {
+          "Str", "Srcstr" -> NodeStringViolet
+          "Num", "Ind" -> NodeNumberGreen
+          "Bool" -> NodeBoolOrange
+          "Uni" -> NodeUniversalWhite
+          else -> AccentCyan
+        }
+      Column(
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(SurfacePanel)
+            .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Box(
+              modifier =
+                Modifier
+                  .clip(RoundedCornerShape(6.dp))
+                  .background(badgeColor.copy(alpha = 0.16f))
+                  .border(1.dp, badgeColor.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                  .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+              Text(
+                text = item.symbol,
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = JetBrainsMonoFontFamily,
+                color = badgeColor,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+            Text(
+              text = item.meaning,
+              style = MaterialTheme.typography.titleSmall,
+              color = TextPrimary,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+          Text(
+            text = item.example,
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = JetBrainsMonoFontFamily,
+            color = badgeColor,
+          )
+        }
+        Text(
+          text = item.detail,
+          style = MaterialTheme.typography.bodySmall,
+          color = TextSecondary,
+        )
+      }
+    }
+    Spacer(Modifier.height(14.dp))
+  }
+}
+
+@Composable
+private fun UpcomingManualCategoryView(category: ComponentCategory) {
+  val accent = categoryAccent(category)
+  val description =
+    when (category) {
+      ComponentCategory.VECTOR2 ->
+        "2D Cartesian coordinate components (X, Y) for combining, splitting, distance math, and plane plotting — arriving in a future update."
+      ComponentCategory.SENSORS ->
+        "Environmental and proximity detection sensors for reactive Cartesian plane circuits — arriving in a future update."
+      else -> "Upcoming category."
+    }
+  Box(
+    modifier = Modifier.fillMaxSize().padding(18.dp),
+    contentAlignment = Alignment.TopCenter,
+  ) {
+    Column(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(16.dp))
+          .background(SurfacePanel)
+          .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+          .padding(18.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Text(
+        text = "${category.displayName} • Upcomer Category",
+        style = MaterialTheme.typography.titleMedium,
+        color = accent,
+        fontWeight = FontWeight.Bold,
+      )
+      Text(
+        text = description,
+        style = MaterialTheme.typography.bodyMedium,
+        color = TextSecondary,
+      )
+    }
+  }
+}
+
 private fun categoryAccent(category: ComponentCategory): Color =
   when (category) {
     ComponentCategory.DISPLAYS -> NodeUniversalWhite
@@ -486,6 +677,8 @@ private fun categoryAccent(category: ComponentCategory): Color =
     ComponentCategory.CONTROL -> AccentCyan
     ComponentCategory.STRING -> NodeStringViolet
     ComponentCategory.MEMORY -> AccentMemoryTeal
+    ComponentCategory.VECTOR2 -> AccentCyan
+    ComponentCategory.SENSORS -> NodeNumberGreen
   }
 
 private fun categoryIcon(category: ComponentCategory) =
@@ -496,4 +689,6 @@ private fun categoryIcon(category: ComponentCategory) =
     ComponentCategory.CONTROL -> Icons.Rounded.TouchApp
     ComponentCategory.STRING -> Icons.Rounded.TextFields
     ComponentCategory.MEMORY -> Icons.Rounded.SdCard
+    ComponentCategory.VECTOR2 -> Icons.Rounded.Explore
+    ComponentCategory.SENSORS -> Icons.Rounded.Sensors
   }

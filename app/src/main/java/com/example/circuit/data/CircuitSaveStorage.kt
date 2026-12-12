@@ -20,7 +20,7 @@ data class SaveSlotInfo(
 )
 
 data class SavedCircuitSnapshot(
-  val appVersion: String = "1.4",
+  val appVersion: String = "1.5",
   val savedAtMs: Long = 0L,
   val cameraOffsetX: Float = 0f,
   val cameraOffsetY: Float = 0f,
@@ -31,7 +31,7 @@ data class SavedCircuitSnapshot(
 
 object CircuitSaveCodec {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "1.4"
+  const val CURRENT_APP_VERSION = "1.5"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)

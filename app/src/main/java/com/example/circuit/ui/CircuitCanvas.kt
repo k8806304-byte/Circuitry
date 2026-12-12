@@ -396,19 +396,35 @@ private fun DrawScope.drawAmoledGrid(origin: Offset, cellPx: Float) {
     )
   }
 
-  // Subtle origin crosshair at (0, 0)
+  // Subtle Cartesian plane X/Y origin axes through (0, 0)
+  if (origin.y in -2f..(size.height + 2f)) {
+    drawLine(
+      color = BorderSubtle.copy(alpha = 0.55f),
+      start = Offset(0f, origin.y),
+      end = Offset(size.width, origin.y),
+      strokeWidth = 1.6f,
+    )
+  }
+  if (origin.x in -2f..(size.width + 2f)) {
+    drawLine(
+      color = BorderSubtle.copy(alpha = 0.55f),
+      start = Offset(origin.x, 0f),
+      end = Offset(origin.x, size.height),
+      strokeWidth = 1.6f,
+    )
+  }
   val crossLen = (cellPx * 0.25f).coerceIn(6f, 16f)
   drawLine(
-    color = BorderSubtle,
+    color = BorderActive,
     start = Offset(origin.x - crossLen, origin.y),
     end = Offset(origin.x + crossLen, origin.y),
-    strokeWidth = 1.6f,
+    strokeWidth = 1.9f,
   )
   drawLine(
-    color = BorderSubtle,
+    color = BorderActive,
     start = Offset(origin.x, origin.y - crossLen),
     end = Offset(origin.x, origin.y + crossLen),
-    strokeWidth = 1.6f,
+    strokeWidth = 1.9f,
   )
 }
 
@@ -953,7 +969,10 @@ private fun DrawScope.drawCircuitComponent(
     ComponentType.STRING_COMPARE_STR,
     ComponentType.STRING_REVERSE,
     ComponentType.STRING_SPLIT,
-    ComponentType.STRING_SUBSTRING -> {
+    ComponentType.STRING_SUBSTRING,
+    ComponentType.STRING_LOWERCASE,
+    ComponentType.STRING_UPPERCASE,
+    ComponentType.STRING_INSERT -> {
       val outSig = comp.runtime.outputs["out"]
       val strText =
         when (outSig) {

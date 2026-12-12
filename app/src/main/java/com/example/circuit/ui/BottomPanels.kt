@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Memory
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.SdCard
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
@@ -497,16 +499,10 @@ private fun BuildPanelWithConnectedCategories(
             ComponentCategory.CONTROL -> Icons.Rounded.TouchApp
             ComponentCategory.STRING -> Icons.Rounded.TextFields
             ComponentCategory.MEMORY -> Icons.Rounded.SdCard
+            ComponentCategory.VECTOR2 -> Icons.Rounded.Explore
+            ComponentCategory.SENSORS -> Icons.Rounded.Sensors
           }
-        val accent =
-          when (category) {
-            ComponentCategory.DISPLAYS -> NodeUniversalWhite
-            ComponentCategory.MATH -> NodeNumberGreen
-            ComponentCategory.GATES -> NodeBoolOrange
-            ComponentCategory.CONTROL -> AccentCyan
-            ComponentCategory.STRING -> NodeStringViolet
-            ComponentCategory.MEMORY -> AccentMemoryTeal
-          }
+        val accent = categoryAccentColor(category)
 
         Row(
           modifier =
@@ -543,13 +539,32 @@ private fun BuildPanelWithConnectedCategories(
             enter = expandHorizontally() + fadeIn(),
             exit = shrinkHorizontally() + fadeOut(),
           ) {
-            Text(
-              text = category.displayName,
-              style = MaterialTheme.typography.titleSmall,
-              color = accent,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+              Text(
+                text = category.displayName,
+                style = MaterialTheme.typography.titleSmall,
+                color = accent,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+              )
+              if (category.isUpcoming) {
+                Text(
+                  text = "SOON",
+                  style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                  fontFamily = JetBrainsMonoFontFamily,
+                  color = AmoledBlack,
+                  fontWeight = FontWeight.Bold,
+                  modifier =
+                    Modifier
+                      .clip(RoundedCornerShape(4.dp))
+                      .background(accent.copy(alpha = 0.9f))
+                      .padding(horizontal = 4.dp, vertical = 1.dp),
+                )
+              }
+            }
           }
         }
       }
@@ -571,7 +586,60 @@ private fun BuildPanelWithConnectedCategories(
       }
       val hasMiniCategories = remember(items) { items.any { it.miniCategory != null } }
 
-      if (hasMiniCategories) {
+      if (activeCategory.isUpcoming || items.isEmpty()) {
+        val categoryAccent = categoryAccentColor(activeCategory)
+        val previewDesc =
+          when (activeCategory) {
+            ComponentCategory.VECTOR2 ->
+              "Upcoming Cartesian coordinate (X, Y) vector packing & plane math nodes."
+            ComponentCategory.SENSORS ->
+              "Upcoming environmental, proximity, and telemetry sensor components."
+            else -> "Upcoming category in development."
+          }
+        Row(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(12.dp))
+              .background(SurfaceCard)
+              .border(1.dp, categoryAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+              .padding(horizontal = 12.dp, vertical = 12.dp)
+              .testTag("upcoming_category_banner_${activeCategory.name.lowercase()}"),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = activeCategory.displayName,
+                style = MaterialTheme.typography.titleSmall,
+                color = categoryAccent,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = "UPCOMING",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                fontFamily = JetBrainsMonoFontFamily,
+                color = AmoledBlack,
+                fontWeight = FontWeight.Bold,
+                modifier =
+                  Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(categoryAccent)
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+              )
+            }
+            Text(
+              text = previewDesc,
+              style = MaterialTheme.typography.bodySmall,
+              color = TextSecondary,
+            )
+          }
+        }
+      } else if (hasMiniCategories) {
         val grouped =
           remember(items, activeCategory) {
             val defaultLabel =
@@ -592,15 +660,7 @@ private fun BuildPanelWithConnectedCategories(
             }
           }
 
-        val categoryAccent =
-          when (activeCategory) {
-            ComponentCategory.DISPLAYS -> NodeUniversalWhite
-            ComponentCategory.MATH -> NodeNumberGreen
-            ComponentCategory.GATES -> NodeBoolOrange
-            ComponentCategory.CONTROL -> AccentCyan
-            ComponentCategory.STRING -> NodeStringViolet
-            ComponentCategory.MEMORY -> AccentMemoryTeal
-          }
+        val categoryAccent = categoryAccentColor(activeCategory)
 
         Row(
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -655,21 +715,26 @@ private fun BuildPanelWithConnectedCategories(
   }
 }
 
+private fun categoryAccentColor(category: ComponentCategory): Color {
+  return when (category) {
+    ComponentCategory.DISPLAYS -> NodeUniversalWhite
+    ComponentCategory.MATH -> NodeNumberGreen
+    ComponentCategory.GATES -> NodeBoolOrange
+    ComponentCategory.CONTROL -> AccentCyan
+    ComponentCategory.STRING -> NodeStringViolet
+    ComponentCategory.MEMORY -> AccentMemoryTeal
+    ComponentCategory.VECTOR2 -> ActionRotateBlue
+    ComponentCategory.SENSORS -> ActionConfirmGreen
+  }
+}
+
 @Composable
 private fun BuildComponentTile(
   type: ComponentType,
   selected: Boolean,
   onClick: () -> Unit,
 ) {
-  val accent =
-    when (type.category) {
-      ComponentCategory.DISPLAYS -> NodeUniversalWhite
-      ComponentCategory.MATH -> NodeNumberGreen
-      ComponentCategory.GATES -> NodeBoolOrange
-      ComponentCategory.CONTROL -> AccentCyan
-      ComponentCategory.STRING -> NodeStringViolet
-      ComponentCategory.MEMORY -> AccentMemoryTeal
-    }
+  val accent = categoryAccentColor(type.category)
 
   Column(
     modifier =
@@ -885,11 +950,21 @@ private fun ConfigurationPartialPanel(
             }
           }
           ComponentType.STRING_LENGTH,
-          ComponentType.STRING_REVERSE -> {
+          ComponentType.STRING_REVERSE,
+          ComponentType.STRING_LOWERCASE,
+          ComponentType.STRING_UPPERCASE -> {
             val wiredIn = wires.any { it.toComponentId == comp.id && it.toPortId == "in" }
+            val label =
+              if (comp.type == ComponentType.STRING_LOWERCASE ||
+                comp.type == ComponentType.STRING_UPPERCASE
+              ) {
+                "String (Str)"
+              } else {
+                "A Value"
+              }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
               ConstantStringRow(
-                label = "A Value",
+                label = label,
                 value = comp.config.constStrIn,
                 isWired = wiredIn,
                 onValueChanged = { onUpdateConstStrIn(comp.id, it) },
@@ -951,6 +1026,46 @@ private fun ConfigurationPartialPanel(
                 isWired = wiredStr,
                 onValueChanged = { onUpdateConstStrIn(comp.id, it) },
                 testTagPrefix = "sub_str",
+              )
+              CurrentOutputCard(
+                outText = (comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort(),
+                valueColor = NodeStringViolet,
+              )
+            }
+          }
+          ComponentType.STRING_INSERT -> {
+            val wiredInd1 = wires.any { it.toComponentId == comp.id && it.toPortId == "ind1" }
+            val wiredInd2 = wires.any { it.toComponentId == comp.id && it.toPortId == "ind2" }
+            val wiredStr = wires.any { it.toComponentId == comp.id && it.toPortId == "str" }
+            val wiredSrcStr = wires.any { it.toComponentId == comp.id && it.toPortId == "srcstr" }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              ConstantNumberRow(
+                label = "First Index (Ind1)",
+                value = comp.config.constA,
+                isWired = wiredInd1,
+                onValueChanged = { onUpdateConstA(comp.id, it) },
+                testTagPrefix = "insert_ind1",
+              )
+              ConstantNumberRow(
+                label = "Second Index (Ind2)",
+                value = comp.config.constB,
+                isWired = wiredInd2,
+                onValueChanged = { onUpdateConstB(comp.id, it) },
+                testTagPrefix = "insert_ind2",
+              )
+              ConstantStringRow(
+                label = "Insert String (Str)",
+                value = comp.config.constStrA,
+                isWired = wiredStr,
+                onValueChanged = { onUpdateConstStrA(comp.id, it) },
+                testTagPrefix = "insert_str",
+              )
+              ConstantStringRow(
+                label = "Source String (Srcstr)",
+                value = comp.config.constStrIn,
+                isWired = wiredSrcStr,
+                onValueChanged = { onUpdateConstStrIn(comp.id, it) },
+                testTagPrefix = "insert_srcstr",
               )
               CurrentOutputCard(
                 outText = (comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort(),

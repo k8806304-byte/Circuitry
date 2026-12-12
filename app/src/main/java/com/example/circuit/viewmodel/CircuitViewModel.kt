@@ -142,7 +142,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
             currentCategory = DebuggerCategory.BACKEND,
             currentPhase = "Starting Debugger",
             currentTarget = "Auditing backend & test benches...",
-            currentTaskDetail = "Initializing V1.4 verification",
+            currentTaskDetail = "Initializing V1.5 verification",
             ticksSimulated = 0,
             passedSoFar = 0,
             failedSoFar = 0,
@@ -340,11 +340,15 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   fun selectCategory(category: ComponentCategory) {
     _uiState.update { state ->
-      val defaultType = ComponentType.entries.first { it.category == category }
+      val defaultType = ComponentType.entries.firstOrNull { it.category == category }
       state.copy(
         activeCategory = category,
         selectedBuildType =
-          if (state.selectedBuildType.category == category) state.selectedBuildType else defaultType,
+          if (state.selectedBuildType.category == category) {
+            state.selectedBuildType
+          } else {
+            defaultType ?: state.selectedBuildType
+          },
         pendingPlacement = null,
       )
     }

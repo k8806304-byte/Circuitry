@@ -9,6 +9,8 @@
     <string name="cat_control">Control</string>
     <string name="cat_string">String</string>
     <string name="cat_memory">Memory</string>
+    <string name="cat_vector2">Vector2(X,Y)</string>
+    <string name="cat_sensors">Sensors</string>
     <string name="tool_manual">Manual</string>
     <string name="tool_saves">Saves</string>
     <string name="tool_bug_tester">Debugger</string>
