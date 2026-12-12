@@ -453,6 +453,18 @@ enum class ComponentType(
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
       ),
   ),
+  DUAL_BUTTON(
+    displayName = "Dual Button",
+    shortLabel = "2BTN",
+    category = ComponentCategory.CONTROL,
+    gridSpan = 2,
+    description = "Two independent Bool buttons (A & B) with pulse or toggle modes.",
+    ports =
+      listOf(
+        PortSpec("a", "A", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.30f),
+        PortSpec("b", "B", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.70f),
+      ),
+  ),
   SIGNAL_EDGE(
     displayName = "Signal Edge",
     shortLabel = "EDGE",
@@ -471,10 +483,15 @@ enum class ComponentType(
 data class ComponentConfig(
   val counterStep: Double = 1.0,
   val buttonToggleable: Boolean = false,
+  val dualButtonAToggleable: Boolean = false,
+  val dualButtonBToggleable: Boolean = false,
   val customDisplayText: String = "",
   val screen8x8ColorArgb: Long = 0xFFFFFFFFL,
   val screen8x8KeepTrail: Boolean = true,
   val roundDecimals: Int = 0,
+  val constA: Double = 0.0,
+  val constB: Double = 0.0,
+  val constIn: Double = 0.0,
 )
 
 data class ComponentRuntime(
@@ -484,9 +501,14 @@ data class ComponentRuntime(
   val prevIncSignal: Boolean = false,
   val prevEdgeInput: Boolean = false,
   val edgePulseActive: Boolean = false,
+  val edgePulseUntilMs: Long = 0L,
   val edgeFlashUntilMs: Long = 0L,
   val buttonActive: Boolean = false,
   val buttonPulseUntilMs: Long = 0L,
+  val dualActiveA: Boolean = false,
+  val dualPulseUntilAMs: Long = 0L,
+  val dualActiveB: Boolean = false,
+  val dualPulseUntilBMs: Long = 0L,
   val litPixels: Set<Pair<Int, Int>> = emptySet(),
   val divideByZero: Boolean = false,
 )

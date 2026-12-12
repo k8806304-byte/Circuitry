@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Cable
@@ -208,10 +209,15 @@ fun BottomCircuitDock(
   onUpdateCounterStep: (String, Double) -> Unit,
   onResetCounter: (String) -> Unit,
   onUpdateButtonToggleable: (String, Boolean) -> Unit,
+  onUpdateDualButtonToggleable: (String, Boolean, Boolean) -> Unit,
   onUpdateScreenCustomText: (String, String) -> Unit,
   onUpdate8x8Config: (String, Long?, Boolean?) -> Unit,
   onUpdateRoundDecimals: (String, Int) -> Unit,
+  onUpdateConstA: (String, Double) -> Unit,
+  onUpdateConstB: (String, Double) -> Unit,
+  onUpdateConstIn: (String, Double) -> Unit,
   onClear8x8Pixels: (String) -> Unit,
+  onOpenManual: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   Column(
@@ -276,49 +282,78 @@ fun BottomCircuitDock(
         onUpdateCounterStep = onUpdateCounterStep,
         onResetCounter = onResetCounter,
         onUpdateButtonToggleable = onUpdateButtonToggleable,
+        onUpdateDualButtonToggleable = onUpdateDualButtonToggleable,
         onUpdateScreenCustomText = onUpdateScreenCustomText,
         onUpdate8x8Config = onUpdate8x8Config,
         onUpdateRoundDecimals = onUpdateRoundDecimals,
+        onUpdateConstA = onUpdateConstA,
+        onUpdateConstB = onUpdateConstB,
+        onUpdateConstIn = onUpdateConstIn,
         onClear8x8Pixels = onClear8x8Pixels,
       )
     }
 
-    // Main Tool Switcher Dock (Build, Wiring, Configuration)
+    // Main Tool Switcher Dock (Build, Wiring, Configuration) + Separate Manual Book Button beside tools
     Row(
-      modifier =
-        Modifier
-          .padding(horizontal = 16.dp, vertical = 8.dp)
-          .clip(RoundedCornerShape(18.dp))
-          .background(SurfacePanel)
-          .border(1.dp, BorderSubtle, RoundedCornerShape(18.dp))
-          .padding(horizontal = 8.dp, vertical = 6.dp),
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      ToolChipButton(
-        label = stringResource(R.string.tool_build),
-        icon = Icons.Rounded.GridView,
-        selected = activeTool == ToolMode.BUILD,
-        accentColor = ActionConfirmGreen,
-        testTag = "tool_build_button",
-        onClick = { onSelectTool(ToolMode.BUILD) },
-      )
-      ToolChipButton(
-        label = stringResource(R.string.tool_wire),
-        icon = Icons.Rounded.Cable,
-        selected = activeTool == ToolMode.WIRING,
-        accentColor = NodeBoolOrange,
-        testTag = "tool_wire_button",
-        onClick = { onSelectTool(ToolMode.WIRING) },
-      )
-      ToolChipButton(
-        label = stringResource(R.string.tool_config),
-        icon = Icons.Rounded.Tune,
-        selected = activeTool == ToolMode.CONFIGURE,
-        accentColor = AccentCyan,
-        testTag = "tool_config_button",
-        onClick = { onSelectTool(ToolMode.CONFIGURE) },
-      )
+      Row(
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(SurfacePanel)
+            .border(1.dp, BorderSubtle, RoundedCornerShape(18.dp))
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        ToolChipButton(
+          label = stringResource(R.string.tool_build),
+          icon = Icons.Rounded.GridView,
+          selected = activeTool == ToolMode.BUILD,
+          accentColor = ActionConfirmGreen,
+          testTag = "tool_build_button",
+          onClick = { onSelectTool(ToolMode.BUILD) },
+        )
+        ToolChipButton(
+          label = stringResource(R.string.tool_wire),
+          icon = Icons.Rounded.Cable,
+          selected = activeTool == ToolMode.WIRING,
+          accentColor = NodeBoolOrange,
+          testTag = "tool_wire_button",
+          onClick = { onSelectTool(ToolMode.WIRING) },
+        )
+        ToolChipButton(
+          label = stringResource(R.string.tool_config),
+          icon = Icons.Rounded.Tune,
+          selected = activeTool == ToolMode.CONFIGURE,
+          accentColor = AccentCyan,
+          testTag = "tool_config_button",
+          onClick = { onSelectTool(ToolMode.CONFIGURE) },
+        )
+      }
+
+      // Separate Manual Book button beside the tools
+      Box(
+        modifier =
+          Modifier
+            .size(52.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(SurfacePanel)
+            .border(1.dp, BorderActive, RoundedCornerShape(16.dp))
+            .clickable(onClick = onOpenManual)
+            .testTag("tool_manual_button"),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+          contentDescription = "Manual Book",
+          tint = TextPrimary,
+          modifier = Modifier.size(22.dp),
+        )
+      }
     }
   }
 }
@@ -615,9 +650,13 @@ private fun ConfigurationPartialPanel(
   onUpdateCounterStep: (String, Double) -> Unit,
   onResetCounter: (String) -> Unit,
   onUpdateButtonToggleable: (String, Boolean) -> Unit,
+  onUpdateDualButtonToggleable: (String, Boolean, Boolean) -> Unit,
   onUpdateScreenCustomText: (String, String) -> Unit,
   onUpdate8x8Config: (String, Long?, Boolean?) -> Unit,
   onUpdateRoundDecimals: (String, Int) -> Unit,
+  onUpdateConstA: (String, Double) -> Unit,
+  onUpdateConstB: (String, Double) -> Unit,
+  onUpdateConstIn: (String, Double) -> Unit,
   onClear8x8Pixels: (String) -> Unit,
 ) {
   Box(
@@ -717,6 +756,13 @@ private fun ConfigurationPartialPanel(
               onToggleableChanged = { onUpdateButtonToggleable(comp.id, it) },
             )
           }
+          ComponentType.DUAL_BUTTON -> {
+            DualButtonConfigSection(
+              comp = comp,
+              onToggleableChangedA = { onUpdateDualButtonToggleable(comp.id, true, it) },
+              onToggleableChangedB = { onUpdateDualButtonToggleable(comp.id, false, it) },
+            )
+          }
           ComponentType.SCREEN -> {
             val isWired = wires.any { it.toComponentId == comp.id && it.toPortId == "in" }
             ScreenConfigSection(
@@ -733,9 +779,51 @@ private fun ConfigurationPartialPanel(
             )
           }
           ComponentType.ROUND -> {
-            RoundConfigSection(
+            val wiredIn = wires.any { it.toComponentId == comp.id && it.toPortId == "in" }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              SingleNumeralConstSection(
+                comp = comp,
+                isWiredIn = wiredIn,
+                onUpdateConstIn = { onUpdateConstIn(comp.id, it) },
+              )
+              RoundConfigSection(
+                comp = comp,
+                onUpdateDecimals = { onUpdateRoundDecimals(comp.id, it) },
+              )
+            }
+          }
+          ComponentType.ABSOLUTE,
+          ComponentType.NEGATE,
+          ComponentType.FLOOR,
+          ComponentType.CEILING -> {
+            val wiredIn = wires.any { it.toComponentId == comp.id && it.toPortId == "in" }
+            SingleNumeralConstSection(
               comp = comp,
-              onUpdateDecimals = { onUpdateRoundDecimals(comp.id, it) },
+              isWiredIn = wiredIn,
+              onUpdateConstIn = { onUpdateConstIn(comp.id, it) },
+            )
+          }
+          ComponentType.EQUAL,
+          ComponentType.GREATER_THAN,
+          ComponentType.LESS_THAN,
+          ComponentType.GREATER_OR_EQUAL,
+          ComponentType.LESS_OR_EQUAL,
+          ComponentType.ADD,
+          ComponentType.SUBTRACT,
+          ComponentType.DIVIDE,
+          ComponentType.MULTIPLY,
+          ComponentType.MODULO,
+          ComponentType.POWER,
+          ComponentType.MIN,
+          ComponentType.MAX -> {
+            val wiredA = wires.any { it.toComponentId == comp.id && it.toPortId == "a" }
+            val wiredB = wires.any { it.toComponentId == comp.id && it.toPortId == "b" }
+            DualNumeralConstSection(
+              comp = comp,
+              isWiredA = wiredA,
+              isWiredB = wiredB,
+              onUpdateConstA = { onUpdateConstA(comp.id, it) },
+              onUpdateConstB = { onUpdateConstB(comp.id, it) },
             )
           }
           else -> {
@@ -1104,3 +1192,193 @@ private fun RoundConfigSection(
     }
   }
 }
+
+@Composable
+private fun DualButtonConfigSection(
+  comp: CircuitComponent,
+  onToggleableChangedA: (Boolean) -> Unit,
+  onToggleableChangedB: (Boolean) -> Unit,
+) {
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(12.dp))
+          .background(SurfaceCard)
+          .padding(horizontal = 12.dp, vertical = 8.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text("Button A Toggleable", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+      Switch(
+        checked = comp.config.dualButtonAToggleable,
+        onCheckedChange = onToggleableChangedA,
+        colors =
+          SwitchDefaults.colors(
+            checkedThumbColor = AmoledBlack,
+            checkedTrackColor = NodeBoolOrange,
+            uncheckedThumbColor = TextSecondary,
+            uncheckedTrackColor = SurfaceElevated,
+          ),
+        modifier = Modifier.testTag("dual_button_a_toggleable_switch"),
+      )
+    }
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(12.dp))
+          .background(SurfaceCard)
+          .padding(horizontal = 12.dp, vertical = 8.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text("Button B Toggleable", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+      Switch(
+        checked = comp.config.dualButtonBToggleable,
+        onCheckedChange = onToggleableChangedB,
+        colors =
+          SwitchDefaults.colors(
+            checkedThumbColor = AmoledBlack,
+            checkedTrackColor = NodeBoolOrange,
+            uncheckedThumbColor = TextSecondary,
+            uncheckedTrackColor = SurfaceElevated,
+          ),
+        modifier = Modifier.testTag("dual_button_b_toggleable_switch"),
+      )
+    }
+  }
+}
+
+@Composable
+private fun SingleNumeralConstSection(
+  comp: CircuitComponent,
+  isWiredIn: Boolean,
+  onUpdateConstIn: (Double) -> Unit,
+) {
+  ConstantNumberRow(
+    label = "Input Value",
+    value = comp.config.constIn,
+    isWired = isWiredIn,
+    onValueChanged = onUpdateConstIn,
+    testTagPrefix = "const_in",
+  )
+}
+
+@Composable
+private fun DualNumeralConstSection(
+  comp: CircuitComponent,
+  isWiredA: Boolean,
+  isWiredB: Boolean,
+  onUpdateConstA: (Double) -> Unit,
+  onUpdateConstB: (Double) -> Unit,
+) {
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    ConstantNumberRow(
+      label = "A Value",
+      value = comp.config.constA,
+      isWired = isWiredA,
+      onValueChanged = onUpdateConstA,
+      testTagPrefix = "const_a",
+    )
+    ConstantNumberRow(
+      label = "B Value",
+      value = comp.config.constB,
+      isWired = isWiredB,
+      onValueChanged = onUpdateConstB,
+      testTagPrefix = "const_b",
+    )
+  }
+}
+
+@Composable
+private fun ConstantNumberRow(
+  label: String,
+  value: Double,
+  isWired: Boolean,
+  onValueChanged: (Double) -> Unit,
+  testTagPrefix: String,
+) {
+  var textVal by remember(value) { mutableStateOf(formatNumberClean(value)) }
+
+  Row(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(12.dp))
+        .background(SurfaceCard)
+        .padding(horizontal = 12.dp, vertical = 8.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(modifier = Modifier.weight(1f)) {
+      Text(text = label, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+      Text(
+        text = if (isWired) "Wired (constant cancelled)" else "Constant when unwired",
+        style = MaterialTheme.typography.labelSmall,
+        color = if (isWired) NodeBoolOrange else TextMuted,
+      )
+    }
+
+    if (!isWired) {
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        IconButton(
+          onClick = { onUpdateConstNormalized(value - 1.0, onValueChanged) },
+          modifier =
+            Modifier
+              .size(40.dp)
+              .clip(RoundedCornerShape(8.dp))
+              .background(SurfaceElevated)
+              .testTag("${testTagPrefix}_minus"),
+        ) {
+          Icon(Icons.Rounded.Remove, contentDescription = "Decrease $label", tint = TextPrimary)
+        }
+
+        OutlinedTextField(
+          value = textVal,
+          onValueChange = { raw ->
+            textVal = raw
+            raw.toDoubleOrNull()?.let { onValueChanged(it) }
+          },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          textStyle =
+            MaterialTheme.typography.bodyMedium.copy(
+              fontFamily = JetBrainsMonoFontFamily,
+              color = NodeNumberGreen,
+            ),
+          colors =
+            OutlinedTextFieldDefaults.colors(
+              focusedBorderColor = NodeNumberGreen,
+              unfocusedBorderColor = BorderSubtle,
+              focusedContainerColor = AmoledBlack,
+              unfocusedContainerColor = AmoledBlack,
+            ),
+          modifier = Modifier.width(74.dp).testTag("${testTagPrefix}_input"),
+        )
+
+        IconButton(
+          onClick = { onUpdateConstNormalized(value + 1.0, onValueChanged) },
+          modifier =
+            Modifier
+              .size(40.dp)
+              .clip(RoundedCornerShape(8.dp))
+              .background(SurfaceElevated)
+              .testTag("${testTagPrefix}_plus"),
+        ) {
+          Icon(Icons.Rounded.Add, contentDescription = "Increase $label", tint = TextPrimary)
+        }
+      }
+    }
+  }
+}
+
+private fun onUpdateConstNormalized(raw: Double, onUpdate: (Double) -> Unit) {
+  val rounded = kotlin.math.round(raw * 100.0) / 100.0
+  onUpdate(rounded)
+}
+

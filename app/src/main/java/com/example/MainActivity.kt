@@ -7,6 +7,9 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +22,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.circuit.model.ToolMode
 import com.example.circuit.ui.BottomCircuitDock
 import com.example.circuit.ui.CircuitCanvas
+import com.example.circuit.ui.ManualBookOverlay
 import com.example.circuit.ui.RightBuildControls
 import com.example.circuit.ui.TopComponentInfoBar
 import com.example.circuit.viewmodel.CircuitViewModel
@@ -44,9 +48,10 @@ class MainActivity : ComponentActivity() {
 fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-  // Handle back press gracefully to cancel pending build or exit active tool mode
   BackHandler(
-    enabled = uiState.pendingPlacement != null || uiState.activeTool != ToolMode.INTERACT,
+    enabled =
+      !uiState.isManualOpen &&
+        (uiState.pendingPlacement != null || uiState.activeTool != ToolMode.INTERACT),
   ) {
     if (uiState.pendingPlacement != null) {
       viewModel.cancelPendingPlacement()
@@ -69,8 +74,11 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       modifier = Modifier.fillMaxSize(),
     )
 
-    // 2. Clear Top: ONLY informational component when a component is selected
+    // 2. Clear Top: ONLY informational component (supports Build Panel selection & placed selection)
     TopComponentInfoBar(
+      activeTool = uiState.activeTool,
+      selectedBuildType = uiState.selectedBuildType,
+      pendingPlacement = uiState.pendingPlacement,
       selectedComponent = uiState.selectedComponent,
       wires = uiState.wires,
       modifier = Modifier.align(Alignment.TopCenter),
@@ -85,7 +93,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       modifier = Modifier.align(Alignment.CenterEnd),
     )
 
-    // 4. Bottom: Build panel with connected category logos, Config partial panel, & Tool Dock
+    // 4. Bottom: Build panel, Config partial panel, Tool Dock, & Manual Book button
     BottomCircuitDock(
       activeTool = uiState.activeTool,
       activeCategory = uiState.activeCategory,
@@ -103,11 +111,25 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       onUpdateCounterStep = viewModel::updateCounterStep,
       onResetCounter = viewModel::resetCounterValue,
       onUpdateButtonToggleable = viewModel::updateButtonToggleable,
+      onUpdateDualButtonToggleable = viewModel::updateDualButtonToggleable,
       onUpdateScreenCustomText = viewModel::updateScreenCustomText,
       onUpdate8x8Config = viewModel::update8x8Config,
       onUpdateRoundDecimals = viewModel::updateRoundDecimals,
+      onUpdateConstA = viewModel::updateConstA,
+      onUpdateConstB = viewModel::updateConstB,
+      onUpdateConstIn = viewModel::updateConstIn,
       onClear8x8Pixels = viewModel::clear8x8Pixels,
+      onOpenManual = viewModel::openManual,
       modifier = Modifier.align(Alignment.BottomCenter),
     )
+
+    // 5. Full-screen Manual Book overlay
+    AnimatedVisibility(
+      visible = uiState.isManualOpen,
+      enter = fadeIn(),
+      exit = fadeOut(),
+    ) {
+      ManualBookOverlay(onClose = viewModel::closeManual)
+    }
   }
 }

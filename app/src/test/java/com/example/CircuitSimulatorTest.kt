@@ -251,10 +251,75 @@ class CircuitSimulatorTest {
     assertEquals(SignalValue.BoolVal(true), state.first { it.id == "edge" }.runtime.outputs["out"])
     assertEquals(1.0, state.first { it.id == "cnt" }.runtime.counterValue, 1e-6)
 
-    // Tick 2: Button still ON -> Signal Edge drops to false, Counter stays 1
-    state = CircuitSimulator.step(state, wires, 200L)
+    // Tick 2 at 400ms (after 220ms pulse): Button still ON -> Signal Edge drops to false, Counter stays 1
+    state = CircuitSimulator.step(state, wires, 400L)
     assertEquals(SignalValue.BoolVal(false), state.first { it.id == "edge" }.runtime.outputs["out"])
     assertEquals(1.0, state.first { it.id == "cnt" }.runtime.counterValue, 1e-6)
+  }
+
+  @Test
+  fun `numeral gate and state constants apply when unwired and cancel when wired`() {
+    val cnt =
+      CircuitComponent(
+        id = "cnt",
+        type = ComponentType.COUNTER,
+        gridX = 0,
+        gridY = 0,
+        runtime = ComponentRuntime(counterValue = 4.0, outputs = mapOf("out" to SignalValue.NumberVal(4.0))),
+      )
+    val gt =
+      CircuitComponent(
+        id = "gt",
+        type = ComponentType.GREATER_THAN,
+        gridX = 3,
+        gridY = 0,
+        config = ComponentConfig(constA = 6.0, constB = 5.0),
+      )
+    val rnd =
+      CircuitComponent(
+        id = "rnd",
+        type = ComponentType.ROUND,
+        gridX = 3,
+        gridY = 3,
+        config = ComponentConfig(constIn = 3.7),
+      )
+
+    // Unwired: GT uses constA=6 > constB=5 -> TRUE; Round uses constIn=3.7 -> 4
+    var res = CircuitSimulator.step(listOf(cnt, gt, rnd), emptyList(), 100L).associateBy { it.id }
+    assertEquals(SignalValue.BoolVal(true), res["gt"]!!.runtime.outputs["out"])
+    assertEquals(4.0, (res["rnd"]!!.runtime.outputs["out"] as SignalValue.NumberVal).value, 1e-6)
+
+    // Wire cnt (4) into GT input A -> constA=6 is cancelled, now 4 > 5 -> FALSE
+    val wires = listOf(Wire("w1", "cnt", "out", "gt", "a"))
+    res = CircuitSimulator.step(listOf(cnt, gt, rnd), wires, 200L).associateBy { it.id }
+    assertEquals(SignalValue.BoolVal(false), res["gt"]!!.runtime.outputs["out"])
+  }
+
+  @Test
+  fun `dual button outputs A and B independently`() {
+    val dual =
+      CircuitComponent(
+        id = "db",
+        type = ComponentType.DUAL_BUTTON,
+        gridX = 0,
+        gridY = 0,
+        config = ComponentConfig(dualButtonAToggleable = true, dualButtonBToggleable = false),
+        runtime = ComponentRuntime(dualActiveA = true, dualActiveB = false),
+      )
+    val res = CircuitSimulator.step(listOf(dual), emptyList(), 100L).first()
+    assertEquals(SignalValue.BoolVal(true), res.runtime.outputs["a"])
+    assertEquals(SignalValue.BoolVal(false), res.runtime.outputs["b"])
+  }
+
+  @Test
+  fun `manual repository provides computation and graph entries for every component`() {
+    for (type in ComponentType.entries) {
+      val entry = com.example.circuit.data.ManualRepository.getEntry(type)
+      assertEquals(type, entry.type)
+      assertTrue(entry.computations.isNotEmpty())
+      assertTrue(entry.formula.isNotBlank())
+      assertTrue(entry.futureUseRecipe.isNotBlank())
+    }
   }
 
   @Test

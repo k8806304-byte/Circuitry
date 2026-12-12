@@ -88,12 +88,29 @@ object CircuitSimulator {
     val stateMap = components.associateBy { it.id }.toMutableMap()
     val wiresByTarget = wires.associateBy { it.toComponentId to it.toPortId }
 
-    // 1. Update momentary button timers first
+    // 1. Update momentary Button & Dual Button timers first
     for ((id, comp) in stateMap) {
       if (comp.type == ComponentType.BUTTON && !comp.config.buttonToggleable) {
         val active = comp.runtime.buttonPulseUntilMs > nowMs
         if (active != comp.runtime.buttonActive) {
           stateMap[id] = comp.copy(runtime = comp.runtime.copy(buttonActive = active))
+        }
+      } else if (comp.type == ComponentType.DUAL_BUTTON) {
+        val activeA =
+          if (comp.config.dualButtonAToggleable) {
+            comp.runtime.dualActiveA
+          } else {
+            comp.runtime.dualPulseUntilAMs > nowMs
+          }
+        val activeB =
+          if (comp.config.dualButtonBToggleable) {
+            comp.runtime.dualActiveB
+          } else {
+            comp.runtime.dualPulseUntilBMs > nowMs
+          }
+        if (activeA != comp.runtime.dualActiveA || activeB != comp.runtime.dualActiveB) {
+          stateMap[id] =
+            comp.copy(runtime = comp.runtime.copy(dualActiveA = activeA, dualActiveB = activeB))
         }
       }
     }
@@ -101,18 +118,19 @@ object CircuitSimulator {
     // 2. Propagate combinational logic until stable
     propagateCombinational(components, wiresByTarget, stateMap)
 
-    // 3. Process Signal Edge detectors (convert rising Bool input into a single-tick pulse)
+    // 3. Process Signal Edge detectors (convert rising Bool input into a clean single visible pulse)
     var edgeChanged = false
     for (comp in components) {
       if (comp.type != ComponentType.SIGNAL_EDGE) continue
       val current = stateMap[comp.id] ?: continue
       val resolvedInputs = resolveInputs(current, wiresByTarget, stateMap)
       val inVal = (resolvedInputs["in"] as? SignalValue.BoolVal)?.value ?: false
-      val triggered = !current.runtime.prevEdgeInput && inVal
-      val newFlashUntil = if (triggered) nowMs + 180L else current.runtime.edgeFlashUntilMs
+      val rising = !current.runtime.prevEdgeInput && inVal
+      val pulseUntil = if (rising) nowMs + 220L else current.runtime.edgePulseUntilMs
+      val activePulse = rising || (pulseUntil > nowMs)
 
       if (
-        triggered != current.runtime.edgePulseActive ||
+        activePulse != current.runtime.edgePulseActive ||
           inVal != current.runtime.prevEdgeInput
       ) {
         edgeChanged = true
@@ -124,14 +142,14 @@ object CircuitSimulator {
             current.runtime.copy(
               inputs = resolvedInputs,
               prevEdgeInput = inVal,
-              edgePulseActive = triggered,
-              edgeFlashUntilMs = newFlashUntil,
-              outputs = mapOf("out" to SignalValue.BoolVal(triggered)),
+              edgePulseActive = activePulse,
+              edgePulseUntilMs = pulseUntil,
+              edgeFlashUntilMs = pulseUntil,
+              outputs = mapOf("out" to SignalValue.BoolVal(activePulse)),
             ),
         )
     }
 
-    // Re-propagate downstream gates if any Signal Edge pulse state changed
     if (edgeChanged) {
       propagateCombinational(components, wiresByTarget, stateMap)
     }
@@ -276,8 +294,20 @@ object CircuitSimulator {
     comp: CircuitComponent,
     inputs: Map<String, SignalValue>,
   ): Pair<Map<String, SignalValue>, Boolean> {
-    fun num(portId: String): Double =
-      (inputs[portId] as? SignalValue.NumberVal)?.value ?: 0.0
+    // Use wired number if connected; fall back to configured constant when unwired
+    fun num(portId: String): Double {
+      val sig = inputs[portId]
+      return if (sig is SignalValue.NumberVal) {
+        sig.value
+      } else {
+        when (portId) {
+          "a" -> comp.config.constA
+          "b" -> comp.config.constB
+          "in" -> comp.config.constIn
+          else -> 0.0
+        }
+      }
+    }
 
     fun bool(portId: String): Boolean =
       (inputs[portId] as? SignalValue.BoolVal)?.value ?: false
@@ -288,6 +318,12 @@ object CircuitSimulator {
 
       ComponentType.BUTTON ->
         mapOf("out" to SignalValue.BoolVal(comp.runtime.buttonActive)) to false
+
+      ComponentType.DUAL_BUTTON ->
+        mapOf(
+          "a" to SignalValue.BoolVal(comp.runtime.dualActiveA),
+          "b" to SignalValue.BoolVal(comp.runtime.dualActiveB),
+        ) to false
 
       ComponentType.SIGNAL_EDGE ->
         mapOf("out" to SignalValue.BoolVal(comp.runtime.edgePulseActive)) to false

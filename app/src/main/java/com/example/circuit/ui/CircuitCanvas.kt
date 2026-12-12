@@ -86,7 +86,7 @@ fun CircuitCanvas(
   uiState: CircuitUiState,
   onPan: (Offset) -> Unit,
   onZoom: (Float, Offset) -> Unit,
-  onGridTap: (Int, Int) -> Unit,
+  onGridTap: (Int, Int, Float, Float) -> Unit,
   onNodeTapped: (NodeRef) -> Unit,
   onConnectNodes: (NodeRef, NodeRef) -> Unit,
   modifier: Modifier = Modifier,
@@ -117,12 +117,12 @@ fun CircuitCanvas(
     )
   }
 
-  fun screenToGrid(screen: Offset, state: CircuitUiState, size: Size): Pair<Int, Int> {
+  fun screenToWorld(screen: Offset, state: CircuitUiState, size: Size): Pair<Float, Float> {
     val cellPx = baseCellPx * state.zoom
     val center = Offset(size.width / 2f, size.height / 2f)
     val wx = (screen.x - center.x - state.cameraOffset.x) / cellPx
     val wy = (screen.y - center.y - state.cameraOffset.y) / cellPx
-    return floor(wx).toInt() to floor(wy).toInt()
+    return wx to wy
   }
 
   fun computePortPositions(state: CircuitUiState, size: Size): List<ScreenPortPosition> {
@@ -289,8 +289,8 @@ fun CircuitCanvas(
             }
 
             if (!movedPastSlop) {
-              val (gx, gy) = screenToGrid(down.position, currentState, sizeAtDown)
-              currentOnGridTap(gx, gy)
+              val (wx, wy) = screenToWorld(down.position, currentState, sizeAtDown)
+              currentOnGridTap(floor(wx).toInt(), floor(wy).toInt(), wx, wy)
             }
           }
         },
@@ -645,10 +645,80 @@ private fun DrawScope.drawCircuitComponent(
       )
 
       if (comp.config.buttonToggleable) {
-        drawCircle(
-          color = if (active) AmoledBlack else NodeBoolOrange,
-          radius = btnRadius * 0.24f,
+        drawCenteredText(
+          textMeasurer = textMeasurer,
+          text = if (active) "ON" else "OFF",
           center = center,
+          maxWidth = btnRadius * 1.8f,
+          style =
+            TextStyle(
+              fontFamily = JetBrainsMonoFontFamily,
+              fontWeight = FontWeight.Bold,
+              fontSize = (compSize * 0.13f).coerceIn(8f, 14f).sp / density,
+              color = if (active) AmoledBlack else NodeBoolOrange,
+            ),
+        )
+      }
+    }
+
+    ComponentType.DUAL_BUTTON -> {
+      val activeA = comp.runtime.dualActiveA
+      val activeB = comp.runtime.dualActiveB
+      val anyActive = activeA || activeB
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color = if (isSelected) AccentCyan else if (anyActive) NodeBoolOrange else BorderSubtle,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected || anyActive) 2.2f else 1.4f),
+      )
+
+      val (ax, ay) = rotateNormCoords(0.5f, 0.29f, comp.rotationSteps)
+      val (bx, by) = rotateNormCoords(0.5f, 0.71f, comp.rotationSteps)
+      val padACenter = Offset(topLeft.x + ax * compSize, topLeft.y + ay * compSize)
+      val padBCenter = Offset(topLeft.x + bx * compSize, topLeft.y + by * compSize)
+      val padRadius = rectSize.width * 0.18f
+
+      listOf(
+        Triple(padACenter, activeA, "A"),
+        Triple(padBCenter, activeB, "B"),
+      ).forEach { (padCenter, isPadActive, padLabel) ->
+        if (isPadActive) {
+          drawCircle(
+            color = NodeBoolOrange.copy(alpha = 0.28f),
+            radius = padRadius * 1.25f,
+            center = padCenter,
+          )
+        }
+        drawCircle(
+          color = if (isPadActive) NodeBoolOrange else Color(0xFF1A202C),
+          radius = padRadius,
+          center = padCenter,
+        )
+        drawCircle(
+          color = if (isPadActive) NodeUniversalWhite else NodeBoolOrange,
+          radius = padRadius,
+          center = padCenter,
+          style = Stroke(width = 1.8f),
+        )
+        drawCenteredText(
+          textMeasurer = textMeasurer,
+          text = padLabel,
+          center = padCenter,
+          maxWidth = padRadius * 1.6f,
+          style =
+            TextStyle(
+              fontFamily = JetBrainsMonoFontFamily,
+              fontWeight = FontWeight.Bold,
+              fontSize = (compSize * 0.12f).coerceIn(8f, 13f).sp / density,
+              color = if (isPadActive) AmoledBlack else NodeBoolOrange,
+            ),
         )
       }
     }

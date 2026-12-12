@@ -29,13 +29,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.circuit.model.CircuitComponent
+import com.example.circuit.model.ComponentCategory
 import com.example.circuit.model.ComponentType
 import com.example.circuit.model.NodeDirection
+import com.example.circuit.model.PendingBuildPlacement
 import com.example.circuit.model.SignalValue
+import com.example.circuit.model.ToolMode
 import com.example.circuit.model.Wire
 import com.example.circuit.model.formatNumberClean
 import com.example.circuit.model.formatShort
 import com.example.ui.theme.AccentCyan
+import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NodeBoolOrange
@@ -47,20 +51,117 @@ import com.example.ui.theme.TextSecondary
 
 @Composable
 fun TopComponentInfoBar(
+  activeTool: ToolMode,
+  selectedBuildType: ComponentType,
+  pendingPlacement: PendingBuildPlacement?,
   selectedComponent: CircuitComponent?,
   wires: List<Wire>,
   modifier: Modifier = Modifier,
 ) {
+  val isBuildInfo = activeTool == ToolMode.BUILD
+  val shouldShow = isBuildInfo || selectedComponent != null
+
   Box(
     modifier = modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
     contentAlignment = Alignment.TopCenter,
   ) {
     AnimatedVisibility(
-      visible = selectedComponent != null,
+      visible = shouldShow,
       enter = fadeIn() + slideInVertically { -it / 2 },
       exit = fadeOut() + slideOutVertically { -it / 2 },
     ) {
-      if (selectedComponent != null) {
+      if (isBuildInfo) {
+        val buildType = pendingPlacement?.type ?: selectedBuildType
+        val mini = buildType.miniCategory?.let { " • $it" } ?: ""
+        val rotInfo =
+          pendingPlacement?.let { " • ${(it.rotationSteps % 4) * 90}° (${it.gridX},${it.gridY})" } ?: ""
+
+        Column(
+          modifier =
+            Modifier
+              .widthIn(max = 520.dp)
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(14.dp))
+              .background(SurfacePanel.copy(alpha = 0.94f))
+              .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
+              .padding(horizontal = 14.dp, vertical = 10.dp)
+              .testTag("top_component_info"),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Box(
+                modifier =
+                  Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(ActionConfirmGreen),
+              )
+              Text(
+                text = buildType.displayName,
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = "${buildType.category.displayName}$mini$rotInfo",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted,
+              )
+            }
+
+            Text(
+              text = "${buildType.gridSpan}x${buildType.gridSpan}",
+              style = MaterialTheme.typography.labelMedium,
+              fontFamily = JetBrainsMonoFontFamily,
+              color = ActionConfirmGreen,
+            )
+          }
+
+          Text(
+            text = buildType.description,
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            for (port in buildType.ports) {
+              val dirTag = if (port.direction == NodeDirection.INPUT) "IN" else "OUT"
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Box(
+                  modifier =
+                    Modifier
+                      .size(6.dp)
+                      .clip(CircleShape)
+                      .background(port.signalType.color),
+                )
+                Text(
+                  text = "${port.label} ($dirTag:${port.signalType.displayName})",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = TextSecondary,
+                )
+              }
+            }
+          }
+        }
+      } else if (selectedComponent != null) {
         val comp = selectedComponent
         val hasInputWire = wires.any { it.toComponentId == comp.id }
         val statusSummary = buildStatusSummary(comp, hasInputWire)
@@ -117,8 +218,7 @@ fun TopComponentInfoBar(
                 color =
                   when {
                     statusSummary.contains("TRUE") || statusSummary.contains("ON") -> NodeBoolOrange
-                    comp.type.category == com.example.circuit.model.ComponentCategory.MATH ->
-                      NodeNumberGreen
+                    comp.type.category == ComponentCategory.MATH -> NodeNumberGreen
                     else -> AccentCyan
                   },
               )
@@ -140,7 +240,23 @@ fun TopComponentInfoBar(
             for (port in comp.type.ports) {
               val valueText =
                 if (port.direction == NodeDirection.INPUT) {
-                  (comp.runtime.inputs[port.id] ?: SignalValue.Unconnected).formatShort()
+                  val wired = wires.any { it.toComponentId == comp.id && it.toPortId == port.id }
+                  if (wired) {
+                    (comp.runtime.inputs[port.id] ?: SignalValue.Unconnected).formatShort()
+                  } else if (port.signalType == com.example.circuit.model.SignalType.NUMBER &&
+                    comp.type != ComponentType.SCREEN_8X8
+                  ) {
+                    val cVal =
+                      when (port.id) {
+                        "a" -> comp.config.constA
+                        "b" -> comp.config.constB
+                        "in" -> comp.config.constIn
+                        else -> 0.0
+                      }
+                    formatNumberClean(cVal)
+                  } else {
+                    "--"
+                  }
                 } else {
                   (comp.runtime.outputs[port.id] ?: SignalValue.Unconnected).formatShort()
                 }
@@ -189,6 +305,11 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
       } else {
         if (comp.runtime.buttonActive) "PULSE ON" else "PULSE"
       }
+    ComponentType.DUAL_BUTTON -> {
+      val a = if (comp.runtime.dualActiveA) "1" else "0"
+      val b = if (comp.runtime.dualActiveB) "1" else "0"
+      "A:$a B:$b"
+    }
     ComponentType.ADD,
     ComponentType.SUBTRACT,
     ComponentType.DIVIDE,

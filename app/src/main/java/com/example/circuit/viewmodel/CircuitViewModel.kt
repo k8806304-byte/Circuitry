@@ -13,6 +13,7 @@ import com.example.circuit.model.NodeRef
 import com.example.circuit.model.PendingBuildPlacement
 import com.example.circuit.model.ToolMode
 import com.example.circuit.model.Wire
+import com.example.circuit.model.rotateNormCoords
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +35,7 @@ data class CircuitUiState(
   val statusHintIsError: Boolean = false,
   val cameraOffset: Offset = Offset.Zero,
   val zoom: Float = 1f,
+  val isManualOpen: Boolean = false,
 ) {
   val selectedComponent: CircuitComponent?
     get() = components.find { it.id == selectedComponentId }
@@ -59,6 +61,14 @@ class CircuitViewModel : ViewModel() {
       val updated = CircuitSimulator.step(state.components, state.wires, now)
       if (updated == state.components) state else state.copy(components = updated)
     }
+  }
+
+  fun openManual() {
+    _uiState.update { it.copy(isManualOpen = true) }
+  }
+
+  fun closeManual() {
+    _uiState.update { it.copy(isManualOpen = false) }
   }
 
   fun selectTool(tool: ToolMode) {
@@ -115,13 +125,17 @@ class CircuitViewModel : ViewModel() {
     }
   }
 
-  fun onGridTap(gridX: Int, gridY: Int) {
+  fun onGridTap(
+    gridX: Int,
+    gridY: Int,
+    worldX: Float = gridX + 0.5f,
+    worldY: Float = gridY + 0.5f,
+  ) {
     val state = _uiState.value
     when (state.activeTool) {
       ToolMode.BUILD -> {
         val type = state.selectedBuildType
         val span = type.gridSpan
-        // Center the snapped footprint around the tapped grid cell when span >= 2
         val targetX = gridX - span / 2
         val targetY = gridY - span / 2
         val valid = isSpotAvailable(state.components, targetX, targetY, span)
@@ -141,7 +155,6 @@ class CircuitViewModel : ViewModel() {
         }
       }
       ToolMode.WIRING -> {
-        // Tapping empty space cancels origin node selection
         if (state.selectedWireOrigin != null) {
           _uiState.update {
             it.copy(selectedWireOrigin = null, statusHint = null, statusHintIsError = false)
@@ -162,6 +175,13 @@ class CircuitViewModel : ViewModel() {
         val hit = findComponentAt(state.components, gridX, gridY)
         if (hit != null && hit.type == ComponentType.BUTTON) {
           triggerButton(hit.id)
+          _uiState.update { it.copy(selectedComponentId = hit.id) }
+        } else if (hit != null && hit.type == ComponentType.DUAL_BUTTON) {
+          val localX = ((worldX - hit.gridX) / hit.span.toFloat()).coerceIn(0f, 1f)
+          val localY = ((worldY - hit.gridY) / hit.span.toFloat()).coerceIn(0f, 1f)
+          val invRot = (4 - (hit.rotationSteps % 4)) % 4
+          val (_, origY) = rotateNormCoords(localX, localY, invRot)
+          triggerDualButton(hit.id, isButtonA = origY < 0.5f)
           _uiState.update { it.copy(selectedComponentId = hit.id) }
         } else {
           _uiState.update { it.copy(selectedComponentId = hit?.id) }
@@ -267,9 +287,59 @@ class CircuitViewModel : ViewModel() {
               runtime =
                 comp.runtime.copy(
                   buttonActive = true,
-                  buttonPulseUntilMs = now + 280L,
+                  buttonPulseUntilMs = now + 400L,
                 ),
             )
+          }
+        }
+      val stepped = CircuitSimulator.step(updated, state.wires, now)
+      state.copy(components = stepped)
+    }
+  }
+
+  fun triggerDualButton(componentId: String, isButtonA: Boolean) {
+    val now = System.currentTimeMillis()
+    _uiState.update { state ->
+      val updated =
+        state.components.map { comp ->
+          if (comp.id != componentId || comp.type != ComponentType.DUAL_BUTTON) {
+            comp
+          } else if (isButtonA) {
+            if (comp.config.dualButtonAToggleable) {
+              comp.copy(
+                runtime =
+                  comp.runtime.copy(
+                    dualActiveA = !comp.runtime.dualActiveA,
+                    dualPulseUntilAMs = 0L,
+                  ),
+              )
+            } else {
+              comp.copy(
+                runtime =
+                  comp.runtime.copy(
+                    dualActiveA = true,
+                    dualPulseUntilAMs = now + 400L,
+                  ),
+              )
+            }
+          } else {
+            if (comp.config.dualButtonBToggleable) {
+              comp.copy(
+                runtime =
+                  comp.runtime.copy(
+                    dualActiveB = !comp.runtime.dualActiveB,
+                    dualPulseUntilBMs = 0L,
+                  ),
+              )
+            } else {
+              comp.copy(
+                runtime =
+                  comp.runtime.copy(
+                    dualActiveB = true,
+                    dualPulseUntilBMs = now + 400L,
+                  ),
+              )
+            }
           }
         }
       val stepped = CircuitSimulator.step(updated, state.wires, now)
@@ -415,6 +485,39 @@ class CircuitViewModel : ViewModel() {
     }
   }
 
+  fun updateDualButtonToggleable(componentId: String, isButtonA: Boolean, toggleable: Boolean) {
+    _uiState.update { state ->
+      val updated =
+        state.components.map { comp ->
+          if (comp.id != componentId || comp.type != ComponentType.DUAL_BUTTON) {
+            comp
+          } else if (isButtonA) {
+            comp.copy(
+              config = comp.config.copy(dualButtonAToggleable = toggleable),
+              runtime =
+                if (!toggleable) {
+                  comp.runtime.copy(dualActiveA = false, dualPulseUntilAMs = 0L)
+                } else {
+                  comp.runtime
+                },
+            )
+          } else {
+            comp.copy(
+              config = comp.config.copy(dualButtonBToggleable = toggleable),
+              runtime =
+                if (!toggleable) {
+                  comp.runtime.copy(dualActiveB = false, dualPulseUntilBMs = 0L)
+                } else {
+                  comp.runtime
+                },
+            )
+          }
+        }
+      val stepped = CircuitSimulator.step(updated, state.wires, System.currentTimeMillis())
+      state.copy(components = stepped)
+    }
+  }
+
   fun updateScreenCustomText(componentId: String, customText: String) {
     updateComponentConfig(componentId) { it.copy(customDisplayText = customText) }
   }
@@ -432,6 +535,18 @@ class CircuitViewModel : ViewModel() {
     updateComponentConfig(componentId) { current ->
       current.copy(roundDecimals = decimals.coerceIn(0, 4))
     }
+  }
+
+  fun updateConstA(componentId: String, value: Double) {
+    updateComponentConfig(componentId) { it.copy(constA = value) }
+  }
+
+  fun updateConstB(componentId: String, value: Double) {
+    updateComponentConfig(componentId) { it.copy(constB = value) }
+  }
+
+  fun updateConstIn(componentId: String, value: Double) {
+    updateComponentConfig(componentId) { it.copy(constIn = value) }
   }
 
   fun clear8x8Pixels(componentId: String) {
