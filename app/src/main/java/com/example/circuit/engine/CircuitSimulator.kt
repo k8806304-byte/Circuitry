@@ -365,6 +365,7 @@ object CircuitSimulator {
         is SignalValue.StringVal -> sig.value
         is SignalValue.NumberVal -> formatNumberClean(sig.value)
         is SignalValue.BoolVal -> if (sig.value) "TRUE" else "FALSE"
+        is SignalValue.Vector2Val -> "(${formatNumberClean(sig.x)}, ${formatNumberClean(sig.y)})"
         else -> comp.config.constStringForPort(comp.type, portId)
       }
 
@@ -572,6 +573,29 @@ object CircuitSimulator {
         val insertPos = floor((ind1 + ind2) / 2.0).toInt().coerceIn(0, src.length)
         val combined = src.substring(0, insertPos) + addStr + src.substring(insertPos)
         mapOf("out" to SignalValue.StringVal(combined)) to false
+      }
+
+      ComponentType.TOUCHSCREEN ->
+        mapOf("out" to SignalValue.Vector2Val(comp.runtime.touchX, comp.runtime.touchY)) to false
+
+      ComponentType.VECTOR2_SPLIT -> {
+        when (val vec = inputs["in"]) {
+          is SignalValue.Vector2Val ->
+            mapOf(
+              "x" to SignalValue.NumberVal(vec.x),
+              "y" to SignalValue.NumberVal(vec.y),
+            ) to false
+          SignalValue.Unconnected, null ->
+            mapOf(
+              "x" to SignalValue.NumberVal(comp.config.constA),
+              "y" to SignalValue.NumberVal(comp.config.constB),
+            ) to false
+          else ->
+            mapOf(
+              "x" to SignalValue.NumberVal(0.0),
+              "y" to SignalValue.NumberVal(0.0),
+            ) to false
+        }
       }
     }
   }

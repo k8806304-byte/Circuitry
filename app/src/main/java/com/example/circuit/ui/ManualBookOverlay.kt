@@ -68,6 +68,7 @@ import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeStringViolet
 import com.example.ui.theme.NodeUniversalWhite
+import com.example.ui.theme.NodeVectorBlue
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.SurfacePanel
@@ -567,6 +568,7 @@ private fun ShortenedIoGlossaryView() {
           "Num", "Ind" -> NodeNumberGreen
           "Bool" -> NodeBoolOrange
           "Uni" -> NodeUniversalWhite
+          "Vec2" -> NodeVectorBlue
           else -> AccentCyan
         }
       Column(
@@ -677,7 +679,7 @@ private fun categoryAccent(category: ComponentCategory): Color =
     ComponentCategory.CONTROL -> AccentCyan
     ComponentCategory.STRING -> NodeStringViolet
     ComponentCategory.MEMORY -> AccentMemoryTeal
-    ComponentCategory.VECTOR2 -> AccentCyan
+    ComponentCategory.VECTOR2 -> NodeVectorBlue
     ComponentCategory.SENSORS -> NodeNumberGreen
   }
 

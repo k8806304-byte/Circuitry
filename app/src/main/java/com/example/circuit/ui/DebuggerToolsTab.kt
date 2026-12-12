@@ -79,6 +79,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeStringViolet
+import com.example.ui.theme.NodeVectorBlue
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextMuted
@@ -111,6 +112,7 @@ fun DebuggerPropertiesToolTab(
   onUpdateConstStrA: (String, String) -> Unit,
   onUpdateConstStrB: (String, String) -> Unit,
   onUpdateConstStrIn: (String, String) -> Unit,
+  onUpdateTouchscreenCoords: (String, Double, Double) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var expandedId by remember { mutableStateOf<String?>(components.firstOrNull()?.id) }
@@ -193,6 +195,7 @@ fun DebuggerPropertiesToolTab(
             onUpdateConstStrA = { onUpdateConstStrA(comp.id, it) },
             onUpdateConstStrB = { onUpdateConstStrB(comp.id, it) },
             onUpdateConstStrIn = { onUpdateConstStrIn(comp.id, it) },
+            onUpdateTouchscreenCoords = { x, y -> onUpdateTouchscreenCoords(comp.id, x, y) },
           )
         }
       }
@@ -228,6 +231,7 @@ private fun LiveComponentPropertyCard(
   onUpdateConstStrA: (String) -> Unit,
   onUpdateConstStrB: (String) -> Unit,
   onUpdateConstStrIn: (String) -> Unit,
+  onUpdateTouchscreenCoords: (Double, Double) -> Unit,
 ) {
   val isPortWired = remember(comp.id, wires) {
     wires.filter { it.toComponentId == comp.id }.map { it.toPortId }.toSet()
@@ -359,6 +363,13 @@ private fun LiveComponentPropertyCard(
               icon = Icons.Rounded.Refresh,
               accent = NodeBoolOrange,
               onClick = onClear8x8Pixels,
+            )
+          } else if (comp.type == ComponentType.TOUCHSCREEN) {
+            SmallDebuggerPillButton(
+              label = "Reset (0,0)",
+              icon = Icons.Rounded.Refresh,
+              accent = NodeVectorBlue,
+              onClick = { onUpdateTouchscreenCoords(0.0, 0.0) },
             )
           }
           SmallDebuggerPillButton(
@@ -652,6 +663,42 @@ private fun LiveComponentPropertyCard(
               enabled = !isPortWired.contains("srcstr"),
               onApply = onUpdateConstStrIn,
             )
+          }
+
+          ComponentType.VECTOR2_SPLIT -> {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              DbgNumberField(
+                label = if (isPortWired.contains("in")) "X (Vec Wired)" else "Const X",
+                value = comp.config.constA,
+                enabled = !isPortWired.contains("in"),
+                onApply = onUpdateConstA,
+                modifier = Modifier.weight(1f),
+              )
+              DbgNumberField(
+                label = if (isPortWired.contains("in")) "Y (Vec Wired)" else "Const Y",
+                value = comp.config.constB,
+                enabled = !isPortWired.contains("in"),
+                onApply = onUpdateConstB,
+                modifier = Modifier.weight(1f),
+              )
+            }
+          }
+
+          ComponentType.TOUCHSCREEN -> {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              DbgNumberField(
+                label = "Tap X",
+                value = comp.runtime.touchX,
+                onApply = { newX -> onUpdateTouchscreenCoords(newX, comp.runtime.touchY) },
+                modifier = Modifier.weight(1f),
+              )
+              DbgNumberField(
+                label = "Tap Y",
+                value = comp.runtime.touchY,
+                onApply = { newY -> onUpdateTouchscreenCoords(comp.runtime.touchX, newY) },
+                modifier = Modifier.weight(1f),
+              )
+            }
           }
 
           else -> Unit

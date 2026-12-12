@@ -13,6 +13,7 @@ import com.example.circuit.model.ComponentType
 import com.example.circuit.model.ConstantMode
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.Wire
+import com.example.circuit.model.formatShort
 import java.nio.file.Files
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -908,15 +909,130 @@ class CircuitSimulatorTest {
   }
 
   @Test
-  fun `manual repository exposes shortened IO glossary and upcoming categories`() {
+  fun `manual repository exposes shortened IO glossary and unlocked vector2 sensors categories`() {
     val tokens = com.example.circuit.data.ManualRepository.shortenedIoGlossary.map { it.symbol }
-    assertTrue(tokens.containsAll(listOf("Str", "Num", "A / B", "Bool", "Uni", "Srcstr", "Ind")))
-    assertTrue(com.example.circuit.model.ComponentCategory.VECTOR2.isUpcoming)
-    assertTrue(com.example.circuit.model.ComponentCategory.SENSORS.isUpcoming)
+    assertTrue(tokens.containsAll(listOf("Str", "Num", "A / B", "Bool", "Uni", "Srcstr", "Ind", "Vec2")))
+    assertFalse(com.example.circuit.model.ComponentCategory.VECTOR2.isUpcoming)
+    assertFalse(com.example.circuit.model.ComponentCategory.SENSORS.isUpcoming)
   }
 
   @Test
-  fun `debugger audits backend storage all 44 components tools and subsystems cleanly`() = runTest {
+  fun `touchscreen outputs detailed decimal coordinates and vector2 split extracts X and Y`() {
+    val touch =
+      CircuitComponent(
+        id = "tch",
+        type = ComponentType.TOUCHSCREEN,
+        gridX = 0,
+        gridY = 0,
+        runtime = ComponentRuntime(touchX = 3.4827, touchY = -1.6294),
+      )
+    val split =
+      CircuitComponent(
+        id = "v2s",
+        type = ComponentType.VECTOR2_SPLIT,
+        gridX = 3,
+        gridY = 0,
+        config = ComponentConfig(constA = 9.0, constB = -4.5),
+      )
+    val screen = CircuitComponent(id = "scr", type = ComponentType.SCREEN, gridX = 6, gridY = 0)
+
+    // Unwired Vector2 Split uses fallback constA/constB
+    var res = CircuitSimulator.step(listOf(touch, split, screen), emptyList(), 100L).associateBy { it.id }
+    assertEquals(SignalValue.Vector2Val(3.4827, -1.6294), res["tch"]!!.runtime.outputs["out"])
+    assertEquals("(3.4827, -1.6294)", res["tch"]!!.runtime.outputs["out"]!!.formatShort())
+    assertEquals(SignalValue.NumberVal(9.0), res["v2s"]!!.runtime.outputs["x"])
+    assertEquals(SignalValue.NumberVal(-4.5), res["v2s"]!!.runtime.outputs["y"])
+
+    // Wired: Touchscreen -> Vector2 Split + Touchscreen -> Universal Screen
+    val wires =
+      listOf(
+        Wire("w1", "tch", "out", "v2s", "in"),
+        Wire("w2", "tch", "out", "scr", "in"),
+      )
+    res = CircuitSimulator.step(listOf(touch, split, screen), wires, 200L).associateBy { it.id }
+    assertEquals(3.4827, (res["v2s"]!!.runtime.outputs["x"] as SignalValue.NumberVal).value, 1e-6)
+    assertEquals(-1.6294, (res["v2s"]!!.runtime.outputs["y"] as SignalValue.NumberVal).value, 1e-6)
+    assertEquals(SignalValue.Vector2Val(3.4827, -1.6294), res["scr"]!!.runtime.inputs["in"])
+  }
+
+  @Test
+  fun `vector2 wiring validates vector2 and universal ports while rejecting incompatible types`() {
+    val touch = CircuitComponent(id = "t", type = ComponentType.TOUCHSCREEN, gridX = 0, gridY = 0)
+    val split = CircuitComponent(id = "v", type = ComponentType.VECTOR2_SPLIT, gridX = 3, gridY = 0)
+    val screen = CircuitComponent(id = "s", type = ComponentType.SCREEN, gridX = 6, gridY = 0)
+    val add = CircuitComponent(id = "a", type = ComponentType.ADD, gridX = 6, gridY = 3)
+    val cst = CircuitComponent(id = "c", type = ComponentType.CONSTANT, gridX = 0, gridY = 3)
+
+    val touchOut = touch.type.ports.first { it.id == "out" }
+    val splitIn = split.type.ports.first { it.id == "in" }
+    val splitX = split.type.ports.first { it.id == "x" }
+    val screenIn = screen.type.ports.first { it.id == "in" }
+    val addInA = add.type.ports.first { it.id == "a" }
+    val addOut = add.type.ports.first { it.id == "out" }
+    val cstOut = cst.type.ports.first { it.id == "out" }
+
+    assertTrue(CircuitSimulator.validateWire(touch, touchOut, split, splitIn) is WireValidationResult.Valid)
+    assertTrue(CircuitSimulator.validateWire(touch, touchOut, screen, screenIn) is WireValidationResult.Valid)
+    assertTrue(CircuitSimulator.validateWire(cst, cstOut, split, splitIn) is WireValidationResult.Valid)
+    assertTrue(CircuitSimulator.validateWire(split, splitX, add, addInA) is WireValidationResult.Valid)
+    assertTrue(CircuitSimulator.validateWire(touch, touchOut, add, addInA) is WireValidationResult.Invalid)
+    assertTrue(CircuitSimulator.validateWire(add, addOut, split, splitIn) is WireValidationResult.Invalid)
+  }
+
+  @Test
+  fun `v1_6 save codec round-trip preserves touchscreen coords and vector2 memory values`() {
+    val touch =
+      CircuitComponent(
+        id = "t1",
+        type = ComponentType.TOUCHSCREEN,
+        gridX = 1,
+        gridY = 2,
+        runtime = ComponentRuntime(touchX = -4.1234, touchY = 7.5678),
+      )
+    val split =
+      CircuitComponent(
+        id = "v1",
+        type = ComponentType.VECTOR2_SPLIT,
+        gridX = 4,
+        gridY = 2,
+        config = ComponentConfig(constA = 2.5, constB = -3.75),
+      )
+    val mem =
+      CircuitComponent(
+        id = "m1",
+        type = ComponentType.MEMORY_1BIT,
+        gridX = 7,
+        gridY = 2,
+        runtime =
+          ComponentRuntime(
+            savedMemoryValue = SignalValue.Vector2Val(-4.1234, 7.5678),
+            releasedMemoryValue = SignalValue.Vector2Val(2.5, -3.75),
+          ),
+      )
+    val snap =
+      SavedCircuitSnapshot(
+        appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+        components = listOf(touch, split, mem),
+        wires = listOf(Wire("w1", "t1", "out", "v1", "in")),
+      )
+    val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
+    val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
+
+    assertEquals("1.6", decoded.appVersion)
+    val decTouch = decoded.components.first { it.id == "t1" }
+    val decSplit = decoded.components.first { it.id == "v1" }
+    val decMem = decoded.components.first { it.id == "m1" }
+    assertEquals(-4.1234, decTouch.runtime.touchX, 1e-6)
+    assertEquals(7.5678, decTouch.runtime.touchY, 1e-6)
+    assertEquals(SignalValue.Vector2Val(-4.1234, 7.5678), decTouch.runtime.outputs["out"])
+    assertEquals(2.5, decSplit.config.constA, 1e-6)
+    assertEquals(-3.75, decSplit.config.constB, 1e-6)
+    assertEquals(SignalValue.Vector2Val(-4.1234, 7.5678), decMem.runtime.savedMemoryValue)
+    assertEquals(SignalValue.Vector2Val(2.5, -3.75), decMem.runtime.releasedMemoryValue)
+  }
+
+  @Test
+  fun `debugger audits backend storage all 46 components tools and subsystems cleanly`() = runTest {
     val tempSavesDir = Files.createTempDirectory("circuitry_dbg_saves").toFile()
     try {
       val progressUpdates = mutableListOf<Int>()
@@ -942,14 +1058,16 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals(44, ComponentType.entries.size)
+      assertEquals(46, ComponentType.entries.size)
       assertTrue(report.entries.size >= ComponentType.entries.size + 8)
       assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.BACKEND })
       assertTrue(report.entries.any { it.componentType == ComponentType.MUX })
       assertTrue(report.entries.any { it.componentType == ComponentType.STRING_INSERT })
+      assertTrue(report.entries.any { it.componentType == ComponentType.TOUCHSCREEN })
+      assertTrue(report.entries.any { it.componentType == ComponentType.VECTOR2_SPLIT })
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V1.5 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V1.6 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("Full 64x64 Matrix Sweep"))
     } finally {

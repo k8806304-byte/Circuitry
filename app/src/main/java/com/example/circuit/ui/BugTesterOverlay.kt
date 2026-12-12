@@ -148,6 +148,7 @@ fun BugTesterOverlay(
   onUpdateConstStrA: (String, String) -> Unit,
   onUpdateConstStrB: (String, String) -> Unit,
   onUpdateConstStrIn: (String, String) -> Unit,
+  onUpdateTouchscreenCoords: (String, Double, Double) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   BackHandler {
@@ -203,6 +204,7 @@ fun BugTesterOverlay(
         onUpdateConstStrA = onUpdateConstStrA,
         onUpdateConstStrB = onUpdateConstStrB,
         onUpdateConstStrIn = onUpdateConstStrIn,
+        onUpdateTouchscreenCoords = onUpdateTouchscreenCoords,
       )
     } else {
       Column(
@@ -224,7 +226,7 @@ fun BugTesterOverlay(
           modifier = Modifier.size(40.dp),
         )
         Text(
-          text = "Circuitry V1.4 Debugger",
+          text = "Circuitry V1.6 Debugger",
           style = MaterialTheme.typography.titleMedium,
           color = TextPrimary,
           fontWeight = FontWeight.Bold,
@@ -455,6 +457,7 @@ private fun DebuggerReportScreen(
   onUpdateConstStrA: (String, String) -> Unit,
   onUpdateConstStrB: (String, String) -> Unit,
   onUpdateConstStrIn: (String, String) -> Unit,
+  onUpdateTouchscreenCoords: (String, Double, Double) -> Unit,
 ) {
   var activeTab by remember { mutableStateOf(DebuggerTab.SCAN_LOG) }
   var filter by remember { mutableStateOf(LogFilter.ALL) }
@@ -860,6 +863,7 @@ private fun DebuggerReportScreen(
           onUpdateConstStrA = onUpdateConstStrA,
           onUpdateConstStrB = onUpdateConstStrB,
           onUpdateConstStrIn = onUpdateConstStrIn,
+          onUpdateTouchscreenCoords = onUpdateTouchscreenCoords,
           modifier = Modifier.weight(1f).fillMaxWidth(),
         )
       }

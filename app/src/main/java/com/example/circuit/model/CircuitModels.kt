@@ -5,6 +5,7 @@ import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeStringViolet
 import com.example.ui.theme.NodeUniversalWhite
+import com.example.ui.theme.NodeVectorBlue
 import java.util.UUID
 
 enum class ToolMode {
@@ -21,14 +22,15 @@ enum class ComponentCategory(val displayName: String, val isUpcoming: Boolean = 
   CONTROL("Control"),
   STRING("String"),
   MEMORY("Memory"),
-  VECTOR2("Vector2(X,Y)", isUpcoming = true),
-  SENSORS("Sensors", isUpcoming = true),
+  VECTOR2("Vector2(X,Y)"),
+  SENSORS("Sensors"),
 }
 
 enum class SignalType(val displayName: String, val color: Color) {
   BOOL("Bool", NodeBoolOrange),
   NUMBER("Number", NodeNumberGreen),
   STRING("String", NodeStringViolet),
+  VECTOR2("Vector2", NodeVectorBlue),
   UNIVERSAL("Universal", NodeUniversalWhite),
 }
 
@@ -50,6 +52,8 @@ sealed interface SignalValue {
   data class NumberVal(val value: Double) : SignalValue
 
   data class StringVal(val value: String) : SignalValue
+
+  data class Vector2Val(val x: Double, val y: Double) : SignalValue
 
   data object Unconnected : SignalValue
 }
@@ -677,6 +681,36 @@ enum class ComponentType(
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.50f),
       ),
   ),
+
+  // --- VECTOR2: (Basic) ---
+  VECTOR2_SPLIT(
+    displayName = "Vector2 Split",
+    shortLabel = "V2SPL",
+    category = ComponentCategory.VECTOR2,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Splits one Vector2 input into separate X and Y Number outputs.",
+    ports =
+      listOf(
+        PortSpec("in", "Vec", NodeDirection.INPUT, SignalType.VECTOR2, 0f, 0.50f),
+        PortSpec("x", "X", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.30f),
+        PortSpec("y", "Y", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.70f),
+      ),
+  ),
+
+  // --- SENSORS: (Sensory) ---
+  TOUCHSCREEN(
+    displayName = "Touchscreen",
+    shortLabel = "TOUCH",
+    category = ComponentCategory.SENSORS,
+    miniCategory = "Sensory",
+    gridSpan = 2,
+    description = "Outputs tapped canvas coordinates (X, Y) with detailed decimals as a Vector2.",
+    ports =
+      listOf(
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.VECTOR2, 1f, 0.50f),
+      ),
+  ),
 }
 
 data class ComponentConfig(
@@ -750,6 +784,8 @@ data class ComponentRuntime(
   val litPixels: Set<Pair<Int, Int>> = emptySet(),
   val savedMemoryValue: SignalValue = SignalValue.Unconnected,
   val releasedMemoryValue: SignalValue = SignalValue.Unconnected,
+  val touchX: Double = 0.0,
+  val touchY: Double = 0.0,
   val divideByZero: Boolean = false,
 )
 
@@ -814,7 +850,7 @@ fun formatNumberClean(value: Double): String {
   return if (kotlin.math.abs(normalized - roundedLong.toDouble()) < 1e-6) {
     roundedLong.toString()
   } else {
-    String.format(java.util.Locale.US, "%.2f", normalized).trimEnd('0').trimEnd('.')
+    String.format(java.util.Locale.US, "%.4f", normalized).trimEnd('0').trimEnd('.')
   }
 }
 
@@ -823,5 +859,6 @@ fun SignalValue.formatShort(): String =
     is SignalValue.BoolVal -> if (value) "TRUE" else "FALSE"
     is SignalValue.NumberVal -> formatNumberClean(value)
     is SignalValue.StringVal -> "\"$value\""
+    is SignalValue.Vector2Val -> "(${formatNumberClean(x)}, ${formatNumberClean(y)})"
     SignalValue.Unconnected -> "--"
   }

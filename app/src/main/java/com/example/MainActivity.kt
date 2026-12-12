@@ -197,6 +197,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       onUpdateConstStrA = viewModel::updateConstStrA,
       onUpdateConstStrB = viewModel::updateConstStrB,
       onUpdateConstStrIn = viewModel::updateConstStrIn,
+      onUpdateTouchscreenCoords = viewModel::updateTouchscreenCoords,
       onClear8x8Pixels = viewModel::clear8x8Pixels,
       onOpenManual = viewModel::openManual,
       onOpenSaves = viewModel::openSaves,
@@ -265,7 +266,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         },
         onExportLog = { logText ->
           pendingBugLogText = logText
-          createBugLogLauncher.launch("circuitry_v15_debugger_log.txt")
+          createBugLogLauncher.launch("circuitry_v16_debugger_log.txt")
         },
         onClose = viewModel::closeBugTester,
         onStepTick = viewModel::stepSimulationOnce,
@@ -292,6 +293,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         onUpdateConstStrA = viewModel::updateConstStrA,
         onUpdateConstStrB = viewModel::updateConstStrB,
         onUpdateConstStrIn = viewModel::updateConstStrIn,
+        onUpdateTouchscreenCoords = viewModel::updateTouchscreenCoords,
       )
     }
   }

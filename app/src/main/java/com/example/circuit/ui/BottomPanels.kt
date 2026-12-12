@@ -110,6 +110,7 @@ import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeStringViolet
 import com.example.ui.theme.NodeUniversalWhite
+import com.example.ui.theme.NodeVectorBlue
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.SurfacePanel
@@ -233,6 +234,7 @@ fun BottomCircuitDock(
   onUpdateConstStrA: (String, String) -> Unit,
   onUpdateConstStrB: (String, String) -> Unit,
   onUpdateConstStrIn: (String, String) -> Unit,
+  onUpdateTouchscreenCoords: (String, Double, Double) -> Unit,
   onClear8x8Pixels: (String) -> Unit,
   onOpenManual: () -> Unit,
   onOpenSaves: () -> Unit,
@@ -316,6 +318,7 @@ fun BottomCircuitDock(
         onUpdateConstStrA = onUpdateConstStrA,
         onUpdateConstStrB = onUpdateConstStrB,
         onUpdateConstStrIn = onUpdateConstStrIn,
+        onUpdateTouchscreenCoords = onUpdateTouchscreenCoords,
         onClear8x8Pixels = onClear8x8Pixels,
       )
     }
@@ -723,7 +726,7 @@ private fun categoryAccentColor(category: ComponentCategory): Color {
     ComponentCategory.CONTROL -> AccentCyan
     ComponentCategory.STRING -> NodeStringViolet
     ComponentCategory.MEMORY -> AccentMemoryTeal
-    ComponentCategory.VECTOR2 -> ActionRotateBlue
+    ComponentCategory.VECTOR2 -> NodeVectorBlue
     ComponentCategory.SENSORS -> ActionConfirmGreen
   }
 }
@@ -809,6 +812,7 @@ private fun ConfigurationPartialPanel(
   onUpdateConstStrA: (String, String) -> Unit,
   onUpdateConstStrB: (String, String) -> Unit,
   onUpdateConstStrIn: (String, String) -> Unit,
+  onUpdateTouchscreenCoords: (String, Double, Double) -> Unit,
   onClear8x8Pixels: (String) -> Unit,
 ) {
   Box(
@@ -1161,12 +1165,45 @@ private fun ConfigurationPartialPanel(
               onUpdateConstB = { onUpdateConstB(comp.id, it) },
             )
           }
+          ComponentType.VECTOR2_SPLIT -> {
+            val wiredIn = wires.any { it.toComponentId == comp.id && it.toPortId == "in" }
+            val outX = (comp.runtime.outputs["x"] ?: SignalValue.Unconnected).formatShort()
+            val outY = (comp.runtime.outputs["y"] ?: SignalValue.Unconnected).formatShort()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              ConstantNumberRow(
+                label = "Fallback X (Const A)",
+                value = comp.config.constA,
+                isWired = wiredIn,
+                onValueChanged = { onUpdateConstA(comp.id, it) },
+                testTagPrefix = "v2split_x",
+              )
+              ConstantNumberRow(
+                label = "Fallback Y (Const B)",
+                value = comp.config.constB,
+                isWired = wiredIn,
+                onValueChanged = { onUpdateConstB(comp.id, it) },
+                testTagPrefix = "v2split_y",
+              )
+              CurrentOutputCard(
+                outText = "X: $outX  |  Y: $outY",
+                valueColor = NodeNumberGreen,
+              )
+            }
+          }
+          ComponentType.TOUCHSCREEN -> {
+            TouchscreenConfigSection(
+              comp = comp,
+              onUpdateCoords = { x, y -> onUpdateTouchscreenCoords(comp.id, x, y) },
+            )
+          }
           else -> {
             val outColor =
               when (comp.type.category) {
                 ComponentCategory.STRING -> NodeStringViolet
                 ComponentCategory.MEMORY -> AccentMemoryTeal
                 ComponentCategory.MATH -> NodeNumberGreen
+                ComponentCategory.VECTOR2,
+                ComponentCategory.SENSORS -> NodeVectorBlue
                 else -> AccentCyan
               }
             CurrentOutputCard(
@@ -1619,6 +1656,7 @@ private fun MemoryConfigSection(
       is SignalValue.BoolVal -> ConstantMode.BOOL
       is SignalValue.NumberVal -> ConstantMode.NUMBER
       is SignalValue.StringVal -> ConstantMode.STRING
+      is SignalValue.Vector2Val,
       SignalValue.Unconnected -> ConstantMode.UNDEFINED
     }
   var savedNum by remember(comp.id) {
@@ -1639,6 +1677,7 @@ private fun MemoryConfigSection(
       is SignalValue.BoolVal -> NodeBoolOrange
       is SignalValue.NumberVal -> NodeNumberGreen
       is SignalValue.StringVal -> NodeStringViolet
+      is SignalValue.Vector2Val -> NodeVectorBlue
       SignalValue.Unconnected -> TextMuted
     }
 
@@ -2443,4 +2482,116 @@ private fun ConstantStringRow(
     }
   }
 }
+
+@Composable
+private fun TouchscreenConfigSection(
+  comp: CircuitComponent,
+  onUpdateCoords: (Double, Double) -> Unit,
+) {
+  val curX = comp.runtime.touchX
+  val curY = comp.runtime.touchY
+  var xText by remember(comp.id, curX) { mutableStateOf(formatNumberClean(curX)) }
+  var yText by remember(comp.id, curY) { mutableStateOf(formatNumberClean(curY)) }
+
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(10.dp))
+          .background(SurfaceCard)
+          .padding(horizontal = 12.dp, vertical = 8.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "Canvas Tap Sensor",
+          style = MaterialTheme.typography.titleSmall,
+          color = TextPrimary,
+        )
+        Text(
+          text = "Captures world tap coordinates (4 decimals)",
+          style = MaterialTheme.typography.labelSmall,
+          color = TextMuted,
+        )
+      }
+      Button(
+        onClick = { onUpdateCoords(0.0, 0.0) },
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = SurfaceElevated,
+            contentColor = NodeVectorBlue,
+          ),
+        modifier = Modifier.heightIn(min = 38.dp).testTag("touchscreen_reset_button"),
+      ) {
+        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp))
+        Text("Reset (0, 0)", fontSize = 12.sp)
+      }
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      OutlinedTextField(
+        value = xText,
+        onValueChange = { raw ->
+          xText = raw
+          raw.toDoubleOrNull()?.let { parsed -> onUpdateCoords(parsed, curY) }
+        },
+        label = { Text("Tap X") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        textStyle =
+          MaterialTheme.typography.bodyMedium.copy(
+            fontFamily = JetBrainsMonoFontFamily,
+            color = NodeVectorBlue,
+          ),
+        colors =
+          OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = NodeVectorBlue,
+            unfocusedBorderColor = BorderSubtle,
+            focusedContainerColor = AmoledBlack,
+            unfocusedContainerColor = AmoledBlack,
+            focusedLabelColor = NodeVectorBlue,
+            unfocusedLabelColor = TextSecondary,
+          ),
+        modifier = Modifier.weight(1f).testTag("touchscreen_x_input"),
+      )
+      OutlinedTextField(
+        value = yText,
+        onValueChange = { raw ->
+          yText = raw
+          raw.toDoubleOrNull()?.let { parsed -> onUpdateCoords(curX, parsed) }
+        },
+        label = { Text("Tap Y") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        textStyle =
+          MaterialTheme.typography.bodyMedium.copy(
+            fontFamily = JetBrainsMonoFontFamily,
+            color = NodeVectorBlue,
+          ),
+        colors =
+          OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = NodeVectorBlue,
+            unfocusedBorderColor = BorderSubtle,
+            focusedContainerColor = AmoledBlack,
+            unfocusedContainerColor = AmoledBlack,
+            focusedLabelColor = NodeVectorBlue,
+            unfocusedLabelColor = TextSecondary,
+          ),
+        modifier = Modifier.weight(1f).testTag("touchscreen_y_input"),
+      )
+    }
+
+    CurrentOutputCard(
+      outText = (comp.runtime.outputs["out"] ?: SignalValue.Vector2Val(curX, curY)).formatShort(),
+      valueColor = NodeVectorBlue,
+    )
+  }
+}
+
 

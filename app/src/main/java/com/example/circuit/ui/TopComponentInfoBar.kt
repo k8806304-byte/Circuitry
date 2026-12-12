@@ -48,6 +48,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeStringViolet
+import com.example.ui.theme.NodeVectorBlue
 import com.example.ui.theme.SurfacePanel
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -225,6 +226,8 @@ fun TopComponentInfoBar(
                     comp.type.category == ComponentCategory.MATH -> NodeNumberGreen
                     comp.type.category == ComponentCategory.STRING -> NodeStringViolet
                     comp.type.category == ComponentCategory.MEMORY -> AccentMemoryTeal
+                    comp.type.category == ComponentCategory.VECTOR2 ||
+                      comp.type.category == ComponentCategory.SENSORS -> NodeVectorBlue
                     else -> AccentCyan
                   },
               )
@@ -257,6 +260,10 @@ fun TopComponentInfoBar(
                   } else if (port.signalType == SignalType.STRING) {
                     val sVal = comp.config.constStringForPort(comp.type, port.id)
                     if (sVal.isNotEmpty()) "\"$sVal\"" else "--"
+                  } else if (comp.type == ComponentType.VECTOR2_SPLIT &&
+                    (comp.config.constA != 0.0 || comp.config.constB != 0.0)
+                  ) {
+                    "(${formatNumberClean(comp.config.constA)}, ${formatNumberClean(comp.config.constB)})"
                   } else {
                     "--"
                   }
@@ -368,5 +375,12 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
       val branch = if (act) "T" else "F"
       "$branch -> ${(comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()}"
     }
+    ComponentType.VECTOR2_SPLIT -> {
+      val xOut = (comp.runtime.outputs["x"] ?: SignalValue.NumberVal(0.0)).formatShort()
+      val yOut = (comp.runtime.outputs["y"] ?: SignalValue.NumberVal(0.0)).formatShort()
+      "X:$xOut Y:$yOut"
+    }
+    ComponentType.TOUCHSCREEN ->
+      "(${formatNumberClean(comp.runtime.touchX)}, ${formatNumberClean(comp.runtime.touchY)})"
   }
 }

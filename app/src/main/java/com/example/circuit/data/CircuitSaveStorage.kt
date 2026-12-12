@@ -20,7 +20,7 @@ data class SaveSlotInfo(
 )
 
 data class SavedCircuitSnapshot(
-  val appVersion: String = "1.5",
+  val appVersion: String = "1.6",
   val savedAtMs: Long = 0L,
   val cameraOffsetX: Float = 0f,
   val cameraOffsetY: Float = 0f,
@@ -31,7 +31,7 @@ data class SavedCircuitSnapshot(
 
 object CircuitSaveCodec {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "1.5"
+  const val CURRENT_APP_VERSION = "1.6"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)
@@ -234,6 +234,8 @@ object CircuitSaveCodec {
     appendSignalValue(sb, rt.savedMemoryValue)
     sb.append(", \"releasedMemoryValue\": ")
     appendSignalValue(sb, rt.releasedMemoryValue)
+    sb.append(", \"touchX\": ").append(safeNumber(rt.touchX))
+    sb.append(", \"touchY\": ").append(safeNumber(rt.touchY))
     sb.append("}")
   }
 
@@ -264,6 +266,8 @@ object CircuitSaveCodec {
       }.toSet()
     val savedMem = parseSignalValue(map["savedMemoryValue"] as? Map<*, *>)
     val releasedMem = parseSignalValue(map["releasedMemoryValue"] as? Map<*, *>)
+    val touchX = (map["touchX"] as? Number)?.toDouble() ?: 0.0
+    val touchY = (map["touchY"] as? Number)?.toDouble() ?: 0.0
     return ComponentRuntime(
       counterValue = counterVal,
       buttonActive = buttonActive,
@@ -272,11 +276,15 @@ object CircuitSaveCodec {
       litPixels = litPixels,
       savedMemoryValue = savedMem,
       releasedMemoryValue = releasedMem,
+      touchX = touchX,
+      touchY = touchY,
       outputs =
-        if (type == ComponentType.MEMORY_1BIT && releasedMem != SignalValue.Unconnected) {
-          mapOf("out" to releasedMem)
-        } else {
-          emptyMap()
+        when {
+          type == ComponentType.MEMORY_1BIT && releasedMem != SignalValue.Unconnected ->
+            mapOf("out" to releasedMem)
+          type == ComponentType.TOUCHSCREEN ->
+            mapOf("out" to SignalValue.Vector2Val(touchX, touchY))
+          else -> emptyMap()
         },
     )
   }
@@ -286,6 +294,12 @@ object CircuitSaveCodec {
       is SignalValue.BoolVal -> sb.append("{\"kind\":\"BOOL\",\"v\":").append(signal.value).append("}")
       is SignalValue.NumberVal -> sb.append("{\"kind\":\"NUMBER\",\"v\":").append(safeNumber(signal.value)).append("}")
       is SignalValue.StringVal -> sb.append("{\"kind\":\"STRING\",\"v\":").append(jsonString(signal.value)).append("}")
+      is SignalValue.Vector2Val ->
+        sb.append("{\"kind\":\"VECTOR2\",\"x\":")
+          .append(safeNumber(signal.x))
+          .append(",\"y\":")
+          .append(safeNumber(signal.y))
+          .append("}")
       SignalValue.Unconnected -> sb.append("{\"kind\":\"UNCONNECTED\"}")
     }
   }
@@ -296,6 +310,11 @@ object CircuitSaveCodec {
       "BOOL" -> SignalValue.BoolVal(map["v"] as? Boolean ?: false)
       "NUMBER" -> SignalValue.NumberVal((map["v"] as? Number)?.toDouble() ?: 0.0)
       "STRING" -> SignalValue.StringVal(map["v"] as? String ?: "")
+      "VECTOR2" ->
+        SignalValue.Vector2Val(
+          x = (map["x"] as? Number)?.toDouble() ?: 0.0,
+          y = (map["y"] as? Number)?.toDouble() ?: 0.0,
+        )
       else -> SignalValue.Unconnected
     }
   }

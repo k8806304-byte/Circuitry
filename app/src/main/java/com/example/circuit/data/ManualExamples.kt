@@ -69,6 +69,12 @@ object ManualRepository {
         detail = "1-based character position (Ind, Ind1, Ind2) inside a String or slice range.",
         example = "Ind1 = 2, Ind2 = 4",
       ),
+      ShortenedIoEntry(
+        symbol = "Vec2",
+        meaning = "Vector2",
+        detail = "(X, Y) coordinate pair signal carrying detailed decimals from Sensors and Vector2 blocks.",
+        example = "(2.4375, -1.8125)",
+      ),
     )
 
   fun getEntry(type: ComponentType): ManualEntry =
@@ -734,6 +740,36 @@ object ManualRepository {
             ),
           futureUseTitle = "Latched Persistent Register",
           futureUseRecipe = "Edit Stored Value or Default Value in Config, or wire Buttons to Sav, Rel, and Rst to latch Numbers, Bools, or Strings permanently.",
+        )
+
+      ComponentType.VECTOR2_SPLIT ->
+        ManualEntry(
+          type = type,
+          explanation = "Takes one Vector2 (X, Y) input and splits it into two separate Number outputs: X and Y. When unwired, outputs configured fallback constants X and Y.",
+          formula = "Vec (X, Y) -> Out X = X, Out Y = Y",
+          computations =
+            listOf(
+              ComputationRow("Vec = (3.4827, -1.6294)", "X = 3.4827, Y = -1.6294"),
+              ComputationRow("Vec = (0, 5.25)", "X = 0, Y = 5.25"),
+              ComputationRow("Unwired (Const X=2, Y=-4)", "X = 2, Y = -4"),
+            ),
+          futureUseTitle = "Tap Coordinate Plotter",
+          futureUseRecipe = "Wire Touchscreen Out -> Vector2 Split Vec, then route X & Y to Floor or Screens to plot or inspect your exact tap coordinates.",
+        )
+
+      ComponentType.TOUCHSCREEN ->
+        ManualEntry(
+          type = type,
+          explanation = "Sensory input that captures the exact Cartesian (X, Y) coordinates whenever you tap the canvas in Interact mode, outputting a detailed decimal Vector2.",
+          formula = "Tap Canvas (wx, wy) -> Out = Vector2(X, Y)",
+          computations =
+            listOf(
+              ComputationRow("Tap near (2.4375, -1.8125)", "Out = (2.4375, -1.8125)"),
+              ComputationRow("Tap origin (0, 0)", "Out = (0, 0)"),
+              ComputationRow("Wire Out -> Screen", "Displays full (X, Y) decimals"),
+            ),
+          futureUseTitle = "Interactive Canvas Radar",
+          futureUseRecipe = "Connect Touchscreen Out -> Vector2 Split Vec, then wire X & Y into Greater/Less Gates or an 8x8 Screen to build touch-reactive boards.",
         )
     }
 }

@@ -142,7 +142,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
             currentCategory = DebuggerCategory.BACKEND,
             currentPhase = "Starting Debugger",
             currentTarget = "Auditing backend & test benches...",
-            currentTaskDetail = "Initializing V1.5 verification",
+            currentTaskDetail = "Initializing V1.6 verification",
             ticksSimulated = 0,
             passedSoFar = 0,
             failedSoFar = 0,
@@ -430,19 +430,47 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         }
       }
       ToolMode.INTERACT -> {
+        val now = System.currentTimeMillis()
         val hit = findComponentAt(state.components, gridX, gridY)
+        _uiState.update { current ->
+          val hasTouchscreen = current.components.any { it.type == ComponentType.TOUCHSCREEN }
+          val withTouch =
+            if (hasTouchscreen) {
+              current.components.map { comp ->
+                if (comp.type == ComponentType.TOUCHSCREEN) {
+                  comp.copy(
+                    runtime =
+                      comp.runtime.copy(
+                        touchX = worldX.toDouble(),
+                        touchY = worldY.toDouble(),
+                      ),
+                  )
+                } else {
+                  comp
+                }
+              }
+            } else {
+              current.components
+            }
+          val stepped =
+            if (hasTouchscreen) {
+              CircuitSimulator.step(withTouch, current.wires, now)
+            } else {
+              withTouch
+            }
+          current.copy(
+            components = stepped,
+            selectedComponentId = hit?.id,
+          )
+        }
         if (hit != null && hit.type == ComponentType.BUTTON) {
           triggerButton(hit.id)
-          _uiState.update { it.copy(selectedComponentId = hit.id) }
         } else if (hit != null && hit.type == ComponentType.DUAL_BUTTON) {
           val localX = ((worldX - hit.gridX) / hit.span.toFloat()).coerceIn(0f, 1f)
           val localY = ((worldY - hit.gridY) / hit.span.toFloat()).coerceIn(0f, 1f)
           val invRot = (4 - (hit.rotationSteps % 4)) % 4
           val (_, origY) = rotateNormCoords(localX, localY, invRot)
           triggerDualButton(hit.id, isButtonA = origY < 0.5f)
-          _uiState.update { it.copy(selectedComponentId = hit.id) }
-        } else {
-          _uiState.update { it.copy(selectedComponentId = hit?.id) }
         }
       }
     }
@@ -926,6 +954,22 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
           }
         }
       state.copy(components = updated)
+    }
+  }
+
+  fun updateTouchscreenCoords(componentId: String, x: Double, y: Double) {
+    val now = System.currentTimeMillis()
+    _uiState.update { state ->
+      val updated =
+        state.components.map { comp ->
+          if (comp.id == componentId && comp.type == ComponentType.TOUCHSCREEN) {
+            comp.copy(runtime = comp.runtime.copy(touchX = x, touchY = y))
+          } else {
+            comp
+          }
+        }
+      val stepped = CircuitSimulator.step(updated, state.wires, now)
+      state.copy(components = stepped)
     }
   }
 
