@@ -8,6 +8,9 @@ import com.example.circuit.data.CircuitSaveCodec
 import com.example.circuit.data.CircuitSaveStorage
 import com.example.circuit.data.SaveSlotInfo
 import com.example.circuit.data.SavedCircuitSnapshot
+import com.example.circuit.engine.BugTestProgress
+import com.example.circuit.engine.BugTestReport
+import com.example.circuit.engine.CircuitBugTesterBot
 import com.example.circuit.engine.CircuitSimulator
 import com.example.circuit.engine.WireValidationResult
 import com.example.circuit.model.CircuitComponent
@@ -21,6 +24,9 @@ import com.example.circuit.model.SignalValue
 import com.example.circuit.model.ToolMode
 import com.example.circuit.model.Wire
 import com.example.circuit.model.rotateNormCoords
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +50,10 @@ data class CircuitUiState(
   val zoom: Float = 1f,
   val isManualOpen: Boolean = false,
   val isSavesOpen: Boolean = false,
+  val isBugTesterOpen: Boolean = false,
+  val isBugTesterRunning: Boolean = false,
+  val bugTestProgress: BugTestProgress? = null,
+  val bugTestReport: BugTestReport? = null,
   val saveSlots: List<SaveSlotInfo> = emptyList(),
 ) {
   val selectedComponent: CircuitComponent?
@@ -56,6 +66,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   private val _uiState = MutableStateFlow(CircuitUiState(saveSlots = saveStorage.listSlots()))
   val uiState: StateFlow<CircuitUiState> = _uiState.asStateFlow()
+
+  private var bugTesterJob: Job? = null
 
   init {
     viewModelScope.launch {
@@ -75,7 +87,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun openManual() {
-    _uiState.update { it.copy(isManualOpen = true, isSavesOpen = false) }
+    _uiState.update { it.copy(isManualOpen = true, isSavesOpen = false, isBugTesterOpen = false) }
   }
 
   fun closeManual() {
@@ -87,6 +99,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       it.copy(
         isSavesOpen = true,
         isManualOpen = false,
+        isBugTesterOpen = false,
         saveSlots = saveStorage.listSlots(),
       )
     }
@@ -94,6 +107,93 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   fun closeSaves() {
     _uiState.update { it.copy(isSavesOpen = false) }
+  }
+
+  fun openBugTester() {
+    _uiState.update {
+      it.copy(
+        isBugTesterOpen = true,
+        isManualOpen = false,
+        isSavesOpen = false,
+      )
+    }
+    if (!_uiState.value.isBugTesterRunning) {
+      runBugTester()
+    }
+  }
+
+  fun runBugTester() {
+    bugTesterJob?.cancel()
+    val snapshot = _uiState.value
+    _uiState.update {
+      it.copy(
+        isBugTesterOpen = true,
+        isBugTesterRunning = true,
+        bugTestProgress =
+          BugTestProgress(
+            completedTests = 0,
+            totalTests = ComponentType.entries.size + 4 + if (snapshot.components.isNotEmpty()) 1 else 0,
+            currentPhase = "Starting Bot",
+            currentTarget = "Preparing isolated test benches...",
+            ticksSimulated = 0,
+            passedSoFar = 0,
+            failedSoFar = 0,
+          ),
+      )
+    }
+    bugTesterJob =
+      viewModelScope.launch(Dispatchers.Default) {
+        try {
+          val report =
+            CircuitBugTesterBot.runFullPlaytest(
+              boardComponents = snapshot.components,
+              boardWires = snapshot.wires,
+              stepDelayMs = 15L,
+            ) { progress ->
+              _uiState.update { it.copy(bugTestProgress = progress) }
+            }
+          _uiState.update {
+            it.copy(
+              isBugTesterRunning = false,
+              bugTestReport = report,
+              bugTestProgress = null,
+            )
+          }
+        } catch (_: CancellationException) {
+          _uiState.update {
+            it.copy(
+              isBugTesterRunning = false,
+              bugTestProgress = null,
+            )
+          }
+        }
+      }
+  }
+
+  fun cancelBugTester() {
+    bugTesterJob?.cancel()
+    bugTesterJob = null
+    _uiState.update {
+      it.copy(
+        isBugTesterRunning = false,
+        bugTestProgress = null,
+        isBugTesterOpen = if (it.bugTestReport != null) true else false,
+      )
+    }
+  }
+
+  fun closeBugTester() {
+    if (_uiState.value.isBugTesterRunning) {
+      bugTesterJob?.cancel()
+      bugTesterJob = null
+    }
+    _uiState.update {
+      it.copy(
+        isBugTesterOpen = false,
+        isBugTesterRunning = false,
+        bugTestProgress = null,
+      )
+    }
   }
 
   fun showStatusHint(message: String, isError: Boolean = false) {
@@ -616,13 +716,53 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       val updated =
         state.components.map { comp ->
           if (comp.id == componentId && comp.type == ComponentType.MEMORY_1BIT) {
-            comp.copy(runtime = comp.runtime.copy(savedMemoryValue = SignalValue.Unconnected))
+            comp.copy(
+              runtime =
+                comp.runtime.copy(
+                  savedMemoryValue = comp.config.memoryDefaultSignal(),
+                  releasedMemoryValue = SignalValue.Unconnected,
+                ),
+            )
           } else {
             comp
           }
         }
       val stepped = CircuitSimulator.step(updated, state.wires, System.currentTimeMillis())
       state.copy(components = stepped)
+    }
+  }
+
+  fun updateMemoryStoredValue(componentId: String, value: SignalValue) {
+    _uiState.update { state ->
+      val updated =
+        state.components.map { comp ->
+          if (comp.id == componentId && comp.type == ComponentType.MEMORY_1BIT) {
+            comp.copy(
+              runtime = comp.runtime.copy(savedMemoryValue = value),
+            )
+          } else {
+            comp
+          }
+        }
+      val stepped = CircuitSimulator.step(updated, state.wires, System.currentTimeMillis())
+      state.copy(components = stepped)
+    }
+  }
+
+  fun updateMemoryDefaultConfig(
+    componentId: String,
+    mode: ConstantMode? = null,
+    numberVal: Double? = null,
+    stringVal: String? = null,
+    boolVal: Boolean? = null,
+  ) {
+    updateComponentConfig(componentId) { current ->
+      current.copy(
+        memoryDefaultMode = mode ?: current.memoryDefaultMode,
+        memoryDefaultNumber = numberVal ?: current.memoryDefaultNumber,
+        memoryDefaultString = stringVal ?: current.memoryDefaultString,
+        memoryDefaultBool = boolVal ?: current.memoryDefaultBool,
+      )
     }
   }
 
@@ -703,11 +843,23 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     updateComponentConfig(componentId) { it.copy(customDisplayText = customText) }
   }
 
-  fun update8x8Config(componentId: String, colorArgb: Long? = null, keepTrail: Boolean? = null) {
+  fun update8x8Config(
+    componentId: String,
+    colorArgb: Long? = null,
+    keepTrail: Boolean? = null,
+    resolution: Int? = null,
+  ) {
     updateComponentConfig(componentId) { current ->
+      val validRes =
+        if (resolution != null && resolution in setOf(8, 16, 32, 64)) {
+          resolution
+        } else {
+          current.screen8x8Resolution
+        }
       current.copy(
         screen8x8ColorArgb = colorArgb ?: current.screen8x8ColorArgb,
         screen8x8KeepTrail = keepTrail ?: current.screen8x8KeepTrail,
+        screen8x8Resolution = validRes,
       )
     }
   }

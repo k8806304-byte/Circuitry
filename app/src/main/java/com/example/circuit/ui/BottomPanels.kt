@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Check
@@ -216,11 +217,13 @@ fun BottomCircuitDock(
   onUpdateCounterDefault: (String, Double) -> Unit,
   onResetCounter: (String) -> Unit,
   onResetMemory: (String) -> Unit,
+  onUpdateMemoryStoredValue: (String, SignalValue) -> Unit,
+  onUpdateMemoryDefaultConfig: (String, ConstantMode?, Double?, String?, Boolean?) -> Unit,
   onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?) -> Unit,
   onUpdateButtonToggleable: (String, Boolean) -> Unit,
   onUpdateDualButtonToggleable: (String, Boolean, Boolean) -> Unit,
   onUpdateScreenCustomText: (String, String) -> Unit,
-  onUpdate8x8Config: (String, Long?, Boolean?) -> Unit,
+  onUpdate8x8Config: (String, Long?, Boolean?, Int?) -> Unit,
   onUpdateRoundDecimals: (String, Int) -> Unit,
   onUpdateConstA: (String, Double) -> Unit,
   onUpdateConstB: (String, Double) -> Unit,
@@ -228,6 +231,7 @@ fun BottomCircuitDock(
   onClear8x8Pixels: (String) -> Unit,
   onOpenManual: () -> Unit,
   onOpenSaves: () -> Unit,
+  onOpenBugTester: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   Column(
@@ -293,6 +297,8 @@ fun BottomCircuitDock(
         onUpdateCounterDefault = onUpdateCounterDefault,
         onResetCounter = onResetCounter,
         onResetMemory = onResetMemory,
+        onUpdateMemoryStoredValue = onUpdateMemoryStoredValue,
+        onUpdateMemoryDefaultConfig = onUpdateMemoryDefaultConfig,
         onUpdateConstantConfig = onUpdateConstantConfig,
         onUpdateButtonToggleable = onUpdateButtonToggleable,
         onUpdateDualButtonToggleable = onUpdateDualButtonToggleable,
@@ -390,6 +396,26 @@ fun BottomCircuitDock(
           modifier = Modifier.size(21.dp),
         )
       }
+
+      // Bug Tester Bot button beside Saves
+      Box(
+        modifier =
+          Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(15.dp))
+            .background(SurfacePanel)
+            .border(1.dp, AccentCyan.copy(alpha = 0.65f), RoundedCornerShape(15.dp))
+            .clickable(onClick = onOpenBugTester)
+            .testTag("tool_bug_tester_button"),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.BugReport,
+          contentDescription = stringResource(R.string.tool_bug_tester),
+          tint = AccentCyan,
+          modifier = Modifier.size(21.dp),
+        )
+      }
     }
   }
 }
@@ -415,7 +441,7 @@ private fun ToolChipButton(
           shape = RoundedCornerShape(12.dp),
         )
         .clickable(onClick = onClick)
-        .padding(horizontal = 10.dp, vertical = 10.dp)
+        .padding(horizontal = 8.dp, vertical = 10.dp)
         .testTag(testTag),
     horizontalArrangement = Arrangement.spacedBy(4.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -424,11 +450,11 @@ private fun ToolChipButton(
       imageVector = icon,
       contentDescription = label,
       tint = if (selected) accentColor else TextSecondary,
-      modifier = Modifier.size(18.dp),
+      modifier = Modifier.size(16.dp),
     )
     Text(
       text = label,
-      style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp),
+      style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp),
       color = if (selected) accentColor else TextSecondary,
       fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
     )
@@ -698,11 +724,13 @@ private fun ConfigurationPartialPanel(
   onUpdateCounterDefault: (String, Double) -> Unit,
   onResetCounter: (String) -> Unit,
   onResetMemory: (String) -> Unit,
+  onUpdateMemoryStoredValue: (String, SignalValue) -> Unit,
+  onUpdateMemoryDefaultConfig: (String, ConstantMode?, Double?, String?, Boolean?) -> Unit,
   onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?) -> Unit,
   onUpdateButtonToggleable: (String, Boolean) -> Unit,
   onUpdateDualButtonToggleable: (String, Boolean, Boolean) -> Unit,
   onUpdateScreenCustomText: (String, String) -> Unit,
-  onUpdate8x8Config: (String, Long?, Boolean?) -> Unit,
+  onUpdate8x8Config: (String, Long?, Boolean?, Int?) -> Unit,
   onUpdateRoundDecimals: (String, Int) -> Unit,
   onUpdateConstA: (String, Double) -> Unit,
   onUpdateConstB: (String, Double) -> Unit,
@@ -813,6 +841,10 @@ private fun ConfigurationPartialPanel(
             MemoryConfigSection(
               comp = comp,
               onResetMemory = { onResetMemory(comp.id) },
+              onUpdateStoredValue = { onUpdateMemoryStoredValue(comp.id, it) },
+              onUpdateDefaultConfig = { mode, numVal, strVal, boolVal ->
+                onUpdateMemoryDefaultConfig(comp.id, mode, numVal, strVal, boolVal)
+              },
             )
           }
           ComponentType.STRING_SPLIT -> {
@@ -879,7 +911,7 @@ private fun ConfigurationPartialPanel(
           ComponentType.SCREEN_8X8 -> {
             Screen8x8ConfigSection(
               comp = comp,
-              onUpdateConfig = { color, trail -> onUpdate8x8Config(comp.id, color, trail) },
+              onUpdateConfig = { color, trail, res -> onUpdate8x8Config(comp.id, color, trail, res) },
               onClearPixels = { onClear8x8Pixels(comp.id) },
             )
           }
@@ -1379,8 +1411,31 @@ private fun ConstantConfigSection(
 private fun MemoryConfigSection(
   comp: CircuitComponent,
   onResetMemory: () -> Unit,
+  onUpdateStoredValue: (SignalValue) -> Unit,
+  onUpdateDefaultConfig: (ConstantMode?, Double?, String?, Boolean?) -> Unit,
 ) {
   val saved = comp.runtime.savedMemoryValue
+  val released = comp.runtime.releasedMemoryValue
+  val savedMode =
+    when (saved) {
+      is SignalValue.BoolVal -> ConstantMode.BOOL
+      is SignalValue.NumberVal -> ConstantMode.NUMBER
+      is SignalValue.StringVal -> ConstantMode.STRING
+      SignalValue.Unconnected -> ConstantMode.UNDEFINED
+    }
+  var savedNum by remember(comp.id) {
+    mutableStateOf((saved as? SignalValue.NumberVal)?.value ?: 0.0)
+  }
+  var savedStr by remember(comp.id) {
+    mutableStateOf((saved as? SignalValue.StringVal)?.value ?: "")
+  }
+  var savedBool by remember(comp.id) {
+    mutableStateOf((saved as? SignalValue.BoolVal)?.value ?: false)
+  }
+  if (saved is SignalValue.NumberVal) savedNum = saved.value
+  if (saved is SignalValue.StringVal) savedStr = saved.value
+  if (saved is SignalValue.BoolVal) savedBool = saved.value
+
   val savedColor =
     when (saved) {
       is SignalValue.BoolVal -> NodeBoolOrange
@@ -1388,42 +1443,307 @@ private fun MemoryConfigSection(
       is SignalValue.StringVal -> NodeStringViolet
       SignalValue.Unconnected -> TextMuted
     }
-  Row(
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .clip(RoundedCornerShape(12.dp))
-        .background(SurfaceCard)
-        .padding(horizontal = 12.dp, vertical = 10.dp),
-    horizontalArrangement = Arrangement.SpaceBetween,
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Column(modifier = Modifier.weight(1f)) {
+
+  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // Live Released Out summary + Reset button
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(12.dp))
+          .background(SurfaceCard)
+          .padding(horizontal = 12.dp, vertical = 10.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "Stored: ${if (saved == SignalValue.Unconnected) "--" else saved.formatShort()}",
+          style = MaterialTheme.typography.titleSmall,
+          fontFamily = JetBrainsMonoFontFamily,
+          color = savedColor,
+        )
+        Text(
+          text = "Released Out: ${if (released == SignalValue.Unconnected) "--" else released.formatShort()}",
+          style = MaterialTheme.typography.labelSmall,
+          fontFamily = JetBrainsMonoFontFamily,
+          color = TextSecondary,
+        )
+      }
+
+      Button(
+        onClick = onResetMemory,
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = SurfaceElevated,
+            contentColor = NodeBoolOrange,
+          ),
+        modifier = Modifier.heightIn(min = 40.dp).testTag("memory_reset_button"),
+      ) {
+        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(stringResource(R.string.action_reset), fontSize = 12.sp)
+      }
+    }
+
+    // Stored Value editor (editable like Constant, cleared/reset on Rst)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
       Text(
-        text = "Permanent Stored Value",
-        style = MaterialTheme.typography.labelSmall,
-        color = TextMuted,
+        text = "Stored Value (can be lost by Reset)",
+        style = MaterialTheme.typography.labelMedium,
+        color = TextSecondary,
       )
-      Text(
-        text = if (saved == SignalValue.Unconnected) "Empty (--)" else saved.formatShort(),
-        style = MaterialTheme.typography.titleMedium,
-        fontFamily = JetBrainsMonoFontFamily,
-        color = savedColor,
+      UniversalModeValueEditor(
+        idKey = "${comp.id}_stored",
+        mode = savedMode,
+        numberVal = savedNum,
+        stringVal = savedStr,
+        boolVal = savedBool,
+        undefinedHint = "Stored value is empty (--).",
+        tagPrefix = "memory_stored",
+        onModeSelected = { nextMode ->
+          when (nextMode) {
+            ConstantMode.UNDEFINED -> onUpdateStoredValue(SignalValue.Unconnected)
+            ConstantMode.NUMBER -> onUpdateStoredValue(SignalValue.NumberVal(savedNum))
+            ConstantMode.STRING -> onUpdateStoredValue(SignalValue.StringVal(savedStr))
+            ConstantMode.BOOL -> onUpdateStoredValue(SignalValue.BoolVal(savedBool))
+          }
+        },
+        onNumberChanged = { n ->
+          savedNum = n
+          onUpdateStoredValue(SignalValue.NumberVal(n))
+        },
+        onStringChanged = { s ->
+          savedStr = s
+          onUpdateStoredValue(SignalValue.StringVal(s))
+        },
+        onBoolChanged = { b ->
+          savedBool = b
+          onUpdateStoredValue(SignalValue.BoolVal(b))
+        },
       )
     }
 
-    Button(
-      onClick = onResetMemory,
-      colors =
-        ButtonDefaults.buttonColors(
-          containerColor = SurfaceElevated,
-          contentColor = NodeBoolOrange,
-        ),
-      modifier = Modifier.heightIn(min = 40.dp).testTag("memory_reset_button"),
+    // Default Value on Reset (defaults to Undefined)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Text(
+        text = "Default Value (when Reset triggers)",
+        style = MaterialTheme.typography.labelMedium,
+        color = TextSecondary,
+      )
+      UniversalModeValueEditor(
+        idKey = "${comp.id}_default",
+        mode = comp.config.memoryDefaultMode,
+        numberVal = comp.config.memoryDefaultNumber,
+        stringVal = comp.config.memoryDefaultString,
+        boolVal = comp.config.memoryDefaultBool,
+        undefinedHint = "Default on Reset is Undefined (--).",
+        tagPrefix = "memory_default",
+        onModeSelected = { onUpdateDefaultConfig(it, null, null, null) },
+        onNumberChanged = { onUpdateDefaultConfig(null, it, null, null) },
+        onStringChanged = { onUpdateDefaultConfig(null, null, it, null) },
+        onBoolChanged = { onUpdateDefaultConfig(null, null, null, it) },
+      )
+    }
+  }
+}
+
+@Composable
+private fun UniversalModeValueEditor(
+  idKey: String,
+  mode: ConstantMode,
+  numberVal: Double,
+  stringVal: String,
+  boolVal: Boolean,
+  undefinedHint: String,
+  tagPrefix: String,
+  onModeSelected: (ConstantMode) -> Unit,
+  onNumberChanged: (Double) -> Unit,
+  onStringChanged: (String) -> Unit,
+  onBoolChanged: (Boolean) -> Unit,
+) {
+  var numText by remember(idKey, numberVal) {
+    mutableStateOf(formatNumberClean(numberVal))
+  }
+
+  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-      Spacer(Modifier.width(4.dp))
-      Text(stringResource(R.string.action_reset), fontSize = 12.sp)
+      val modes =
+        listOf(
+          Triple(ConstantMode.UNDEFINED, "Undef", TextSecondary),
+          Triple(ConstantMode.NUMBER, "Number", NodeNumberGreen),
+          Triple(ConstantMode.STRING, "String", NodeStringViolet),
+          Triple(ConstantMode.BOOL, "Bool", NodeBoolOrange),
+        )
+      modes.forEach { (m, label, accent) ->
+        val selected = mode == m
+        Box(
+          modifier =
+            Modifier
+              .weight(1f)
+              .heightIn(min = 38.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .background(if (selected) accent.copy(alpha = 0.18f) else SurfaceCard)
+              .border(
+                width = 1.dp,
+                color = if (selected) accent else BorderSubtle,
+                shape = RoundedCornerShape(10.dp),
+              )
+              .clickable { onModeSelected(m) }
+              .testTag("${tagPrefix}_mode_${m.name.lowercase()}"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) accent else TextSecondary,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+          )
+        }
+      }
+    }
+
+    when (mode) {
+      ConstantMode.UNDEFINED -> {
+        Box(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(10.dp))
+              .background(SurfaceCard)
+              .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+          Text(
+            text = undefinedHint,
+            style = MaterialTheme.typography.labelSmall,
+            color = TextMuted,
+          )
+        }
+      }
+
+      ConstantMode.NUMBER -> {
+        Row(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(12.dp))
+              .background(SurfaceCard)
+              .padding(horizontal = 12.dp, vertical = 8.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text("Value", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            IconButton(
+              onClick = { onNumberChanged(numberVal - 1.0) },
+              modifier =
+                Modifier
+                  .size(40.dp)
+                  .clip(RoundedCornerShape(8.dp))
+                  .background(SurfaceElevated)
+                  .testTag("${tagPrefix}_number_minus"),
+            ) {
+              Icon(Icons.Rounded.Remove, contentDescription = "Decrease value", tint = TextPrimary)
+            }
+            OutlinedTextField(
+              value = numText,
+              onValueChange = { raw ->
+                numText = raw
+                raw.toDoubleOrNull()?.let { parsed -> onNumberChanged(parsed) }
+              },
+              singleLine = true,
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+              textStyle =
+                MaterialTheme.typography.bodyMedium.copy(
+                  fontFamily = JetBrainsMonoFontFamily,
+                  color = NodeNumberGreen,
+                ),
+              colors =
+                OutlinedTextFieldDefaults.colors(
+                  focusedBorderColor = NodeNumberGreen,
+                  unfocusedBorderColor = BorderSubtle,
+                  focusedContainerColor = AmoledBlack,
+                  unfocusedContainerColor = AmoledBlack,
+                ),
+              modifier = Modifier.width(84.dp).testTag("${tagPrefix}_number_input"),
+            )
+            IconButton(
+              onClick = { onNumberChanged(numberVal + 1.0) },
+              modifier =
+                Modifier
+                  .size(40.dp)
+                  .clip(RoundedCornerShape(8.dp))
+                  .background(SurfaceElevated)
+                  .testTag("${tagPrefix}_number_plus"),
+            ) {
+              Icon(Icons.Rounded.Add, contentDescription = "Increase value", tint = TextPrimary)
+            }
+          }
+        }
+      }
+
+      ConstantMode.STRING -> {
+        OutlinedTextField(
+          value = stringVal,
+          onValueChange = { onStringChanged(it.take(64)) },
+          label = { Text("String Text") },
+          placeholder = { Text("e.g. Hello") },
+          singleLine = true,
+          textStyle =
+            MaterialTheme.typography.bodyLarge.copy(
+              fontFamily = JetBrainsMonoFontFamily,
+              color = NodeStringViolet,
+            ),
+          colors =
+            OutlinedTextFieldDefaults.colors(
+              focusedBorderColor = NodeStringViolet,
+              unfocusedBorderColor = BorderSubtle,
+              focusedContainerColor = AmoledBlack,
+              unfocusedContainerColor = AmoledBlack,
+              focusedLabelColor = NodeStringViolet,
+              unfocusedLabelColor = TextSecondary,
+            ),
+          modifier = Modifier.fillMaxWidth().testTag("${tagPrefix}_string_input"),
+        )
+      }
+
+      ConstantMode.BOOL -> {
+        Row(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(12.dp))
+              .background(SurfaceCard)
+              .padding(horizontal = 12.dp, vertical = 8.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = if (boolVal) "TRUE" else "FALSE",
+            style = MaterialTheme.typography.titleSmall,
+            fontFamily = JetBrainsMonoFontFamily,
+            color = if (boolVal) NodeBoolOrange else TextSecondary,
+          )
+          Switch(
+            checked = boolVal,
+            onCheckedChange = onBoolChanged,
+            colors =
+              SwitchDefaults.colors(
+                checkedThumbColor = AmoledBlack,
+                checkedTrackColor = NodeBoolOrange,
+                uncheckedThumbColor = TextSecondary,
+                uncheckedTrackColor = SurfaceElevated,
+              ),
+            modifier = Modifier.testTag("${tagPrefix}_bool_switch"),
+          )
+        }
+      }
     }
   }
 }
@@ -1517,7 +1837,7 @@ private fun ScreenConfigSection(
 @Composable
 private fun Screen8x8ConfigSection(
   comp: CircuitComponent,
-  onUpdateConfig: (Long?, Boolean?) -> Unit,
+  onUpdateConfig: (Long?, Boolean?, Int?) -> Unit,
   onClearPixels: () -> Unit,
 ) {
   val colors =
@@ -1527,7 +1847,45 @@ private fun Screen8x8ConfigSection(
       "Orange" to 0xFFFF9100L,
       "Cyan" to 0xFF38BDF8L,
     )
+  val resolutions = listOf(8, 16, 32, 64)
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "Resolution",
+        style = MaterialTheme.typography.bodyMedium,
+        color = TextSecondary,
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        resolutions.forEach { res ->
+          val active = comp.config.screen8x8Resolution == res
+          Box(
+            modifier =
+              Modifier
+                .heightIn(min = 36.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (active) AccentCyan.copy(alpha = 0.2f) else SurfaceCard)
+                .border(1.dp, if (active) AccentCyan else BorderSubtle, RoundedCornerShape(8.dp))
+                .clickable { onUpdateConfig(null, null, res) }
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .testTag("pixel_res_${res}x"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = "${res}x",
+              style = MaterialTheme.typography.labelMedium,
+              fontFamily = JetBrainsMonoFontFamily,
+              color = if (active) AccentCyan else TextSecondary,
+              fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            )
+          }
+        }
+      }
+    }
+
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.SpaceBetween,
@@ -1552,7 +1910,7 @@ private fun Screen8x8ConfigSection(
                   color = if (selected) AccentCyan else BorderActive,
                   shape = CircleShape,
                 )
-                .clickable { onUpdateConfig(argb, null) }
+                .clickable { onUpdateConfig(argb, null, null) }
                 .testTag("pixel_color_${name.lowercase()}"),
           )
         }
@@ -1575,7 +1933,7 @@ private fun Screen8x8ConfigSection(
         )
         Switch(
           checked = comp.config.screen8x8KeepTrail,
-          onCheckedChange = { onUpdateConfig(null, it) },
+          onCheckedChange = { onUpdateConfig(null, it, null) },
           colors =
             SwitchDefaults.colors(
               checkedThumbColor = AmoledBlack,

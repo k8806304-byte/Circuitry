@@ -22,11 +22,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.circuit.model.ToolMode
 import com.example.circuit.ui.BottomCircuitDock
+import com.example.circuit.ui.BugTesterOverlay
 import com.example.circuit.ui.CircuitCanvas
 import com.example.circuit.ui.ManualBookOverlay
 import com.example.circuit.ui.RightBuildControls
@@ -55,7 +58,9 @@ class MainActivity : ComponentActivity() {
 fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
+  val clipboardManager = LocalClipboardManager.current
   var pendingExportJson by remember { mutableStateOf<String?>(null) }
+  var pendingBugLogText by remember { mutableStateOf<String?>(null) }
 
   val createDocumentLauncher =
     rememberLauncherForActivityResult(
@@ -72,6 +77,25 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           viewModel.showStatusHint("Circuit exported successfully")
         }.onFailure { err ->
           viewModel.showStatusHint("Export failed: ${err.message}", isError = true)
+        }
+      }
+    }
+
+  val createBugLogLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+      val payload = pendingBugLogText
+      pendingBugLogText = null
+      if (uri != null && payload != null) {
+        runCatching {
+          context.contentResolver.openOutputStream(uri)?.use { stream ->
+            stream.write(payload.toByteArray(Charsets.UTF_8))
+          } ?: error("Unable to open destination file")
+        }.onSuccess {
+          viewModel.showStatusHint("Playtest log exported successfully")
+        }.onFailure { err ->
+          viewModel.showStatusHint("Log export failed: ${err.message}", isError = true)
         }
       }
     }
@@ -97,6 +121,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
     enabled =
       !uiState.isManualOpen &&
         !uiState.isSavesOpen &&
+        !uiState.isBugTesterOpen &&
         (uiState.pendingPlacement != null || uiState.activeTool != ToolMode.INTERACT),
   ) {
     if (uiState.pendingPlacement != null) {
@@ -158,6 +183,8 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       onUpdateCounterDefault = viewModel::updateCounterDefault,
       onResetCounter = viewModel::resetCounterValue,
       onResetMemory = viewModel::resetMemoryValue,
+      onUpdateMemoryStoredValue = viewModel::updateMemoryStoredValue,
+      onUpdateMemoryDefaultConfig = viewModel::updateMemoryDefaultConfig,
       onUpdateConstantConfig = viewModel::updateConstantConfig,
       onUpdateButtonToggleable = viewModel::updateButtonToggleable,
       onUpdateDualButtonToggleable = viewModel::updateDualButtonToggleable,
@@ -170,6 +197,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       onClear8x8Pixels = viewModel::clear8x8Pixels,
       onOpenManual = viewModel::openManual,
       onOpenSaves = viewModel::openSaves,
+      onOpenBugTester = viewModel::openBugTester,
       modifier = Modifier.align(Alignment.BottomCenter),
     )
 
@@ -211,6 +239,30 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           openDocumentLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
         },
         onClose = viewModel::closeSaves,
+      )
+    }
+
+    // 7. Bug Tester Bot Loading Screen & Detailed Playtest Log overlay
+    AnimatedVisibility(
+      visible = uiState.isBugTesterOpen,
+      enter = fadeIn(),
+      exit = fadeOut(),
+    ) {
+      BugTesterOverlay(
+        isRunning = uiState.isBugTesterRunning,
+        progress = uiState.bugTestProgress,
+        report = uiState.bugTestReport,
+        onRunPlaytest = viewModel::runBugTester,
+        onCancelPlaytest = viewModel::cancelBugTester,
+        onCopyLog = { logText ->
+          clipboardManager.setText(AnnotatedString(logText))
+          viewModel.showStatusHint("Playtest log copied to clipboard")
+        },
+        onExportLog = { logText ->
+          pendingBugLogText = logText
+          createBugLogLauncher.launch("circuitry_v13_playtest_log.txt")
+        },
+        onClose = viewModel::closeBugTester,
       )
     }
   }

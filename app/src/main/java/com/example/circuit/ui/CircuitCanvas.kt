@@ -566,7 +566,7 @@ private fun DrawScope.drawCircuitComponent(
     }
 
     ComponentType.SCREEN_8X8 -> {
-      // Thinner borderline and pure black inside with compacted 8x8 pixels
+      // Thinner borderline and pure black inside with compacted 8x/16x/32x/64x pixels
       drawRoundRect(
         color = AmoledBlack,
         topLeft = rectTopLeft,
@@ -574,43 +574,51 @@ private fun DrawScope.drawCircuitComponent(
         cornerRadius = CornerRadius(compSize * 0.03f),
       )
 
+      val res =
+        when (comp.config.screen8x8Resolution) {
+          8, 16, 32, 64 -> comp.config.screen8x8Resolution
+          else -> 8
+        }
       val innerPad = 1.5f
       val gridW = (rectSize.width - innerPad * 2f).coerceAtLeast(8f)
       val gridH = (rectSize.height - innerPad * 2f).coerceAtLeast(8f)
-      val pixelW = gridW / 8f
-      val pixelH = gridH / 8f
+      val pixelW = gridW / res.toFloat()
+      val pixelH = gridH / res.toFloat()
       val pixelColor = Color(comp.config.screen8x8ColorArgb)
 
-      for (py in 0 until 8) {
-        for (px in 0 until 8) {
-          val lit = comp.runtime.litPixels.contains(px to py)
-          if (lit) {
-            val cellLeft = rectTopLeft.x + innerPad + px * pixelW
-            val cellTop = rectTopLeft.y + innerPad + py * pixelH
-            drawRect(
-              color = pixelColor,
-              topLeft = Offset(cellLeft, cellTop),
-              size = Size(pixelW + 0.5f, pixelH + 0.5f),
-            )
-          }
+      for ((px, py) in comp.runtime.litPixels) {
+        if (px in 0 until res && py in 0 until res) {
+          val cellLeft = rectTopLeft.x + innerPad + px * pixelW
+          val cellTop = rectTopLeft.y + innerPad + py * pixelH
+          drawRect(
+            color = pixelColor,
+            topLeft = Offset(cellLeft, cellTop),
+            size = Size(pixelW + 0.35f, pixelH + 0.35f),
+          )
         }
       }
 
-      // Subtle hairline matrix lines over pure black interior
-      for (i in 1 until 8) {
+      // Subtle hairline matrix lines scaled so 32x/64x remain crisp on pure black
+      val lineStep =
+        when (res) {
+          8, 16 -> 1
+          32 -> 4
+          else -> 8
+        }
+      for (i in lineStep until res step lineStep) {
         val x = rectTopLeft.x + innerPad + i * pixelW
         val y = rectTopLeft.y + innerPad + i * pixelH
         drawLine(
           color = Color(0xFF10141C),
           start = Offset(x, rectTopLeft.y + innerPad),
           end = Offset(x, rectTopLeft.y + innerPad + gridH),
-          strokeWidth = 0.6f,
+          strokeWidth = 0.55f,
         )
         drawLine(
           color = Color(0xFF10141C),
           start = Offset(rectTopLeft.x + innerPad, y),
           end = Offset(rectTopLeft.x + innerPad + gridW, y),
-          strokeWidth = 0.6f,
+          strokeWidth = 0.55f,
         )
       }
 

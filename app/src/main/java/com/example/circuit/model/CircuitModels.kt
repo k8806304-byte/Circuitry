@@ -630,6 +630,7 @@ data class ComponentConfig(
   val customDisplayText: String = "",
   val screen8x8ColorArgb: Long = 0xFFFFFFFFL,
   val screen8x8KeepTrail: Boolean = true,
+  val screen8x8Resolution: Int = 8,
   val roundDecimals: Int = 0,
   val constA: Double = 0.0,
   val constB: Double = 0.0,
@@ -638,7 +639,19 @@ data class ComponentConfig(
   val constantNumber: Double = 0.0,
   val constantString: String = "",
   val constantBool: Boolean = false,
-)
+  val memoryDefaultMode: ConstantMode = ConstantMode.UNDEFINED,
+  val memoryDefaultNumber: Double = 0.0,
+  val memoryDefaultString: String = "",
+  val memoryDefaultBool: Boolean = false,
+) {
+  fun memoryDefaultSignal(): SignalValue =
+    when (memoryDefaultMode) {
+      ConstantMode.UNDEFINED -> SignalValue.Unconnected
+      ConstantMode.NUMBER -> SignalValue.NumberVal(memoryDefaultNumber)
+      ConstantMode.STRING -> SignalValue.StringVal(memoryDefaultString)
+      ConstantMode.BOOL -> SignalValue.BoolVal(memoryDefaultBool)
+    }
+}
 
 data class ComponentRuntime(
   val outputs: Map<String, SignalValue> = emptyMap(),
@@ -657,6 +670,7 @@ data class ComponentRuntime(
   val dualPulseUntilBMs: Long = 0L,
   val litPixels: Set<Pair<Int, Int>> = emptySet(),
   val savedMemoryValue: SignalValue = SignalValue.Unconnected,
+  val releasedMemoryValue: SignalValue = SignalValue.Unconnected,
   val divideByZero: Boolean = false,
 )
 

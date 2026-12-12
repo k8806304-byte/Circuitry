@@ -39,16 +39,16 @@ object ManualRepository {
       ComponentType.SCREEN_8X8 ->
         ManualEntry(
           type = type,
-          explanation = "Lights individual pixels on an 8x8 matrix at integer X (0..7) and Y (0..7). Past positions stay colored while trail mode is on.",
-          formula = "Pixel(floor(X), floor(Y)) for 0 <= X,Y <= 7",
+          explanation = "Lights individual pixels on an 8x, 16x, 32x, or 64x matrix at integer X and Y coordinates (0..Res-1). Past positions stay colored while trail mode is on.",
+          formula = "Pixel(floor(X), floor(Y)) for 0 <= X,Y < Res (8/16/32/64)",
           computations =
             listOf(
-              ComputationRow("X = 0, Y = 0", "Lights top-left pixel (0,0)"),
-              ComputationRow("X = 3, Y = 5", "Lights (3,5); (0,0) stays lit"),
-              ComputationRow("X = 8, Y = 2", "Out of bounds (0..7), ignored"),
+              ComputationRow("Res = 8x, X = 0, Y = 0", "Lights top-left pixel (0,0)"),
+              ComputationRow("Res = 16x, X = 12, Y = 15", "Lights (12,15); past pixels stay lit"),
+              ComputationRow("Res = 64x, X = 63, Y = 63", "Lights bottom-right corner (63,63)"),
             ),
-          futureUseTitle = "Pixel Plotter / Snake Canvas",
-          futureUseRecipe = "Connect Dual Button -> two Counters -> X and Y on 8x8 Screen to draw persistent pixel paths.",
+          futureUseTitle = "High-Res Pixel Plotter",
+          futureUseRecipe = "Configure Resolution to 32x or 64x in Config, then wire two Counters -> X and Y to draw detailed pixel paths.",
         )
 
       ComponentType.ADD ->
@@ -610,17 +610,17 @@ object ManualRepository {
       ComponentType.MEMORY_1BIT ->
         ManualEntry(
           type = type,
-          explanation = "Permanent 1-bit Universal memory. Sav stores Val, Rel releases the saved value to Out, and the saved data stays intact even after Rel turns off until Rst clears it.",
-          formula = "Sav -> store Val | Rel -> emit saved | Rst -> clear",
+          explanation = "Permanent 1-bit Universal memory. Sav stores Val; Rel latches the saved value onto Out so it stays emitted even after Rel turns off, only changing when Rel triggers again or Rst restores the configured Default Value (default Undefined). Stored Value can also be edited directly in Config.",
+          formula = "Sav -> store Val | Rel -> latch Out | Rst -> Default Value",
           computations =
             listOf(
               ComputationRow("Val=42, Sav=TRUE", "Saves 42 permanently"),
-              ComputationRow("Rel=TRUE", "Out = 42 (saved value stays)"),
-              ComputationRow("Rel=FALSE", "Out = -- (42 still saved!)"),
-              ComputationRow("Rst=TRUE", "Clears memory to --"),
+              ComputationRow("Rel=TRUE -> Rel=FALSE", "Out latches to 42 and stays 42"),
+              ComputationRow("Sav 99 (Rel=FALSE), then Rel=TRUE", "Out updates to 99"),
+              ComputationRow("Rst=TRUE (Default=Undef)", "Restores Saved to -- (Default Value)"),
             ),
-          futureUseTitle = "Saveable Register / Latch",
-          futureUseRecipe = "Wire a Button to Sav, another to Rel, and a Constant to Val to store Numbers, Bools, or Strings permanently.",
+          futureUseTitle = "Latched Persistent Register",
+          futureUseRecipe = "Edit Stored Value or Default Value in Config, or wire Buttons to Sav, Rel, and Rst to latch Numbers, Bools, or Strings permanently.",
         )
     }
 }

@@ -11,6 +11,7 @@
     <string name="cat_memory">Memory</string>
     <string name="tool_manual">Manual</string>
     <string name="tool_saves">Saves</string>
+    <string name="tool_bug_tester">Bug Tester</string>
     <string name="action_confirm">Confirm</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_rotate">Rotate</string>

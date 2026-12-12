@@ -20,7 +20,7 @@ data class SaveSlotInfo(
 )
 
 data class SavedCircuitSnapshot(
-  val appVersion: String = "1.2",
+  val appVersion: String = "1.3",
   val savedAtMs: Long = 0L,
   val cameraOffsetX: Float = 0f,
   val cameraOffsetY: Float = 0f,
@@ -31,7 +31,7 @@ data class SavedCircuitSnapshot(
 
 object CircuitSaveCodec {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "1.2"
+  const val CURRENT_APP_VERSION = "1.3"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)
@@ -161,6 +161,7 @@ object CircuitSaveCodec {
     sb.append("\"customDisplayText\": ").append(jsonString(cfg.customDisplayText)).append(", ")
     sb.append("\"screen8x8ColorArgb\": ").append(cfg.screen8x8ColorArgb).append(", ")
     sb.append("\"screen8x8KeepTrail\": ").append(cfg.screen8x8KeepTrail).append(", ")
+    sb.append("\"screen8x8Resolution\": ").append(cfg.screen8x8Resolution).append(", ")
     sb.append("\"roundDecimals\": ").append(cfg.roundDecimals).append(", ")
     sb.append("\"constA\": ").append(safeNumber(cfg.constA)).append(", ")
     sb.append("\"constB\": ").append(safeNumber(cfg.constB)).append(", ")
@@ -168,7 +169,11 @@ object CircuitSaveCodec {
     sb.append("\"constantMode\": ").append(jsonString(cfg.constantMode.name)).append(", ")
     sb.append("\"constantNumber\": ").append(safeNumber(cfg.constantNumber)).append(", ")
     sb.append("\"constantString\": ").append(jsonString(cfg.constantString)).append(", ")
-    sb.append("\"constantBool\": ").append(cfg.constantBool)
+    sb.append("\"constantBool\": ").append(cfg.constantBool).append(", ")
+    sb.append("\"memoryDefaultMode\": ").append(jsonString(cfg.memoryDefaultMode.name)).append(", ")
+    sb.append("\"memoryDefaultNumber\": ").append(safeNumber(cfg.memoryDefaultNumber)).append(", ")
+    sb.append("\"memoryDefaultString\": ").append(jsonString(cfg.memoryDefaultString)).append(", ")
+    sb.append("\"memoryDefaultBool\": ").append(cfg.memoryDefaultBool)
     sb.append("}")
   }
 
@@ -176,6 +181,10 @@ object CircuitSaveCodec {
     if (map == null) return ComponentConfig()
     val modeName = map["constantMode"] as? String
     val mode = ConstantMode.entries.find { it.name == modeName } ?: ConstantMode.UNDEFINED
+    val memModeName = map["memoryDefaultMode"] as? String
+    val memMode = ConstantMode.entries.find { it.name == memModeName } ?: ConstantMode.UNDEFINED
+    val rawRes = (map["screen8x8Resolution"] as? Number)?.toInt() ?: 8
+    val validRes = if (rawRes in setOf(8, 16, 32, 64)) rawRes else 8
     return ComponentConfig(
       counterStep = (map["counterStep"] as? Number)?.toDouble() ?: 1.0,
       counterDefault = (map["counterDefault"] as? Number)?.toDouble() ?: 0.0,
@@ -185,6 +194,7 @@ object CircuitSaveCodec {
       customDisplayText = map["customDisplayText"] as? String ?: "",
       screen8x8ColorArgb = (map["screen8x8ColorArgb"] as? Number)?.toLong() ?: 0xFFFFFFFFL,
       screen8x8KeepTrail = map["screen8x8KeepTrail"] as? Boolean ?: true,
+      screen8x8Resolution = validRes,
       roundDecimals = ((map["roundDecimals"] as? Number)?.toInt() ?: 0).coerceIn(0, 4),
       constA = (map["constA"] as? Number)?.toDouble() ?: 0.0,
       constB = (map["constB"] as? Number)?.toDouble() ?: 0.0,
@@ -193,6 +203,10 @@ object CircuitSaveCodec {
       constantNumber = (map["constantNumber"] as? Number)?.toDouble() ?: 0.0,
       constantString = map["constantString"] as? String ?: "",
       constantBool = map["constantBool"] as? Boolean ?: false,
+      memoryDefaultMode = memMode,
+      memoryDefaultNumber = (map["memoryDefaultNumber"] as? Number)?.toDouble() ?: 0.0,
+      memoryDefaultString = map["memoryDefaultString"] as? String ?: "",
+      memoryDefaultBool = map["memoryDefaultBool"] as? Boolean ?: false,
     )
   }
 
@@ -212,6 +226,8 @@ object CircuitSaveCodec {
     sb.append("], ")
     sb.append("\"savedMemoryValue\": ")
     appendSignalValue(sb, rt.savedMemoryValue)
+    sb.append(", \"releasedMemoryValue\": ")
+    appendSignalValue(sb, rt.releasedMemoryValue)
     sb.append("}")
   }
 
@@ -241,6 +257,7 @@ object CircuitSaveCodec {
         x to y
       }.toSet()
     val savedMem = parseSignalValue(map["savedMemoryValue"] as? Map<*, *>)
+    val releasedMem = parseSignalValue(map["releasedMemoryValue"] as? Map<*, *>)
     return ComponentRuntime(
       counterValue = counterVal,
       buttonActive = buttonActive,
@@ -248,6 +265,13 @@ object CircuitSaveCodec {
       dualActiveB = dualActiveB,
       litPixels = litPixels,
       savedMemoryValue = savedMem,
+      releasedMemoryValue = releasedMem,
+      outputs =
+        if (type == ComponentType.MEMORY_1BIT && releasedMem != SignalValue.Unconnected) {
+          mapOf("out" to releasedMem)
+        } else {
+          emptyMap()
+        },
     )
   }
 

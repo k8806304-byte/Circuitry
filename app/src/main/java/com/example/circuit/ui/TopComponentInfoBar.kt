@@ -302,7 +302,7 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
         "IDLE"
       }
     }
-    ComponentType.SCREEN_8X8 -> "${comp.runtime.litPixels.size} PX"
+    ComponentType.SCREEN_8X8 -> "${comp.config.screen8x8Resolution}x • ${comp.runtime.litPixels.size} PX"
     ComponentType.COUNTER ->
       "VAL ${formatNumberClean(comp.runtime.counterValue)} (+${formatNumberClean(comp.config.counterStep)})"
     ComponentType.BUTTON ->
@@ -362,6 +362,6 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
     ComponentType.STRING_LENGTH ->
       "LEN ${(comp.runtime.outputs["out"] ?: SignalValue.NumberVal(0.0)).formatShort()}"
     ComponentType.MEMORY_1BIT ->
-      "SAVED: ${comp.runtime.savedMemoryValue.formatShort()}"
+      "SAVED: ${comp.runtime.savedMemoryValue.formatShort()} • OUT: ${comp.runtime.releasedMemoryValue.formatShort()}"
   }
 }

@@ -191,7 +191,10 @@ object CircuitSimulator {
         )
     }
 
-    // 4b. Process 1-Bit Memory (permanent): Sav stores Val, Rst clears, Rel releases stored value
+    // 4b. Process 1-Bit Memory (permanent):
+    // Sav stores Val permanently; Rel latches saved value onto Out (stays released after Rel turns off
+    // and only changes when Rel triggers again with a new saved value, or on Rst);
+    // Rst restores saved value to configured Default Value (default Undefined).
     for (comp in components) {
       if (comp.type != ComponentType.MEMORY_1BIT) continue
       val current = stateMap[comp.id] ?: continue
@@ -203,15 +206,21 @@ object CircuitSimulator {
 
       val newSaved =
         when {
-          rstSig -> SignalValue.Unconnected
+          rstSig -> current.config.memoryDefaultSignal()
           saveSig && valSig != SignalValue.Unconnected -> valSig
           else -> current.runtime.savedMemoryValue
         }
-      val newOut = if (relSig && !rstSig) newSaved else SignalValue.Unconnected
+      val newReleased =
+        when {
+          rstSig -> if (relSig) newSaved else SignalValue.Unconnected
+          relSig -> newSaved
+          else -> current.runtime.releasedMemoryValue
+        }
 
       if (
         newSaved != current.runtime.savedMemoryValue ||
-          newOut != current.runtime.outputs["out"]
+          newReleased != current.runtime.releasedMemoryValue ||
+          newReleased != current.runtime.outputs["out"]
       ) {
         sequentialChanged = true
       }
@@ -222,7 +231,8 @@ object CircuitSimulator {
             current.runtime.copy(
               inputs = resolvedInputs,
               savedMemoryValue = newSaved,
-              outputs = mapOf("out" to newOut),
+              releasedMemoryValue = newReleased,
+              outputs = mapOf("out" to newReleased),
             ),
         )
     }
@@ -237,6 +247,11 @@ object CircuitSimulator {
       val current = stateMap[comp.id] ?: continue
       val resolvedInputs = resolveInputs(current, wiresByTarget, stateMap)
       if (current.type == ComponentType.SCREEN_8X8) {
+        val resolution =
+          when (current.config.screen8x8Resolution) {
+            8, 16, 32, 64 -> current.config.screen8x8Resolution
+            else -> 8
+          }
         val hasX = wiresByTarget.containsKey(current.id to "x")
         val hasY = wiresByTarget.containsKey(current.id to "y")
         val newPixels =
@@ -253,7 +268,7 @@ object CircuitSimulator {
               } else {
                 mutableSetOf()
               }
-            if (px in 0..7 && py in 0..7) {
+            if (px in 0 until resolution && py in 0 until resolution) {
               targetSet.add(px to py)
             }
             targetSet
@@ -393,12 +408,8 @@ object CircuitSimulator {
       ComponentType.COUNTER ->
         mapOf("out" to SignalValue.NumberVal(comp.runtime.counterValue)) to false
 
-      ComponentType.MEMORY_1BIT -> {
-        val rel = bool("rel")
-        val rst = bool("rst")
-        val outVal = if (rel && !rst) comp.runtime.savedMemoryValue else SignalValue.Unconnected
-        mapOf("out" to outVal) to false
-      }
+      ComponentType.MEMORY_1BIT ->
+        mapOf("out" to comp.runtime.releasedMemoryValue) to false
 
       ComponentType.ADD ->
         mapOf("out" to SignalValue.NumberVal(num("a") + num("b"))) to false
