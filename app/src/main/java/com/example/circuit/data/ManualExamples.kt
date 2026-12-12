@@ -365,6 +365,21 @@ object ManualRepository {
           futureUseRecipe = "Compare two Toggle Buttons against a secret pattern using XNOR + AND.",
         )
 
+      ComponentType.MUX ->
+        ManualEntry(
+          type = type,
+          explanation = "Multiplexer with two Universal inputs (True and False) and one Bool selector (Action). Outputs True input when Action is TRUE, or False input when Action is FALSE.",
+          formula = "Out = Action ? True : False",
+          computations =
+            listOf(
+              ComputationRow("True=42, False=0, Action=TRUE", "Out = 42"),
+              ComputationRow("True=\"A\", False=\"B\", Action=FALSE", "Out = \"B\""),
+              ComputationRow("True=Unwired, Action=TRUE", "Out = -- (Undefined)"),
+            ),
+          futureUseTitle = "Conditional Data Router",
+          futureUseRecipe = "Wire two Constants (e.g. \"PASS\" and \"DENY\") into True/False and a Compare gate into Action -> Screen.",
+        )
+
       ComponentType.EQUAL ->
         ManualEntry(
           type = type,

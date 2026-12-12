@@ -1068,6 +1068,64 @@ private fun DrawScope.drawCircuitComponent(
           ),
       )
     }
+
+    ComponentType.MUX -> {
+      val actionActive = (comp.runtime.inputs["action"] as? SignalValue.BoolVal)?.value == true
+      val outSig = comp.runtime.outputs["out"] ?: SignalValue.Unconnected
+      val outColor =
+        when (outSig) {
+          is SignalValue.BoolVal -> if (outSig.value) NodeBoolOrange else TextSecondary
+          is SignalValue.NumberVal -> NodeNumberGreen
+          is SignalValue.StringVal -> NodeStringViolet
+          SignalValue.Unconnected -> TextMuted
+        }
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color =
+          when {
+            isSelected -> AccentCyan
+            actionActive -> NodeBoolOrange
+            outSig != SignalValue.Unconnected -> NodeUniversalWhite.copy(alpha = 0.72f)
+            else -> BorderSubtle
+          },
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected || actionActive) 2.1f else 1.4f),
+      )
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = if (actionActive) "MUX•T" else "MUX•F",
+        center = Offset(center.x, center.y - rectSize.height * 0.16f),
+        maxWidth = rectSize.width * 0.86f,
+        style =
+          TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.14f).coerceIn(9f, 15f).sp / density,
+            color = if (actionActive) NodeBoolOrange else TextPrimary,
+          ),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = outSig.formatShort().take(7),
+        center = Offset(center.x, center.y + rectSize.height * 0.17f),
+        maxWidth = rectSize.width * 0.88f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.14f).coerceIn(9f, 16f).sp / density,
+            color = outColor,
+          ),
+      )
+    }
   }
 }
 

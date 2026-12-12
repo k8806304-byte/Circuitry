@@ -370,12 +370,24 @@ object CircuitSimulator {
         is SignalValue.StringVal -> sig.value
         is SignalValue.NumberVal -> formatNumberClean(sig.value)
         is SignalValue.BoolVal -> if (sig.value) "TRUE" else "FALSE"
-        else -> ""
+        else ->
+          when (portId) {
+            "a" -> comp.config.constStrA
+            "b" -> comp.config.constStrB
+            "in", "str" -> comp.config.constStrIn
+            else -> ""
+          }
       }
 
     fun hasValue(portId: String): Boolean {
       val sig = inputs[portId]
-      return sig != null && sig != SignalValue.Unconnected
+      if (sig != null && sig != SignalValue.Unconnected) return true
+      return when (portId) {
+        "a" -> comp.config.constStrA.isNotEmpty()
+        "b" -> comp.config.constStrB.isNotEmpty()
+        "in", "str" -> comp.config.constStrIn.isNotEmpty()
+        else -> false
+      }
     }
 
     return when (comp.type) {
@@ -495,6 +507,12 @@ object CircuitSimulator {
 
       ComponentType.XNOR ->
         mapOf("out" to SignalValue.BoolVal(bool("a") == bool("b"))) to false
+
+      ComponentType.MUX -> {
+        val selectedPort = if (bool("action")) "true_in" else "false_in"
+        val outVal = inputs[selectedPort] ?: SignalValue.Unconnected
+        mapOf("out" to outVal) to false
+      }
 
       ComponentType.EQUAL ->
         mapOf("out" to SignalValue.BoolVal(abs(num("a") - num("b")) < 1e-6)) to false

@@ -20,7 +20,7 @@ data class SaveSlotInfo(
 )
 
 data class SavedCircuitSnapshot(
-  val appVersion: String = "1.3",
+  val appVersion: String = "1.4",
   val savedAtMs: Long = 0L,
   val cameraOffsetX: Float = 0f,
   val cameraOffsetY: Float = 0f,
@@ -31,7 +31,7 @@ data class SavedCircuitSnapshot(
 
 object CircuitSaveCodec {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "1.3"
+  const val CURRENT_APP_VERSION = "1.4"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)
@@ -166,6 +166,9 @@ object CircuitSaveCodec {
     sb.append("\"constA\": ").append(safeNumber(cfg.constA)).append(", ")
     sb.append("\"constB\": ").append(safeNumber(cfg.constB)).append(", ")
     sb.append("\"constIn\": ").append(safeNumber(cfg.constIn)).append(", ")
+    sb.append("\"constStrA\": ").append(jsonString(cfg.constStrA)).append(", ")
+    sb.append("\"constStrB\": ").append(jsonString(cfg.constStrB)).append(", ")
+    sb.append("\"constStrIn\": ").append(jsonString(cfg.constStrIn)).append(", ")
     sb.append("\"constantMode\": ").append(jsonString(cfg.constantMode.name)).append(", ")
     sb.append("\"constantNumber\": ").append(safeNumber(cfg.constantNumber)).append(", ")
     sb.append("\"constantString\": ").append(jsonString(cfg.constantString)).append(", ")
@@ -199,6 +202,9 @@ object CircuitSaveCodec {
       constA = (map["constA"] as? Number)?.toDouble() ?: 0.0,
       constB = (map["constB"] as? Number)?.toDouble() ?: 0.0,
       constIn = (map["constIn"] as? Number)?.toDouble() ?: 0.0,
+      constStrA = map["constStrA"] as? String ?: "",
+      constStrB = map["constStrB"] as? String ?: "",
+      constStrIn = map["constStrIn"] as? String ?: "",
       constantMode = mode,
       constantNumber = (map["constantNumber"] as? Number)?.toDouble() ?: 0.0,
       constantString = map["constantString"] as? String ?: "",

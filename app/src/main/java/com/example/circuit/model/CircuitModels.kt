@@ -381,6 +381,20 @@ enum class ComponentType(
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
       ),
   ),
+  MUX(
+    displayName = "Mux",
+    shortLabel = "MUX",
+    category = ComponentCategory.GATES,
+    gridSpan = 2,
+    description = "Routes True or False Universal input to Out based on Bool Action.",
+    ports =
+      listOf(
+        PortSpec("true_in", "True", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.22f),
+        PortSpec("false_in", "False", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.50f),
+        PortSpec("action", "Action", NodeDirection.INPUT, SignalType.BOOL, 0f, 0.78f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.50f),
+      ),
+  ),
 
   // --- GATES: (Numeral) ---
   EQUAL(
@@ -635,6 +649,9 @@ data class ComponentConfig(
   val constA: Double = 0.0,
   val constB: Double = 0.0,
   val constIn: Double = 0.0,
+  val constStrA: String = "",
+  val constStrB: String = "",
+  val constStrIn: String = "",
   val constantMode: ConstantMode = ConstantMode.UNDEFINED,
   val constantNumber: Double = 0.0,
   val constantString: String = "",

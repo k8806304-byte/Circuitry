@@ -228,6 +228,9 @@ fun BottomCircuitDock(
   onUpdateConstA: (String, Double) -> Unit,
   onUpdateConstB: (String, Double) -> Unit,
   onUpdateConstIn: (String, Double) -> Unit,
+  onUpdateConstStrA: (String, String) -> Unit,
+  onUpdateConstStrB: (String, String) -> Unit,
+  onUpdateConstStrIn: (String, String) -> Unit,
   onClear8x8Pixels: (String) -> Unit,
   onOpenManual: () -> Unit,
   onOpenSaves: () -> Unit,
@@ -308,6 +311,9 @@ fun BottomCircuitDock(
         onUpdateConstA = onUpdateConstA,
         onUpdateConstB = onUpdateConstB,
         onUpdateConstIn = onUpdateConstIn,
+        onUpdateConstStrA = onUpdateConstStrA,
+        onUpdateConstStrB = onUpdateConstStrB,
+        onUpdateConstStrIn = onUpdateConstStrIn,
         onClear8x8Pixels = onClear8x8Pixels,
       )
     }
@@ -735,6 +741,9 @@ private fun ConfigurationPartialPanel(
   onUpdateConstA: (String, Double) -> Unit,
   onUpdateConstB: (String, Double) -> Unit,
   onUpdateConstIn: (String, Double) -> Unit,
+  onUpdateConstStrA: (String, String) -> Unit,
+  onUpdateConstStrB: (String, String) -> Unit,
+  onUpdateConstStrIn: (String, String) -> Unit,
   onClear8x8Pixels: (String) -> Unit,
 ) {
   Box(
@@ -847,8 +856,55 @@ private fun ConfigurationPartialPanel(
               },
             )
           }
+          ComponentType.STRING_CONCAT,
+          ComponentType.STRING_COMPARE_BOOL,
+          ComponentType.STRING_COMPARE_STR -> {
+            val wiredA = wires.any { it.toComponentId == comp.id && it.toPortId == "a" }
+            val wiredB = wires.any { it.toComponentId == comp.id && it.toPortId == "b" }
+            val labelB = if (comp.type == ComponentType.STRING_CONCAT) "+B Value" else "B Value"
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              ConstantStringRow(
+                label = "A Value",
+                value = comp.config.constStrA,
+                isWired = wiredA,
+                onValueChanged = { onUpdateConstStrA(comp.id, it) },
+                testTagPrefix = "const_str_a",
+              )
+              ConstantStringRow(
+                label = labelB,
+                value = comp.config.constStrB,
+                isWired = wiredB,
+                onValueChanged = { onUpdateConstStrB(comp.id, it) },
+                testTagPrefix = "const_str_b",
+              )
+              CurrentOutputCard(
+                outText = (comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort(),
+                valueColor =
+                  if (comp.type == ComponentType.STRING_COMPARE_BOOL) NodeBoolOrange else NodeStringViolet,
+              )
+            }
+          }
+          ComponentType.STRING_LENGTH,
+          ComponentType.STRING_REVERSE -> {
+            val wiredIn = wires.any { it.toComponentId == comp.id && it.toPortId == "in" }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              ConstantStringRow(
+                label = "A Value",
+                value = comp.config.constStrIn,
+                isWired = wiredIn,
+                onValueChanged = { onUpdateConstStrIn(comp.id, it) },
+                testTagPrefix = "const_str_in",
+              )
+              CurrentOutputCard(
+                outText = (comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort(),
+                valueColor =
+                  if (comp.type == ComponentType.STRING_LENGTH) NodeNumberGreen else NodeStringViolet,
+              )
+            }
+          }
           ComponentType.STRING_SPLIT -> {
             val wiredInd = wires.any { it.toComponentId == comp.id && it.toPortId == "ind" }
+            val wiredStr = wires.any { it.toComponentId == comp.id && it.toPortId == "str" }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
               ConstantNumberRow(
                 label = "Index (Ind, 1-based)",
@@ -856,6 +912,13 @@ private fun ConfigurationPartialPanel(
                 isWired = wiredInd,
                 onValueChanged = { onUpdateConstA(comp.id, it) },
                 testTagPrefix = "split_ind",
+              )
+              ConstantStringRow(
+                label = "String (Str)",
+                value = comp.config.constStrIn,
+                isWired = wiredStr,
+                onValueChanged = { onUpdateConstStrIn(comp.id, it) },
+                testTagPrefix = "split_str",
               )
               CurrentOutputCard(
                 outText = (comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort(),
@@ -866,6 +929,7 @@ private fun ConfigurationPartialPanel(
           ComponentType.STRING_SUBSTRING -> {
             val wiredInd1 = wires.any { it.toComponentId == comp.id && it.toPortId == "ind1" }
             val wiredInd2 = wires.any { it.toComponentId == comp.id && it.toPortId == "ind2" }
+            val wiredStr = wires.any { it.toComponentId == comp.id && it.toPortId == "str" }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
               ConstantNumberRow(
                 label = "Start Index (ind1)",
@@ -881,9 +945,28 @@ private fun ConfigurationPartialPanel(
                 onValueChanged = { onUpdateConstB(comp.id, it) },
                 testTagPrefix = "sub_ind2",
               )
+              ConstantStringRow(
+                label = "String (Str)",
+                value = comp.config.constStrIn,
+                isWired = wiredStr,
+                onValueChanged = { onUpdateConstStrIn(comp.id, it) },
+                testTagPrefix = "sub_str",
+              )
               CurrentOutputCard(
                 outText = (comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort(),
                 valueColor = NodeStringViolet,
+              )
+            }
+          }
+          ComponentType.MUX -> {
+            val actionVal = (comp.runtime.inputs["action"] as? SignalValue.BoolVal)?.value == true
+            val trueVal = (comp.runtime.inputs["true_in"] ?: SignalValue.Unconnected).formatShort()
+            val falseVal = (comp.runtime.inputs["false_in"] ?: SignalValue.Unconnected).formatShort()
+            val outVal = (comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              CurrentOutputCard(
+                outText = "${if (actionVal) "TRUE" else "FALSE"} ($trueVal / $falseVal) -> $outVal",
+                valueColor = if (actionVal) NodeBoolOrange else NodeUniversalWhite,
               )
             }
           }
@@ -2190,5 +2273,59 @@ private fun ConstantNumberRow(
 private fun onUpdateConstNormalized(raw: Double, onUpdate: (Double) -> Unit) {
   val rounded = kotlin.math.round(raw * 100.0) / 100.0
   onUpdate(rounded)
+}
+
+@Composable
+private fun ConstantStringRow(
+  label: String,
+  value: String,
+  isWired: Boolean,
+  onValueChanged: (String) -> Unit,
+  testTagPrefix: String,
+) {
+  Column(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(12.dp))
+        .background(SurfaceCard)
+        .padding(horizontal = 12.dp, vertical = 8.dp),
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(text = label, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+      Text(
+        text = if (isWired) "Wired (constant cancelled)" else "Constant when unwired",
+        style = MaterialTheme.typography.labelSmall,
+        color = if (isWired) NodeBoolOrange else TextMuted,
+      )
+    }
+
+    if (!isWired) {
+      OutlinedTextField(
+        value = value,
+        onValueChange = { onValueChanged(it.take(64)) },
+        placeholder = { Text("Enter text...") },
+        singleLine = true,
+        textStyle =
+          MaterialTheme.typography.bodyMedium.copy(
+            fontFamily = JetBrainsMonoFontFamily,
+            color = NodeStringViolet,
+          ),
+        colors =
+          OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = NodeStringViolet,
+            unfocusedBorderColor = BorderSubtle,
+            focusedContainerColor = AmoledBlack,
+            unfocusedContainerColor = AmoledBlack,
+          ),
+        modifier = Modifier.fillMaxWidth().testTag("${testTagPrefix}_input"),
+      )
+    }
+  }
 }
 

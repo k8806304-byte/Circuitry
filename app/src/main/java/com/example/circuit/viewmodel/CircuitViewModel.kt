@@ -12,6 +12,7 @@ import com.example.circuit.engine.BugTestProgress
 import com.example.circuit.engine.BugTestReport
 import com.example.circuit.engine.CircuitBugTesterBot
 import com.example.circuit.engine.CircuitSimulator
+import com.example.circuit.engine.DebuggerCategory
 import com.example.circuit.engine.WireValidationResult
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentCategory
@@ -62,7 +63,8 @@ data class CircuitUiState(
 
 class CircuitViewModel(application: Application) : AndroidViewModel(application) {
 
-  private val saveStorage = CircuitSaveStorage(application.filesDir.resolve("circuit_saves"))
+  private val savesDir = application.filesDir.resolve("circuit_saves")
+  private val saveStorage = CircuitSaveStorage(savesDir)
 
   private val _uiState = MutableStateFlow(CircuitUiState(saveSlots = saveStorage.listSlots()))
   val uiState: StateFlow<CircuitUiState> = _uiState.asStateFlow()
@@ -84,6 +86,10 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       val updated = CircuitSimulator.step(state.components, state.wires, now)
       if (updated == state.components) state else state.copy(components = updated)
     }
+  }
+
+  fun stepSimulationOnce() {
+    tickSimulation()
   }
 
   fun openManual() {
@@ -132,9 +138,11 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         bugTestProgress =
           BugTestProgress(
             completedTests = 0,
-            totalTests = ComponentType.entries.size + 4 + if (snapshot.components.isNotEmpty()) 1 else 0,
-            currentPhase = "Starting Bot",
-            currentTarget = "Preparing isolated test benches...",
+            totalTests = CircuitBugTesterBot.expectedTotalSuites(snapshot.components.isNotEmpty()),
+            currentCategory = DebuggerCategory.BACKEND,
+            currentPhase = "Starting Debugger",
+            currentTarget = "Auditing backend & test benches...",
+            currentTaskDetail = "Initializing V1.4 verification",
             ticksSimulated = 0,
             passedSoFar = 0,
             failedSoFar = 0,
@@ -148,6 +156,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
             CircuitBugTesterBot.runFullPlaytest(
               boardComponents = snapshot.components,
               boardWires = snapshot.wires,
+              savesDir = savesDir,
               stepDelayMs = 15L,
             ) { progress ->
               _uiState.update { it.copy(bugTestProgress = progress) }
@@ -478,28 +487,36 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun rotateSelectedComponent() {
+    val id = _uiState.value.selectedComponentId ?: return
+    rotateComponent(id)
+  }
+
+  fun rotateComponent(componentId: String) {
     _uiState.update { state ->
-      val id = state.selectedComponentId ?: return@update state
       val updated =
         state.components.map { comp ->
-          if (comp.id == id) comp.copy(rotationSteps = (comp.rotationSteps + 1) % 4) else comp
+          if (comp.id == componentId) comp.copy(rotationSteps = (comp.rotationSteps + 1) % 4) else comp
         }
       state.copy(components = updated)
     }
   }
 
   fun deleteSelectedComponent() {
+    val id = _uiState.value.selectedComponentId ?: return
+    deleteComponent(id)
+  }
+
+  fun deleteComponent(componentId: String) {
     _uiState.update { state ->
-      val id = state.selectedComponentId ?: return@update state
-      val remainingComponents = state.components.filterNot { it.id == id }
+      val remainingComponents = state.components.filterNot { it.id == componentId }
       val remainingWires =
-        state.wires.filterNot { it.fromComponentId == id || it.toComponentId == id }
+        state.wires.filterNot { it.fromComponentId == componentId || it.toComponentId == componentId }
       val stepped =
         CircuitSimulator.step(remainingComponents, remainingWires, System.currentTimeMillis())
       state.copy(
         components = stepped,
         wires = remainingWires,
-        selectedComponentId = null,
+        selectedComponentId = if (state.selectedComponentId == componentId) null else state.selectedComponentId,
       )
     }
   }
@@ -880,6 +897,18 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   fun updateConstIn(componentId: String, value: Double) {
     updateComponentConfig(componentId) { it.copy(constIn = value) }
+  }
+
+  fun updateConstStrA(componentId: String, value: String) {
+    updateComponentConfig(componentId) { it.copy(constStrA = value) }
+  }
+
+  fun updateConstStrB(componentId: String, value: String) {
+    updateComponentConfig(componentId) { it.copy(constStrB = value) }
+  }
+
+  fun updateConstStrIn(componentId: String, value: String) {
+    updateComponentConfig(componentId) { it.copy(constStrIn = value) }
   }
 
   fun clear8x8Pixels(componentId: String) {

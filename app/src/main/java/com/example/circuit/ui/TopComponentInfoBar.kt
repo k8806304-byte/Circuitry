@@ -260,6 +260,15 @@ fun TopComponentInfoBar(
                         else -> 0.0
                       }
                     formatNumberClean(cVal)
+                  } else if (port.signalType == SignalType.STRING) {
+                    val sVal =
+                      when (port.id) {
+                        "a" -> comp.config.constStrA
+                        "b" -> comp.config.constStrB
+                        "in", "str" -> comp.config.constStrIn
+                        else -> ""
+                      }
+                    if (sVal.isNotEmpty()) "\"$sVal\"" else "--"
                   } else {
                     "--"
                   }
@@ -363,5 +372,10 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
       "LEN ${(comp.runtime.outputs["out"] ?: SignalValue.NumberVal(0.0)).formatShort()}"
     ComponentType.MEMORY_1BIT ->
       "SAVED: ${comp.runtime.savedMemoryValue.formatShort()} • OUT: ${comp.runtime.releasedMemoryValue.formatShort()}"
+    ComponentType.MUX -> {
+      val act = (comp.runtime.inputs["action"] as? SignalValue.BoolVal)?.value == true
+      val branch = if (act) "T" else "F"
+      "$branch -> ${(comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()}"
+    }
   }
 }

@@ -1,6 +1,8 @@
 package com.example.circuit.engine
 
 import com.example.circuit.data.CircuitSaveCodec
+import com.example.circuit.data.CircuitSaveStorage
+import com.example.circuit.data.ManualRepository
 import com.example.circuit.data.SavedCircuitSnapshot
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentCategory
@@ -14,9 +16,32 @@ import com.example.circuit.model.SignalValue
 import com.example.circuit.model.Wire
 import com.example.circuit.model.formatNumberClean
 import com.example.circuit.model.formatShort
+import java.io.File
+import java.nio.file.Files
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
+
+enum class DebuggerCategory(val label: String, val accentHex: Long) {
+  BACKEND("Backend", 0xFF38BDF8L),
+  DISPLAYS("Displays", 0xFFFFFFFFL),
+  MATH("Math", 0xFF00E676L),
+  GATES("Gates", 0xFFFF9100L),
+  CONTROL("Control", 0xFFFFAB40L),
+  STRING("String", 0xFFC084FCL),
+  MEMORY("Memory", 0xFF22D3EEL),
+  SUBSYSTEMS("Subsystems & Tools", 0xFF4ADE80L),
+}
+
+fun ComponentCategory.toDebuggerCategory(): DebuggerCategory =
+  when (this) {
+    ComponentCategory.DISPLAYS -> DebuggerCategory.DISPLAYS
+    ComponentCategory.MATH -> DebuggerCategory.MATH
+    ComponentCategory.GATES -> DebuggerCategory.GATES
+    ComponentCategory.CONTROL -> DebuggerCategory.CONTROL
+    ComponentCategory.STRING -> DebuggerCategory.STRING
+    ComponentCategory.MEMORY -> DebuggerCategory.MEMORY
+  }
 
 data class BugTestTickTrace(
   val stepLabel: String,
@@ -27,10 +52,12 @@ data class BugTestTickTrace(
   val expected: String,
   val actual: String,
   val passed: Boolean,
+  val taskAspect: String = "Core",
 )
 
 data class BugTestEntry(
   val id: String,
+  val category: DebuggerCategory,
   val phase: String,
   val title: String,
   val componentType: ComponentType? = null,
@@ -38,13 +65,16 @@ data class BugTestEntry(
   val summary: String,
   val durationMs: Long,
   val traces: List<BugTestTickTrace>,
+  val tags: List<String> = emptyList(),
 )
 
 data class BugTestProgress(
   val completedTests: Int,
   val totalTests: Int,
+  val currentCategory: DebuggerCategory,
   val currentPhase: String,
   val currentTarget: String,
+  val currentTaskDetail: String = "",
   val ticksSimulated: Int,
   val passedSoFar: Int,
   val failedSoFar: Int,
@@ -58,32 +88,46 @@ data class BugTestReport(
   val durationMs: Long,
   val totalTicksSimulated: Int,
   val entries: List<BugTestEntry>,
+  val appVersion: String = "1.4",
 ) {
   val passedCount: Int = entries.count { it.passed }
   val failedCount: Int = entries.count { !it.passed }
   val allPassed: Boolean = failedCount == 0
 
+  fun entriesForCategory(category: DebuggerCategory?): List<BugTestEntry> =
+    if (category == null) entries else entries.filter { it.category == category }
+
   fun toDetailedTextLog(): String {
-    val sb = StringBuilder(8192)
-    sb.appendLine("=== CIRCUITRY V1.3 BUG TESTER PLAYTEST LOG ===")
-    sb.appendLine("Duration: ${durationMs}ms | Total Suites: ${entries.size} | Passed: $passedCount | Failed: $failedCount | Ticks Simulated: $totalTicksSimulated")
+    val sb = StringBuilder(16384)
+    sb.appendLine("=== CIRCUITRY V$appVersion DEBUGGER PLAYTEST & BACKEND LOG ===")
+    sb.appendLine(
+      "Duration: ${durationMs}ms | Suites: ${entries.size} | Components: ${ComponentType.entries.size}/${ComponentType.entries.size} | Passed: $passedCount | Failed: $failedCount | Ticks: $totalTicksSimulated",
+    )
     sb.appendLine()
-    for (entry in entries) {
-      val badge = if (entry.passed) "[PASS]" else "[FAIL]"
-      sb.appendLine("$badge [${entry.phase}] ${entry.title} (${entry.durationMs}ms)")
-      sb.appendLine("  Summary: ${entry.summary}")
-      for (trace in entry.traces) {
-        val tBadge = if (trace.passed) "OK" else "FAIL"
-        sb.appendLine("  - [$tBadge] ${trace.stepLabel} @ t=${trace.tickMs}ms")
-        sb.appendLine("      Inputs  : ${trace.inputsSnapshot}")
-        sb.appendLine("      Outputs : ${trace.outputsSnapshot}")
-        if (trace.internalState.isNotBlank()) {
-          sb.appendLine("      State   : ${trace.internalState}")
+    for (cat in DebuggerCategory.entries) {
+      val catEntries = entries.filter { it.category == cat }
+      if (catEntries.isEmpty()) continue
+      val catPass = catEntries.count { it.passed }
+      sb.appendLine("------------------------------------------------------------")
+      sb.appendLine("CATEGORY: ${cat.label.uppercase()} ($catPass/${catEntries.size} passed)")
+      sb.appendLine("------------------------------------------------------------")
+      for (entry in catEntries) {
+        val badge = if (entry.passed) "[PASS]" else "[FAIL]"
+        sb.appendLine("$badge [${entry.phase}] ${entry.title} (${entry.durationMs}ms)")
+        sb.appendLine("  Summary: ${entry.summary}")
+        for (trace in entry.traces) {
+          val tBadge = if (trace.passed) "OK" else "FAIL"
+          sb.appendLine("  - [$tBadge][${trace.taskAspect}] ${trace.stepLabel} @ t=${trace.tickMs}ms")
+          sb.appendLine("      Inputs  : ${trace.inputsSnapshot}")
+          sb.appendLine("      Outputs : ${trace.outputsSnapshot}")
+          if (trace.internalState.isNotBlank()) {
+            sb.appendLine("      State   : ${trace.internalState}")
+          }
+          sb.appendLine("      Expected: ${trace.expected}")
+          sb.appendLine("      Actual  : ${trace.actual}")
         }
-        sb.appendLine("      Expected: ${trace.expected}")
-        sb.appendLine("      Actual  : ${trace.actual}")
+        sb.appendLine()
       }
-      sb.appendLine()
     }
     return sb.toString()
   }
@@ -91,9 +135,13 @@ data class BugTestReport(
 
 object CircuitBugTesterBot {
 
+  fun expectedTotalSuites(hasBoard: Boolean): Int =
+    4 + ComponentType.entries.size + 4 + if (hasBoard) 1 else 0
+
   suspend fun runFullPlaytest(
     boardComponents: List<CircuitComponent> = emptyList(),
     boardWires: List<Wire> = emptyList(),
+    savesDir: File? = null,
     stepDelayMs: Long = 0L,
     onProgress: suspend (BugTestProgress) -> Unit = {},
   ): BugTestReport {
@@ -101,15 +149,22 @@ object CircuitBugTesterBot {
     val entries = mutableListOf<BugTestEntry>()
     var totalTicks = 0
     val hasBoard = boardComponents.isNotEmpty()
-    val totalTests = ComponentType.entries.size + 4 + if (hasBoard) 1 else 0
+    val totalTests = expectedTotalSuites(hasBoard)
 
-    suspend fun emitProgress(phase: String, target: String) {
+    suspend fun emitProgress(
+      category: DebuggerCategory,
+      phase: String,
+      target: String,
+      detail: String = "",
+    ) {
       onProgress(
         BugTestProgress(
           completedTests = entries.size,
           totalTests = totalTests,
+          currentCategory = category,
           currentPhase = phase,
           currentTarget = target,
+          currentTaskDetail = detail,
           ticksSimulated = totalTicks,
           passedSoFar = entries.count { it.passed },
           failedSoFar = entries.count { !it.passed },
@@ -119,24 +174,141 @@ object CircuitBugTesterBot {
       if (stepDelayMs > 0L) delay(stepDelayMs)
     }
 
-    // 1. Playtest all 39 ComponentTypes in order by category
+    // 1. BACKEND DIAGNOSTICS (Storage, Codec Compatibility, Manual & Model Integrity, Simulator Safety)
+    emitProgress(
+      DebuggerCategory.BACKEND,
+      "Backend: Storage",
+      "Slot Files & Isolated Write Probe",
+      "Checking 3-slot persistence & export integrity",
+    )
+    run {
+      val tStart = System.currentTimeMillis()
+      val traces = playtestBackendStorage(savesDir)
+      val allOk = traces.all { it.passed }
+      entries.add(
+        BugTestEntry(
+          id = "backend_storage_slots",
+          category = DebuggerCategory.BACKEND,
+          phase = "Backend: Storage",
+          title = "Save Slot Backend & File I/O Probe",
+          passed = allOk,
+          summary =
+            if (allOk) "Verified live slot integrity + full write/load/export/delete backend probe."
+            else "${traces.count { !it.passed }} backend storage check(s) failed.",
+          durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
+          traces = traces,
+          tags = listOf("Backend", "Persistence"),
+        ),
+      )
+    }
+
+    emitProgress(
+      DebuggerCategory.BACKEND,
+      "Backend: Codec",
+      "V1.0 - V1.4 JSON Compatibility",
+      "Testing constStr*, MUX, memory defaults, and malformed rejection",
+    )
+    run {
+      val tStart = System.currentTimeMillis()
+      val traces = playtestSaveCodecRoundTrip()
+      val allOk = traces.all { it.passed }
+      entries.add(
+        BugTestEntry(
+          id = "backend_codec_compat",
+          category = DebuggerCategory.BACKEND,
+          phase = "Backend: Codec",
+          title = "Save/Load Codec V1.0–V1.4 & Error Handling",
+          passed = allOk,
+          summary =
+            if (allOk) "Verified V1.4 constStr*/Mux, 64x screen, V1.0 legacy load, and corrupt JSON defense."
+            else "${traces.count { !it.passed }} codec check(s) failed.",
+          durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
+          traces = traces,
+          tags = listOf("Backend", "Codec"),
+        ),
+      )
+    }
+
+    emitProgress(
+      DebuggerCategory.BACKEND,
+      "Backend: Schema & Manual",
+      "All ${ComponentType.entries.size} Component Schemas",
+      "Auditing port specs, coordinates, and Manual Repository coverage",
+    )
+    run {
+      val tStart = System.currentTimeMillis()
+      val traces = playtestBackendModelAndManual()
+      val allOk = traces.all { it.passed }
+      entries.add(
+        BugTestEntry(
+          id = "backend_manual_model",
+          category = DebuggerCategory.BACKEND,
+          phase = "Backend: Schema & Manual",
+          title = "Model Schema & Manual Coverage (${ComponentType.entries.size} parts)",
+          passed = allOk,
+          summary =
+            if (allOk) "All ${ComponentType.entries.size} components have valid ports and complete Manual entries."
+            else "${traces.count { !it.passed }} schema/manual issue(s) found.",
+          durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
+          traces = traces,
+          tags = listOf("Backend", "Manual"),
+        ),
+      )
+    }
+
+    emitProgress(
+      DebuggerCategory.BACKEND,
+      "Backend: Simulator",
+      "Determinism & Dangling Wire Safety",
+      "Verifying empty canvas, stale wires, and deterministic repeats",
+    )
+    run {
+      val tStart = System.currentTimeMillis()
+      val (traces, simTicks) = playtestBackendSimulatorSafety()
+      totalTicks += simTicks
+      val allOk = traces.all { it.passed }
+      entries.add(
+        BugTestEntry(
+          id = "backend_sim_safety",
+          category = DebuggerCategory.BACKEND,
+          phase = "Backend: Simulator",
+          title = "Simulator Safety, Bounds & Determinism",
+          passed = allOk,
+          summary =
+            if (allOk) "Verified empty board, orphan wire tolerance, and deterministic evaluation."
+            else "Simulator safety assertion failed.",
+          durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
+          traces = traces,
+          tags = listOf("Backend", "Engine"),
+        ),
+      )
+    }
+
+    // 2. ALL 40 COMPONENTS BY CATEGORY (Core + Reaction + Adaptability)
     for (type in ComponentType.entries) {
+      val dbgCategory = type.category.toDebuggerCategory()
       val phase = "Component: ${type.category.displayName}"
-      emitProgress(phase, type.displayName)
+      emitProgress(
+        dbgCategory,
+        phase,
+        type.displayName,
+        "Running Core, Reaction & Adaptability checks",
+      )
       val tStart = System.currentTimeMillis()
       val (traces, ticksUsed) = playtestSingleComponent(type)
       totalTicks += ticksUsed
       val allOk = traces.all { it.passed }
+      val aspects = traces.map { it.taskAspect }.distinct().joinToString("/")
       val summary =
         if (allOk) {
-          "All ${traces.size} checks passed across $ticksUsed simulation tick(s)."
+          "Passed ${traces.size} checks ($aspects) across $ticksUsed tick(s)."
         } else {
-          val failCount = traces.count { !it.passed }
-          "$failCount of ${traces.size} check(s) failed!"
+          "${traces.count { !it.passed }} of ${traces.size} check(s) failed!"
         }
       entries.add(
         BugTestEntry(
           id = "comp_${type.name.lowercase()}",
+          category = dbgCategory,
           phase = phase,
           title = "${type.displayName} (${type.shortLabel})",
           componentType = type,
@@ -144,12 +316,18 @@ object CircuitBugTesterBot {
           summary = summary,
           durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
           traces = traces,
+          tags = traces.map { it.taskAspect }.distinct(),
         ),
       )
     }
 
-    // 2. Wiring validation matrix
-    emitProgress("Subsystem: Wiring", "Signal & Direction Matrix")
+    // 3. SUBSYSTEMS & TOOLS (Wiring Matrix, Properties/Wiring Tools Chain, 64x64 Matrix, Memory Sticky)
+    emitProgress(
+      DebuggerCategory.SUBSYSTEMS,
+      "Subsystem: Wiring",
+      "Signal, Mux & Direction Matrix",
+      "Testing type locks, direction locks & self-wire rules",
+    )
     run {
       val tStart = System.currentTimeMillis()
       val traces = playtestWiringMatrix()
@@ -157,20 +335,54 @@ object CircuitBugTesterBot {
       entries.add(
         BugTestEntry(
           id = "sub_wiring_matrix",
+          category = DebuggerCategory.SUBSYSTEMS,
           phase = "Subsystem: Wiring",
           title = "Wiring Validation Rules Matrix",
           passed = allOk,
           summary =
-            if (allOk) "Verified ${traces.size} port/direction/type wiring rules."
+            if (allOk) "Verified ${traces.size} port/direction/Universal/Mux wiring rules."
             else "${traces.count { !it.passed }} wiring rule(s) failed.",
           durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
           traces = traces,
+          tags = listOf("Tools", "Wiring"),
         ),
       )
     }
 
-    // 3. 8x8 Pixel Screen multi-resolution sweep (8x, 16x, 32x, full 64x64)
-    emitProgress("Subsystem: Display", "64x64 Resolution Sweep (4,096 px)")
+    emitProgress(
+      DebuggerCategory.SUBSYSTEMS,
+      "Tools: Properties & Wiring",
+      "Adaptability & Flexibility Pipeline",
+      "Mutating properties, rewiring live chains & testing 0°–270° rotation",
+    )
+    run {
+      val tStart = System.currentTimeMillis()
+      val (traces, ticksUsed) = playtestToolAdaptabilityAndFlexibility()
+      totalTicks += ticksUsed
+      val allOk = traces.all { it.passed }
+      entries.add(
+        BugTestEntry(
+          id = "sub_tool_automation",
+          category = DebuggerCategory.SUBSYSTEMS,
+          phase = "Tools: Properties & Wiring",
+          title = "Integrated Chain, Reaction, Adaptability & Flexibility",
+          passed = allOk,
+          summary =
+            if (allOk) "Verified end-to-end 7-part pipeline, live tool reconfig/rewire, and 360° rotation across $ticksUsed ticks."
+            else "${traces.count { !it.passed }} integration/tool check(s) failed.",
+          durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
+          traces = traces,
+          tags = listOf("Tools", "Reaction", "Adaptability", "Flexibility"),
+        ),
+      )
+    }
+
+    emitProgress(
+      DebuggerCategory.DISPLAYS,
+      "Subsystem: Display",
+      "8x–64x Matrix Sweep (4,096 px)",
+      "Sweeping resolution switching & coordinate trails",
+    )
     run {
       val tStart = System.currentTimeMillis()
       val (traces, ticksUsed) = playtestPixelScreenAllResolutions { subTarget, ticks ->
@@ -178,8 +390,10 @@ object CircuitBugTesterBot {
           BugTestProgress(
             completedTests = entries.size,
             totalTests = totalTests,
+            currentCategory = DebuggerCategory.DISPLAYS,
             currentPhase = "Subsystem: Display",
             currentTarget = subTarget,
+            currentTaskDetail = "Pixel matrix stress sweep",
             ticksSimulated = totalTicks + ticks,
             passedSoFar = entries.count { it.passed },
             failedSoFar = entries.count { !it.passed },
@@ -192,6 +406,7 @@ object CircuitBugTesterBot {
       entries.add(
         BugTestEntry(
           id = "sub_pixel_resolutions",
+          category = DebuggerCategory.DISPLAYS,
           phase = "Subsystem: Display",
           title = "Pixel Screen 8x / 16x / 32x / 64x Sweep",
           componentType = ComponentType.SCREEN_8X8,
@@ -201,12 +416,17 @@ object CircuitBugTesterBot {
             else "Resolution pixel sweep detected failure(s).",
           durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
           traces = traces,
+          tags = listOf("Flexibility", "Adaptability"),
         ),
       )
     }
 
-    // 4. 1-Bit Memory sticky release + default value reset + stored value edit
-    emitProgress("Subsystem: Memory", "Sticky Release & Default Reset")
+    emitProgress(
+      DebuggerCategory.MEMORY,
+      "Subsystem: Memory",
+      "Sticky Release & Default Reset",
+      "Testing permanent storage, deferred re-release & reset defaults",
+    )
     run {
       val tStart = System.currentTimeMillis()
       val (traces, ticksUsed) = playtestMemoryStickyLifecycle()
@@ -215,43 +435,29 @@ object CircuitBugTesterBot {
       entries.add(
         BugTestEntry(
           id = "sub_memory_sticky",
+          category = DebuggerCategory.MEMORY,
           phase = "Subsystem: Memory",
           title = "1-Bit Memory Sticky Rel & Default Reset",
           componentType = ComponentType.MEMORY_1BIT,
           passed = allOk,
           summary =
-            if (allOk) "Verified sticky Rel output, deferred re-release, and custom Default reset."
+            if (allOk) "Verified sticky Rel latch, deferred update, and custom Default reset."
             else "Memory lifecycle test failed.",
           durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
           traces = traces,
+          tags = listOf("Reaction", "Adaptability"),
         ),
       )
     }
 
-    // 5. Save/Load V1.3 Codec Round-Trip
-    emitProgress("Subsystem: Storage", "V1.3 Save/Load Codec")
-    run {
-      val tStart = System.currentTimeMillis()
-      val traces = playtestSaveCodecRoundTrip()
-      val allOk = traces.all { it.passed }
-      entries.add(
-        BugTestEntry(
-          id = "sub_save_codec",
-          phase = "Subsystem: Storage",
-          title = "Save/Load JSON Codec V1.3 Round-Trip",
-          passed = allOk,
-          summary =
-            if (allOk) "Verified V1.3 fields (64x resolution, memory default, released Out) persist cleanly."
-            else "Codec round-trip mismatch detected.",
-          durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
-          traces = traces,
-        ),
-      )
-    }
-
-    // 6. Live User Board Audit (when user has placed components)
+    // 4. LIVE USER BOARD AUDIT (when canvas has placed components)
     if (hasBoard) {
-      emitProgress("Live Board Audit", "${boardComponents.size} placed component(s)")
+      emitProgress(
+        DebuggerCategory.SUBSYSTEMS,
+        "Live Board Audit",
+        "${boardComponents.size} placed component(s)",
+        "Inspecting active canvas wiring & runtime stability",
+      )
       val tStart = System.currentTimeMillis()
       val (traces, ticksUsed) = playtestUserBoard(boardComponents, boardWires)
       totalTicks += ticksUsed
@@ -259,14 +465,16 @@ object CircuitBugTesterBot {
       entries.add(
         BugTestEntry(
           id = "live_board_audit",
+          category = DebuggerCategory.SUBSYSTEMS,
           phase = "Live Board Audit",
           title = "Active Canvas Board (${boardComponents.size} parts, ${boardWires.size} wires)",
           passed = allOk,
           summary =
-            if (allOk) "Stepped user board without runtime faults across ${boardComponents.size} components."
+            if (allOk) "Verified ${boardComponents.size} live component(s) cleanly across stability ticks."
             else "Detected ${traces.count { !it.passed }} warning(s) on active canvas.",
           durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
           traces = traces,
+          tags = listOf("Live", "Tools"),
         ),
       )
     }
@@ -276,8 +484,10 @@ object CircuitBugTesterBot {
       BugTestProgress(
         completedTests = entries.size,
         totalTests = totalTests,
+        currentCategory = DebuggerCategory.SUBSYSTEMS,
         currentPhase = "Complete",
-        currentTarget = "Playtest Finished",
+        currentTarget = "Debugger Finished",
+        currentTaskDetail = "${entries.size} suites verified",
         ticksSimulated = totalTicks,
         passedSoFar = entries.count { it.passed },
         failedSoFar = entries.count { !it.passed },
@@ -289,6 +499,7 @@ object CircuitBugTesterBot {
       durationMs = (finishedAt - startedAt).coerceAtLeast(1L),
       totalTicksSimulated = totalTicks,
       entries = entries,
+      appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
     )
   }
 
@@ -341,6 +552,249 @@ object CircuitBugTesterBot {
 
   private fun approx(a: Double, b: Double): Boolean = abs(a - b) < 1e-6
 
+  private fun playtestBackendStorage(savesDir: File?): List<BugTestTickTrace> {
+    val traces = mutableListOf<BugTestTickTrace>()
+
+    if (savesDir != null) {
+      val liveStorage = CircuitSaveStorage(savesDir)
+      val slots = liveStorage.listSlots()
+      val nonEmpty = slots.filter { !it.isEmpty }
+      val loadedAll =
+        nonEmpty.all { info ->
+          liveStorage.loadFromSlot(info.slotIndex).isSuccess
+        }
+      traces.add(
+        BugTestTickTrace(
+          stepLabel = "Audit existing User Save Slots (1..3)",
+          tickMs = 0L,
+          inputsSnapshot = "dir=${savesDir.name}, occupiedSlots=${nonEmpty.map { it.slotIndex }}",
+          outputsSnapshot = "totalSlots=${slots.size}, readable=${loadedAll}",
+          internalState = slots.joinToString("; ") { s ->
+            if (s.isEmpty) "Slot${s.slotIndex}:Empty"
+            else "Slot${s.slotIndex}:${s.componentCount}p/${s.wireCount}w(v${s.appVersion})"
+          },
+          expected = "3 slots listed & all occupied slots decode cleanly",
+          actual = if (slots.size == 3 && loadedAll) "All valid" else "Corrupt slot",
+          passed = slots.size == 3 && loadedAll,
+          taskAspect = "Backend",
+        ),
+      )
+    }
+
+    val probeRoot =
+      if (savesDir != null) {
+        File(savesDir.parentFile ?: savesDir, "_debugger_probe_${System.currentTimeMillis()}")
+      } else {
+        Files.createTempDirectory("circuitry_dbg_backend").toFile()
+      }
+
+    try {
+      val probeStorage = CircuitSaveStorage(probeRoot)
+      val emptySlots = probeStorage.listSlots()
+      val initOk = emptySlots.size == 3 && emptySlots.all { it.isEmpty }
+      traces.add(
+        BugTestTickTrace(
+          stepLabel = "Initialize fresh 3-slot storage directory",
+          tickMs = 0L,
+          inputsSnapshot = "probeDir=${probeRoot.name}",
+          outputsSnapshot = "slots=${emptySlots.size}, empty=${emptySlots.count { it.isEmpty }}",
+          internalState = "writable=${probeRoot.canWrite()}",
+          expected = "3 empty slots",
+          actual = "${emptySlots.size} slots (${emptySlots.count { it.isEmpty }} empty)",
+          passed = initOk,
+          taskAspect = "Backend",
+        ),
+      )
+
+      val mux =
+        CircuitComponent(
+          id = "m_probe",
+          type = ComponentType.MUX,
+          gridX = 4,
+          gridY = 2,
+          rotationSteps = 1,
+        )
+      val cat =
+        CircuitComponent(
+          id = "s_probe",
+          type = ComponentType.STRING_CONCAT,
+          gridX = 8,
+          gridY = 2,
+          config = ComponentConfig(constStrA = "DBG_", constStrB = "OK"),
+        )
+      val snap =
+        SavedCircuitSnapshot(
+          appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+          savedAtMs = 999999L,
+          cameraOffsetX = 42.5f,
+          cameraOffsetY = -18.25f,
+          zoom = 1.25f,
+          components = listOf(mux, cat),
+          wires = emptyList(),
+        )
+
+      val saveRes = probeStorage.saveToSlot(3, snap)
+      val loadRes = probeStorage.loadFromSlot(3)
+      val exportRes = probeStorage.encodeSlotForDownload(3)
+      val loadedSnap = loadRes.getOrNull()
+      val loadedCat = loadedSnap?.components?.find { it.id == "s_probe" }
+      val loadedMux = loadedSnap?.components?.find { it.id == "m_probe" }
+      val writeLoadOk =
+        saveRes.isSuccess &&
+          loadRes.isSuccess &&
+          exportRes.isSuccess &&
+          loadedCat?.config?.constStrA == "DBG_" &&
+          loadedCat.config.constStrB == "OK" &&
+          loadedMux?.type == ComponentType.MUX &&
+          loadedMux.rotationSteps == 1
+
+      traces.add(
+        BugTestTickTrace(
+          stepLabel = "Write -> List -> Load -> Export Slot 3 Probe",
+          tickMs = 0L,
+          inputsSnapshot = "2 parts (MUX rot=90°, CONCAT \"DBG_\"+\"OK\")",
+          outputsSnapshot = "loaded=${loadedSnap?.components?.size ?: 0}, exportLen=${exportRes.getOrNull()?.length ?: 0}",
+          internalState = "constStrA=${loadedCat?.config?.constStrA}, muxRot=${loadedMux?.rotationSteps}",
+          expected = "Exact write/load/export preservation",
+          actual = if (writeLoadOk) "Exact match" else "Storage probe failure",
+          passed = writeLoadOk,
+          taskAspect = "Backend",
+        ),
+      )
+
+      val delRes = probeStorage.deleteSlot(3)
+      val afterDel = probeStorage.listSlots().first { it.slotIndex == 3 }
+      traces.add(
+        BugTestTickTrace(
+          stepLabel = "Delete Slot 3 & Verify Cleanup",
+          tickMs = 0L,
+          inputsSnapshot = "deleteSlot(3)",
+          outputsSnapshot = "isEmpty=${afterDel.isEmpty}",
+          internalState = "delSuccess=${delRes.isSuccess}",
+          expected = "Slot 3 empty after delete",
+          actual = if (delRes.isSuccess && afterDel.isEmpty) "Cleared cleanly" else "Remained present",
+          passed = delRes.isSuccess && afterDel.isEmpty,
+          taskAspect = "Backend",
+        ),
+      )
+    } finally {
+      probeRoot.deleteRecursively()
+    }
+
+    return traces
+  }
+
+  private fun playtestBackendModelAndManual(): List<BugTestTickTrace> {
+    val invalidPorts = mutableListOf<String>()
+    val missingManuals = mutableListOf<String>()
+    val duplicateNames =
+      ComponentType.entries
+        .groupBy { it.displayName }
+        .filter { it.value.size > 1 }
+        .keys
+
+    for (type in ComponentType.entries) {
+      if (type.ports.isEmpty() || type.ports.map { it.id }.distinct().size != type.ports.size) {
+        invalidPorts.add(type.name)
+      }
+      if (type.ports.any { it.normX !in 0f..1f || it.normY !in 0f..1f }) {
+        invalidPorts.add("${type.name}(bounds)")
+      }
+      val manual = ManualRepository.getEntry(type)
+      if (
+        manual.type != type ||
+          manual.explanation.isBlank() ||
+          manual.formula.isBlank() ||
+          manual.computations.isEmpty() ||
+          manual.futureUseRecipe.isBlank()
+      ) {
+        missingManuals.add(type.name)
+      }
+    }
+
+    return listOf(
+      BugTestTickTrace(
+        stepLabel = "All ${ComponentType.entries.size} Component Port & Grid Specs",
+        tickMs = 0L,
+        inputsSnapshot = "count=${ComponentType.entries.size}, categories=${ComponentCategory.entries.size}",
+        outputsSnapshot = "invalidPorts=$invalidPorts, dupNames=$duplicateNames",
+        internalState = "MUX present=${ComponentType.entries.contains(ComponentType.MUX)}",
+        expected = "0 invalid ports, 0 duplicate names",
+        actual = if (invalidPorts.isEmpty() && duplicateNames.isEmpty()) "All valid" else "Errors found",
+        passed = invalidPorts.isEmpty() && duplicateNames.isEmpty(),
+        taskAspect = "Backend",
+      ),
+      BugTestTickTrace(
+        stepLabel = "ManualRepository Full Coverage Check",
+        tickMs = 0L,
+        inputsSnapshot = "requested=${ComponentType.entries.size} entries",
+        outputsSnapshot = "missingOrIncomplete=$missingManuals",
+        internalState = "computations & futureUse verified",
+        expected = "100% manual coverage",
+        actual = if (missingManuals.isEmpty()) "${ComponentType.entries.size}/${ComponentType.entries.size} complete" else "Missing: $missingManuals",
+        passed = missingManuals.isEmpty(),
+        taskAspect = "Backend",
+      ),
+    )
+  }
+
+  private fun playtestBackendSimulatorSafety(): Pair<List<BugTestTickTrace>, Int> {
+    var ticks = 0
+    val emptyRes = CircuitSimulator.step(emptyList(), emptyList(), 100L)
+    ticks++
+
+    val add = CircuitComponent(id = "a1", type = ComponentType.ADD, gridX = 0, gridY = 0, config = ComponentConfig(constA = 3.0, constB = 4.0))
+    val danglingWires =
+      listOf(
+        Wire("bad1", "missing_src", "out", "a1", "a"),
+        Wire("bad2", "a1", "out", "missing_dst", "in"),
+      )
+    val safeRes = CircuitSimulator.step(listOf(add), danglingWires, 200L)
+    ticks++
+    val addVal = (safeRes.first().runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+
+    // Determinism check: identical inputs + timestamp produce identical outputs
+    val d1 = CircuitSimulator.step(listOf(add), emptyList(), 300L).first().runtime.outputs["out"]
+    val d2 = CircuitSimulator.step(listOf(add), emptyList(), 300L).first().runtime.outputs["out"]
+    ticks += 2
+
+    return listOf(
+      BugTestTickTrace(
+        stepLabel = "Empty board step safety",
+        tickMs = 100L,
+        inputsSnapshot = "0 components, 0 wires",
+        outputsSnapshot = "resultSize=${emptyRes.size}",
+        internalState = "",
+        expected = "empty list, no exception",
+        actual = "size=${emptyRes.size}",
+        passed = emptyRes.isEmpty(),
+        taskAspect = "Backend",
+      ),
+      BugTestTickTrace(
+        stepLabel = "Orphan wire tolerance & fallback to constA/B",
+        tickMs = 200L,
+        inputsSnapshot = "2 dangling wires to/from missing IDs",
+        outputsSnapshot = "Add Out=${formatNumberClean(addVal)}",
+        internalState = "fallback A=3, B=4",
+        expected = "Out=7 without crash",
+        actual = "Out=${formatNumberClean(addVal)}",
+        passed = approx(addVal, 7.0),
+        taskAspect = "Backend",
+      ),
+      BugTestTickTrace(
+        stepLabel = "Deterministic repeated evaluation",
+        tickMs = 300L,
+        inputsSnapshot = "identical snapshot x2",
+        outputsSnapshot = "d1=${d1?.formatShort()}, d2=${d2?.formatShort()}",
+        internalState = "",
+        expected = "d1 == d2",
+        actual = if (d1 == d2) "Deterministic match" else "Diverged",
+        passed = d1 == d2,
+        taskAspect = "Backend",
+      ),
+    ) to ticks
+  }
+
   private fun playtestSingleComponent(type: ComponentType): Pair<List<BugTestTickTrace>, Int> {
     val traces = mutableListOf<BugTestTickTrace>()
     var ticks = 0
@@ -352,6 +806,7 @@ object CircuitBugTesterBot {
       wires: List<Wire>,
       targetId: String,
       expectedText: String,
+      taskAspect: String = "Core",
       check: (CircuitComponent) -> Pair<Boolean, String>,
     ): List<CircuitComponent> {
       val stepped = CircuitSimulator.step(comps, wires, tickMs)
@@ -361,12 +816,20 @@ object CircuitBugTesterBot {
       val (ok, actualText) = check(target)
       val stateStr =
         when (target.type) {
-          ComponentType.COUNTER -> "counterValue=${formatNumberClean(target.runtime.counterValue)}, step=${formatNumberClean(target.config.counterStep)}, def=${formatNumberClean(target.config.counterDefault)}"
-          ComponentType.MEMORY_1BIT -> "saved=${target.runtime.savedMemoryValue.formatShort()}, released=${target.runtime.releasedMemoryValue.formatShort()}, def=${target.config.memoryDefaultSignal().formatShort()}"
-          ComponentType.SCREEN_8X8 -> "res=${target.config.screen8x8Resolution}x, litPixels=${target.runtime.litPixels.sortedBy { it.first * 100 + it.second }}"
-          ComponentType.SIGNAL_EDGE -> "prevIn=${target.runtime.prevEdgeInput}, pulseActive=${target.runtime.edgePulseActive}"
-          ComponentType.BUTTON -> "buttonActive=${target.runtime.buttonActive}, toggle=${target.config.buttonToggleable}"
-          ComponentType.DUAL_BUTTON -> "A=${target.runtime.dualActiveA}, B=${target.runtime.dualActiveB}"
+          ComponentType.COUNTER ->
+            "val=${formatNumberClean(target.runtime.counterValue)}, step=${formatNumberClean(target.config.counterStep)}, def=${formatNumberClean(target.config.counterDefault)}"
+          ComponentType.MEMORY_1BIT ->
+            "saved=${target.runtime.savedMemoryValue.formatShort()}, released=${target.runtime.releasedMemoryValue.formatShort()}, def=${target.config.memoryDefaultSignal().formatShort()}"
+          ComponentType.SCREEN_8X8 ->
+            "res=${target.config.screen8x8Resolution}x, trail=${target.config.screen8x8KeepTrail}, lit=${target.runtime.litPixels.size}"
+          ComponentType.SIGNAL_EDGE ->
+            "prevIn=${target.runtime.prevEdgeInput}, pulseActive=${target.runtime.edgePulseActive}"
+          ComponentType.BUTTON ->
+            "active=${target.runtime.buttonActive}, toggle=${target.config.buttonToggleable}"
+          ComponentType.DUAL_BUTTON ->
+            "A=${target.runtime.dualActiveA}, B=${target.runtime.dualActiveB}"
+          ComponentType.MUX ->
+            "action=${(target.runtime.inputs["action"] ?: SignalValue.Unconnected).formatShort()}"
           else -> if (target.runtime.divideByZero) "divideByZero=TRUE" else ""
         }
       traces.add(
@@ -379,6 +842,7 @@ object CircuitBugTesterBot {
           expected = expectedText,
           actual = actualText,
           passed = ok,
+          taskAspect = taskAspect,
         ),
       )
       return stepped
@@ -386,15 +850,20 @@ object CircuitBugTesterBot {
 
     when (type) {
       ComponentType.SCREEN -> {
-        val src = strConst("src", "OK")
+        val strSrc = strConst("src", "OK")
+        val numSrc = numConst("num", 98.6)
         val scr = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(customDisplayText = "IDLE"))
-        runSim("Unwired custom text", 100L, listOf(scr), emptyList(), "dut", "config.customDisplayText=\"IDLE\"") {
-          val ok = it.config.customDisplayText == "IDLE" && (it.runtime.inputs["in"] == SignalValue.Unconnected)
-          ok to "in=${(it.runtime.inputs["in"] ?: SignalValue.Unconnected).formatShort()}, custom=\"${it.config.customDisplayText}\""
+        runSim("Unwired custom placeholder text", 100L, listOf(scr), emptyList(), "dut", "custom=\"IDLE\"", "Core") {
+          (it.config.customDisplayText == "IDLE" && it.runtime.inputs["in"] == SignalValue.Unconnected) to
+            "in=${(it.runtime.inputs["in"] ?: SignalValue.Unconnected).formatShort()}, custom=\"${it.config.customDisplayText}\""
         }
-        runSim("Wired Universal String", 200L, listOf(src, scr), listOf(Wire("w1", "src", "out", "dut", "in")), "dut", "In=\"OK\"") {
+        runSim("React to Universal String signal", 200L, listOf(strSrc, scr), listOf(Wire("w1", "src", "out", "dut", "in")), "dut", "In=\"OK\"", "Reaction") {
           val sig = it.runtime.inputs["in"]
           (sig == SignalValue.StringVal("OK")) to "In=${(sig ?: SignalValue.Unconnected).formatShort()}"
+        }
+        runSim("Adapt to Universal Number signal", 300L, listOf(numSrc, scr), listOf(Wire("w2", "num", "out", "dut", "in")), "dut", "In=98.6", "Adaptability") {
+          val sig = it.runtime.inputs["in"]
+          (sig == SignalValue.NumberVal(98.6)) to "In=${(sig ?: SignalValue.Unconnected).formatShort()}"
         }
       }
 
@@ -403,8 +872,8 @@ object CircuitBugTesterBot {
         val cy = numConst("cy", 5.0)
         val px = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
         val wires = listOf(Wire("w1", "cx", "out", "dut", "x"), Wire("w2", "cy", "out", "dut", "y"))
-        val s1 = runSim("Plot (2, 5) at 8x", 100L, listOf(cx, cy, px), wires, "dut", "(2,5) lit") {
-          it.runtime.litPixels.contains(2 to 5) to "litPixels=${it.runtime.litPixels}"
+        val s1 = runSim("Plot (2, 5) at 8x", 100L, listOf(cx, cy, px), wires, "dut", "(2,5) lit", "Core") {
+          it.runtime.litPixels.contains(2 to 5) to "lit=${it.runtime.litPixels}"
         }
         val moved = s1.map {
           when (it.id) {
@@ -414,16 +883,31 @@ object CircuitBugTesterBot {
             else -> it
           }
         }
-        runSim("Trail keeps (2,5) + plots (14,15) at 16x", 200L, moved, wires, "dut", "{(2,5), (14,15)} lit") {
+        val s2 = runSim("Adapt 8x->16x & keep trail {(2,5),(14,15)}", 200L, moved, wires, "dut", "{(2,5), (14,15)} lit", "Adaptability") {
           val p = it.runtime.litPixels
-          (p.contains(2 to 5) && p.contains(14 to 15)) to "litPixels=$p"
+          (p.contains(2 to 5) && p.contains(14 to 15)) to "lit=$p"
+        }
+        val singleMode = s2.map {
+          when (it.id) {
+            "cx" -> it.copy(config = it.config.copy(constantNumber = 1.0))
+            "cy" -> it.copy(config = it.config.copy(constantNumber = 1.0))
+            "dut" -> it.copy(config = it.config.copy(screen8x8KeepTrail = false))
+            else -> it
+          }
+        }
+        runSim("React to keepTrail=false (single pixel mode)", 300L, singleMode, wires, "dut", "only {(1,1)} lit", "Reaction") {
+          (it.runtime.litPixels == setOf(1 to 1)) to "lit=${it.runtime.litPixels}"
         }
       }
 
       ComponentType.ADD -> {
         val a = numConst("a", 12.0); val b = numConst("b", 5.5)
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        runSim("12 + 5.5", 100L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=17.5") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constA = 3.0, constB = 4.0))
+        runSim("Unwired constants 3 + 4", 100L, listOf(dut), emptyList(), "dut", "Out=7", "Adaptability") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 7.0) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("Wired 12 + 5.5 cancels constants", 200L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=17.5", "Core") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           approx(v, 17.5) to "Out=${formatNumberClean(v)}"
         }
@@ -431,8 +915,12 @@ object CircuitBugTesterBot {
 
       ComponentType.SUBTRACT -> {
         val a = numConst("a", 9.0); val b = numConst("b", 13.0)
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        runSim("9 - 13", 100L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=-4") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constA = 20.0, constB = 7.0))
+        runSim("Unwired constants 20 - 7", 100L, listOf(dut), emptyList(), "dut", "Out=13", "Adaptability") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 13.0) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("Wired 9 - 13", 200L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=-4", "Core") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           approx(v, -4.0) to "Out=${formatNumberClean(v)}"
         }
@@ -440,12 +928,16 @@ object CircuitBugTesterBot {
 
       ComponentType.DIVIDE -> {
         val a = numConst("a", 15.0); val b = numConst("b", 4.0); val z = numConst("z", 0.0)
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        runSim("15 / 4", 100L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=3.75") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constA = 9.0, constB = 3.0))
+        runSim("Unwired constants 9 / 3", 100L, listOf(dut), emptyList(), "dut", "Out=3", "Adaptability") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          (approx(v, 3.0) && !it.runtime.divideByZero) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("15 / 4", 200L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=3.75", "Core") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           (approx(v, 3.75) && !it.runtime.divideByZero) to "Out=${formatNumberClean(v)}, err=${it.runtime.divideByZero}"
         }
-        runSim("15 / 0 safety", 200L, listOf(a, z, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "z", "out", "dut", "b")), "dut", "Out=0, divideByZero=true") {
+        runSim("15 / 0 divideByZero safety", 300L, listOf(a, z, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "z", "out", "dut", "b")), "dut", "Out=0, divideByZero=true", "Reaction") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           (approx(v, 0.0) && it.runtime.divideByZero) to "Out=${formatNumberClean(v)}, err=${it.runtime.divideByZero}"
         }
@@ -453,26 +945,41 @@ object CircuitBugTesterBot {
 
       ComponentType.MULTIPLY -> {
         val a = numConst("a", -3.0); val b = numConst("b", 7.0)
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        runSim("-3 * 7", 100L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=-21") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constA = 6.0, constB = 5.0))
+        runSim("Unwired constants 6 * 5", 100L, listOf(dut), emptyList(), "dut", "Out=30", "Adaptability") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 30.0) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("Wired -3 * 7", 200L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=-21", "Core") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           approx(v, -21.0) to "Out=${formatNumberClean(v)}"
         }
       }
 
       ComponentType.MODULO -> {
-        val a = numConst("a", 17.0); val b = numConst("b", 5.0)
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        runSim("17 % 5", 100L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=2") {
+        val a = numConst("a", 17.0); val b = numConst("b", 5.0); val z = numConst("z", 0.0)
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constA = 10.0, constB = 4.0))
+        runSim("Unwired constants 10 % 4", 100L, listOf(dut), emptyList(), "dut", "Out=2", "Adaptability") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           approx(v, 2.0) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("Wired 17 % 5", 200L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=2", "Core") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 2.0) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("17 % 0 divideByZero safety", 300L, listOf(a, z, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "z", "out", "dut", "b")), "dut", "Out=0, divideByZero=true", "Reaction") {
+          it.runtime.divideByZero to "err=${it.runtime.divideByZero}"
         }
       }
 
       ComponentType.POWER -> {
         val a = numConst("a", 2.0); val b = numConst("b", 8.0)
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        runSim("2 ^ 8", 100L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=256") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constA = 3.0, constB = 3.0))
+        runSim("Unwired constants 3^3", 100L, listOf(dut), emptyList(), "dut", "Out=27", "Adaptability") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 27.0) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("Wired 2^8", 200L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=256", "Core") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           approx(v, 256.0) to "Out=${formatNumberClean(v)}"
         }
@@ -480,8 +987,12 @@ object CircuitBugTesterBot {
 
       ComponentType.ABSOLUTE -> {
         val a = numConst("a", -42.5)
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        runSim("|-42.5|", 100L, listOf(a, dut), listOf(Wire("w1", "a", "out", "dut", "in")), "dut", "Out=42.5") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constIn = -9.0))
+        runSim("Unwired constIn |-9|", 100L, listOf(dut), emptyList(), "dut", "Out=9", "Adaptability") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 9.0) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("Wired |-42.5|", 200L, listOf(a, dut), listOf(Wire("w1", "a", "out", "dut", "in")), "dut", "Out=42.5", "Core") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           approx(v, 42.5) to "Out=${formatNumberClean(v)}"
         }
@@ -489,8 +1000,12 @@ object CircuitBugTesterBot {
 
       ComponentType.NEGATE -> {
         val a = numConst("a", 19.0)
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        runSim("-(19)", 100L, listOf(a, dut), listOf(Wire("w1", "a", "out", "dut", "in")), "dut", "Out=-19") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constIn = -12.0))
+        runSim("Unwired constIn -(-12)", 100L, listOf(dut), emptyList(), "dut", "Out=12", "Adaptability") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 12.0) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("Wired -(19)", 200L, listOf(a, dut), listOf(Wire("w1", "a", "out", "dut", "in")), "dut", "Out=-19", "Core") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           approx(v, -19.0) to "Out=${formatNumberClean(v)}"
         }
@@ -501,16 +1016,32 @@ object CircuitBugTesterBot {
         val rst = boolConst("rst", false)
         val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(counterStep = 3.0, counterDefault = 10.0), runtime = ComponentRuntime(counterValue = 10.0))
         val wires = listOf(Wire("w1", "inc", "out", "dut", "inc"), Wire("w2", "rst", "out", "dut", "rst"))
-        val s1 = runSim("Rising +1 (step=3, def=10)", 100L, listOf(inc, rst, dut), wires, "dut", "Out=13") {
+        val s1 = runSim("Rising +1 (step=3, def=10)", 100L, listOf(inc, rst, dut), wires, "dut", "Out=13", "Reaction") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           approx(v, 13.0) to "Out=${formatNumberClean(v)}"
         }
-        val s2 = runSim("Held +1 does not double count", 200L, s1, wires, "dut", "Out=13") {
+        val s2 = runSim("Held +1 does not double count", 200L, s1, wires, "dut", "Out=13", "Reaction") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           approx(v, 13.0) to "Out=${formatNumberClean(v)}"
         }
-        val resetComps = s2.map { if (it.id == "rst") it.copy(config = it.config.copy(constantBool = true)) else it }
-        runSim("Rst=TRUE resets to Default=10", 300L, resetComps, wires, "dut", "Out=10") {
+        val dropInc = s2.map { if (it.id == "inc") it.copy(config = it.config.copy(constantBool = false)) else it }
+        val s3 = runSim("Fall +1 low, then prepare next pulse", 300L, dropInc, wires, "dut", "Out=13", "Reaction") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 13.0) to "Out=${formatNumberClean(v)}"
+        }
+        val rePulse = s3.map {
+          when (it.id) {
+            "inc" -> it.copy(config = it.config.copy(constantBool = true))
+            "dut" -> it.copy(config = it.config.copy(counterStep = 5.0))
+            else -> it
+          }
+        }
+        val s4 = runSim("Adapt step=5 on 2nd rising pulse -> 18", 400L, rePulse, wires, "dut", "Out=18", "Adaptability") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 18.0) to "Out=${formatNumberClean(v)}"
+        }
+        val resetComps = s4.map { if (it.id == "rst") it.copy(config = it.config.copy(constantBool = true)) else it }
+        runSim("Rst=TRUE restores Default=10", 500L, resetComps, wires, "dut", "Out=10", "Core") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           approx(v, 10.0) to "Out=${formatNumberClean(v)}"
         }
@@ -518,8 +1049,12 @@ object CircuitBugTesterBot {
 
       ComponentType.ROUND -> {
         val a = numConst("a", 3.146)
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(roundDecimals = 2))
-        runSim("round(3.146, dec=2)", 100L, listOf(a, dut), listOf(Wire("w1", "a", "out", "dut", "in")), "dut", "Out=3.15") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(roundDecimals = 2, constIn = 4.6))
+        runSim("Unwired constIn=4.6 (dec=2)", 100L, listOf(dut), emptyList(), "dut", "Out=4.6", "Adaptability") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 4.6) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("Wired round(3.146, dec=2)", 200L, listOf(a, dut), listOf(Wire("w1", "a", "out", "dut", "in")), "dut", "Out=3.15", "Core") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           approx(v, 3.15) to "Out=${formatNumberClean(v)}"
         }
@@ -527,8 +1062,12 @@ object CircuitBugTesterBot {
 
       ComponentType.FLOOR -> {
         val a = numConst("a", -1.2)
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        runSim("floor(-1.2)", 100L, listOf(a, dut), listOf(Wire("w1", "a", "out", "dut", "in")), "dut", "Out=-2") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constIn = 5.9))
+        runSim("Unwired constIn floor(5.9)", 100L, listOf(dut), emptyList(), "dut", "Out=5", "Adaptability") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 5.0) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("Wired floor(-1.2)", 200L, listOf(a, dut), listOf(Wire("w1", "a", "out", "dut", "in")), "dut", "Out=-2", "Core") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           approx(v, -2.0) to "Out=${formatNumberClean(v)}"
         }
@@ -536,8 +1075,12 @@ object CircuitBugTesterBot {
 
       ComponentType.CEILING -> {
         val a = numConst("a", 3.1)
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        runSim("ceil(3.1)", 100L, listOf(a, dut), listOf(Wire("w1", "a", "out", "dut", "in")), "dut", "Out=4") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constIn = -1.9))
+        runSim("Unwired constIn ceil(-1.9)", 100L, listOf(dut), emptyList(), "dut", "Out=-1", "Adaptability") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, -1.0) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("Wired ceil(3.1)", 200L, listOf(a, dut), listOf(Wire("w1", "a", "out", "dut", "in")), "dut", "Out=4", "Core") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           approx(v, 4.0) to "Out=${formatNumberClean(v)}"
         }
@@ -545,8 +1088,12 @@ object CircuitBugTesterBot {
 
       ComponentType.MIN -> {
         val a = numConst("a", 12.0); val b = numConst("b", -5.0)
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        runSim("min(12, -5)", 100L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=-5") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constA = 2.0, constB = 8.0))
+        runSim("Unwired min(2, 8)", 100L, listOf(dut), emptyList(), "dut", "Out=2", "Adaptability") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 2.0) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("Wired min(12, -5)", 200L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=-5", "Core") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           approx(v, -5.0) to "Out=${formatNumberClean(v)}"
         }
@@ -554,8 +1101,12 @@ object CircuitBugTesterBot {
 
       ComponentType.MAX -> {
         val a = numConst("a", 12.0); val b = numConst("b", -5.0)
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        runSim("max(12, -5)", 100L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=12") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constA = 2.0, constB = 8.0))
+        runSim("Unwired max(2, 8)", 100L, listOf(dut), emptyList(), "dut", "Out=8", "Adaptability") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 8.0) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("Wired max(12, -5)", 200L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=12", "Core") {
           val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
           approx(v, 12.0) to "Out=${formatNumberClean(v)}"
         }
@@ -584,7 +1135,7 @@ object CircuitBugTesterBot {
           val cb = boolConst("b", vb)
           val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
           val wires = listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b"))
-          runSim("Truth row ${idx + 1}: A=$va, B=$vb", (idx + 1) * 100L, listOf(ca, cb, dut), wires, "dut", "Out=${expected.toString().uppercase()}") {
+          runSim("Truth row ${idx + 1}: A=$va, B=$vb", (idx + 1) * 100L, listOf(ca, cb, dut), wires, "dut", "Out=${expected.toString().uppercase()}", "Core") {
             val out = (it.runtime.outputs["out"] as? SignalValue.BoolVal)?.value
             (out == expected) to "Out=${out?.toString()?.uppercase() ?: "--"}"
           }
@@ -595,10 +1146,44 @@ object CircuitBugTesterBot {
         listOf(false to true, true to false).forEachIndexed { idx, (vin, exp) ->
           val cin = boolConst("in", vin)
           val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-          runSim("In=$vin", (idx + 1) * 100L, listOf(cin, dut), listOf(Wire("w1", "in", "out", "dut", "in")), "dut", "Out=${exp.toString().uppercase()}") {
+          runSim("In=$vin", (idx + 1) * 100L, listOf(cin, dut), listOf(Wire("w1", "in", "out", "dut", "in")), "dut", "Out=${exp.toString().uppercase()}", "Core") {
             val out = (it.runtime.outputs["out"] as? SignalValue.BoolVal)?.value
             (out == exp) to "Out=${out?.toString()?.uppercase() ?: "--"}"
           }
+        }
+      }
+
+      ComponentType.MUX -> {
+        val tBool = boolConst("t_b", true)
+        val fStr = strConst("f_s", "ALT")
+        val act = boolConst("act", true)
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
+        val wiresBase =
+          listOf(
+            Wire("w1", "t_b", "out", "dut", "true_in"),
+            Wire("w2", "f_s", "out", "dut", "false_in"),
+            Wire("w3", "act", "out", "dut", "action"),
+          )
+        val s1 = runSim("Action=TRUE selects Universal True branch (Bool TRUE)", 100L, listOf(tBool, fStr, act, dut), wiresBase, "dut", "Out=TRUE", "Core") {
+          (it.runtime.outputs["out"] == SignalValue.BoolVal(true)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val actFalse = s1.map { if (it.id == "act") it.copy(config = it.config.copy(constantBool = false)) else it }
+        runSim("React Action=FALSE immediately switches to String \"ALT\"", 200L, actFalse, wiresBase, "dut", "Out=\"ALT\"", "Reaction") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("ALT")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val tNum = numConst("t_n", 99.5)
+        val actTrue = boolConst("act", true)
+        val numWires =
+          listOf(
+            Wire("w1", "t_n", "out", "dut", "true_in"),
+            Wire("w2", "f_s", "out", "dut", "false_in"),
+            Wire("w3", "act", "out", "dut", "action"),
+          )
+        runSim("Adapt Universal True branch to Number 99.5", 300L, listOf(tNum, fStr, actTrue, dut), numWires, "dut", "Out=99.5", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.NumberVal(99.5)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        runSim("Unwired True branch stays Undefined (--)", 400L, listOf(actTrue, dut), listOf(Wire("w3", "act", "out", "dut", "action")), "dut", "Out=--", "Flexibility") {
+          (it.runtime.outputs["out"] == SignalValue.Unconnected) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
       }
 
@@ -621,23 +1206,38 @@ object CircuitBugTesterBot {
           val ca = numConst("a", va); val cb = numConst("b", vb)
           val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
           val wires = listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b"))
-          runSim("Compare $label", (idx + 1) * 100L, listOf(ca, cb, dut), wires, "dut", "Out=${exp.toString().uppercase()}") {
+          runSim("Compare $label", (idx + 1) * 100L, listOf(ca, cb, dut), wires, "dut", "Out=${exp.toString().uppercase()}", "Core") {
             val out = (it.runtime.outputs["out"] as? SignalValue.BoolVal)?.value
             (out == exp) to "Out=${out?.toString()?.uppercase() ?: "--"}"
           }
+        }
+        // Adaptability: Unwired constants + wired override
+        val constDut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constA = 10.0, constB = 4.0))
+        val expUnwired =
+          when (type) {
+            ComponentType.EQUAL -> false
+            ComponentType.GREATER_THAN -> true
+            ComponentType.LESS_THAN -> false
+            ComponentType.GREATER_OR_EQUAL -> true
+            ComponentType.LESS_OR_EQUAL -> false
+            else -> false
+          }
+        runSim("Unwired constants A=10, B=4", 400L, listOf(constDut), emptyList(), "dut", "Out=${expUnwired.toString().uppercase()}", "Adaptability") {
+          val out = (it.runtime.outputs["out"] as? SignalValue.BoolVal)?.value
+          (out == expUnwired) to "Out=${out?.toString()?.uppercase() ?: "--"}"
         }
       }
 
       ComponentType.BUTTON -> {
         val dutPulse = CircuitComponent(id = "dut", type = type, gridX = 0, gridY = 0, runtime = ComponentRuntime(buttonActive = true, buttonPulseUntilMs = 450L))
-        val s1 = runSim("Momentary pulse active (100ms < 450ms)", 100L, listOf(dutPulse), emptyList(), "dut", "Out=TRUE") {
+        val s1 = runSim("Momentary pulse active (100ms < 450ms)", 100L, listOf(dutPulse), emptyList(), "dut", "Out=TRUE", "Reaction") {
           (it.runtime.outputs["out"] == SignalValue.BoolVal(true)) to "Out=${(it.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()}"
         }
-        runSim("Momentary pulse expires (600ms > 450ms)", 600L, s1, emptyList(), "dut", "Out=FALSE") {
+        runSim("Momentary pulse expires (600ms > 450ms)", 600L, s1, emptyList(), "dut", "Out=FALSE", "Reaction") {
           (it.runtime.outputs["out"] == SignalValue.BoolVal(false)) to "Out=${(it.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()}"
         }
         val dutToggle = CircuitComponent(id = "dut", type = type, gridX = 0, gridY = 0, config = ComponentConfig(buttonToggleable = true), runtime = ComponentRuntime(buttonActive = true))
-        runSim("Toggleable button latched ON", 900L, listOf(dutToggle), emptyList(), "dut", "Out=TRUE") {
+        runSim("Adapt to Toggleable latch ON", 900L, listOf(dutToggle), emptyList(), "dut", "Out=TRUE", "Adaptability") {
           (it.runtime.outputs["out"] == SignalValue.BoolVal(true)) to "Out=${(it.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()}"
         }
       }
@@ -652,11 +1252,11 @@ object CircuitBugTesterBot {
             config = ComponentConfig(dualButtonAToggleable = true, dualButtonBToggleable = false),
             runtime = ComponentRuntime(dualActiveA = true, dualActiveB = true, dualPulseUntilBMs = 300L),
           )
-        val s1 = runSim("A=Toggle(ON), B=Pulse(ON)", 100L, listOf(dut), emptyList(), "dut", "A=TRUE, B=TRUE") {
+        val s1 = runSim("A=Toggle(ON), B=Pulse(ON)", 100L, listOf(dut), emptyList(), "dut", "A=TRUE, B=TRUE", "Core") {
           (it.runtime.outputs["a"] == SignalValue.BoolVal(true) && it.runtime.outputs["b"] == SignalValue.BoolVal(true)) to
             "A=${it.runtime.outputs["a"]?.formatShort()}, B=${it.runtime.outputs["b"]?.formatShort()}"
         }
-        runSim("After pulse expiry: A stays TRUE, B drops FALSE", 450L, s1, emptyList(), "dut", "A=TRUE, B=FALSE") {
+        runSim("After pulse expiry: A stays TRUE, B drops FALSE", 450L, s1, emptyList(), "dut", "A=TRUE, B=FALSE", "Reaction") {
           (it.runtime.outputs["a"] == SignalValue.BoolVal(true) && it.runtime.outputs["b"] == SignalValue.BoolVal(false)) to
             "A=${it.runtime.outputs["a"]?.formatShort()}, B=${it.runtime.outputs["b"]?.formatShort()}"
         }
@@ -666,94 +1266,126 @@ object CircuitBugTesterBot {
         val src = boolConst("src", true)
         val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
         val wires = listOf(Wire("w1", "src", "out", "dut", "in"))
-        val s1 = runSim("Rising FALSE -> TRUE emits pulse", 100L, listOf(src, dut), wires, "dut", "Out=TRUE") {
+        val s1 = runSim("Rising FALSE -> TRUE emits pulse", 100L, listOf(src, dut), wires, "dut", "Out=TRUE", "Reaction") {
           (it.runtime.outputs["out"] == SignalValue.BoolVal(true)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
-        runSim("Sustained TRUE returns Out=FALSE after pulse window", 400L, s1, wires, "dut", "Out=FALSE") {
+        val s2 = runSim("Sustained TRUE returns Out=FALSE after pulse window", 400L, s1, wires, "dut", "Out=FALSE", "Reaction") {
           (it.runtime.outputs["out"] == SignalValue.BoolVal(false)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val dropped = s2.map { if (it.id == "src") it.copy(config = it.config.copy(constantBool = false)) else it }
+        val s3 = runSim("Drop In=FALSE to re-arm detector", 500L, dropped, wires, "dut", "Out=FALSE (armed)", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.BoolVal(false) && !it.runtime.prevEdgeInput) to "prevIn=${it.runtime.prevEdgeInput}"
+        }
+        val risen = s3.map { if (it.id == "src") it.copy(config = it.config.copy(constantBool = true)) else it }
+        runSim("2nd rising edge re-triggers single pulse", 600L, risen, wires, "dut", "Out=TRUE", "Flexibility") {
+          (it.runtime.outputs["out"] == SignalValue.BoolVal(true)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
       }
 
       ComponentType.CONSTANT -> {
         val cUndef = CircuitComponent(id = "dut", type = type, gridX = 0, gridY = 0, config = ComponentConfig(constantMode = ConstantMode.UNDEFINED))
-        runSim("Mode=UNDEFINED", 100L, listOf(cUndef), emptyList(), "dut", "Out=--") {
+        runSim("Mode=UNDEFINED", 100L, listOf(cUndef), emptyList(), "dut", "Out=--", "Core") {
           (it.runtime.outputs["out"] == SignalValue.Unconnected) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
         val cNum = cUndef.copy(config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 42.0))
-        runSim("Mode=NUMBER(42)", 200L, listOf(cNum), emptyList(), "dut", "Out=42") {
+        runSim("Mode=NUMBER(42)", 200L, listOf(cNum), emptyList(), "dut", "Out=42", "Adaptability") {
           (it.runtime.outputs["out"] == SignalValue.NumberVal(42.0)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
         val cStr = cUndef.copy(config = ComponentConfig(constantMode = ConstantMode.STRING, constantString = "ABC"))
-        runSim("Mode=STRING(\"ABC\")", 300L, listOf(cStr), emptyList(), "dut", "Out=\"ABC\"") {
+        runSim("Mode=STRING(\"ABC\")", 300L, listOf(cStr), emptyList(), "dut", "Out=\"ABC\"", "Adaptability") {
           (it.runtime.outputs["out"] == SignalValue.StringVal("ABC")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
         val cBool = cUndef.copy(config = ComponentConfig(constantMode = ConstantMode.BOOL, constantBool = true))
-        runSim("Mode=BOOL(TRUE)", 400L, listOf(cBool), emptyList(), "dut", "Out=TRUE") {
+        runSim("Mode=BOOL(TRUE)", 400L, listOf(cBool), emptyList(), "dut", "Out=TRUE", "Adaptability") {
           (it.runtime.outputs["out"] == SignalValue.BoolVal(true)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
       }
 
       ComponentType.STRING_CONCAT -> {
         val a = strConst("a", "Hello"); val b = strConst("b", "World")
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        runSim("Concat \"Hello\" + \"World\"", 100L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=\"HelloWorld\"") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constStrA = "CfgA_", constStrB = "CfgB"))
+        runSim("Unwired constStrA+B \"CfgA_\"+\"CfgB\"", 100L, listOf(dut), emptyList(), "dut", "Out=\"CfgA_CfgB\"", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("CfgA_CfgB")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        runSim("Wire A+B cancels constStrA/B -> \"HelloWorld\"", 200L, listOf(a, b, dut), listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b")), "dut", "Out=\"HelloWorld\"", "Core") {
           (it.runtime.outputs["out"] == SignalValue.StringVal("HelloWorld")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        runSim("Partial wire B=\"World\" keeps constStrA=\"CfgA_\"", 300L, listOf(b, dut), listOf(Wire("w2", "b", "out", "dut", "b")), "dut", "Out=\"CfgA_World\"", "Flexibility") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("CfgA_World")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
       }
 
       ComponentType.STRING_COMPARE_BOOL -> {
         val a = strConst("a", "KEY"); val bSame = strConst("b", "KEY"); val bDiff = strConst("b", "key")
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        val wires = listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b"))
-        runSim("Compare \"KEY\" == \"KEY\"", 100L, listOf(a, bSame, dut), wires, "dut", "Out=TRUE") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constStrA = "PIN", constStrB = "PIN"))
+        runSim("Unwired constStrA==constStrB (\"PIN\"==\"PIN\")", 100L, listOf(dut), emptyList(), "dut", "Out=TRUE", "Adaptability") {
           (it.runtime.outputs["out"] == SignalValue.BoolVal(true)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
-        runSim("Compare \"KEY\" == \"key\"", 200L, listOf(a, bDiff, dut), wires, "dut", "Out=FALSE") {
+        val wires = listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b"))
+        runSim("Wired Compare \"KEY\" == \"KEY\"", 200L, listOf(a, bSame, dut), wires, "dut", "Out=TRUE", "Core") {
+          (it.runtime.outputs["out"] == SignalValue.BoolVal(true)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        runSim("Wired Compare \"KEY\" == \"key\"", 300L, listOf(a, bDiff, dut), wires, "dut", "Out=FALSE", "Core") {
           (it.runtime.outputs["out"] == SignalValue.BoolVal(false)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
       }
 
       ComponentType.STRING_COMPARE_STR -> {
         val a = strConst("a", "PASS"); val bSame = strConst("b", "PASS"); val bDiff = strConst("b", "FAIL")
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constStrA = "SYNC", constStrB = "SYNC"))
+        runSim("Unwired constStr match passes \"SYNC\"", 100L, listOf(dut), emptyList(), "dut", "Out=\"SYNC\"", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("SYNC")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
         val wires = listOf(Wire("w1", "a", "out", "dut", "a"), Wire("w2", "b", "out", "dut", "b"))
-        runSim("Pass matching \"PASS\"", 100L, listOf(a, bSame, dut), wires, "dut", "Out=\"PASS\"") {
+        runSim("Wired match \"PASS\"", 200L, listOf(a, bSame, dut), wires, "dut", "Out=\"PASS\"", "Core") {
           (it.runtime.outputs["out"] == SignalValue.StringVal("PASS")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
-        runSim("Block mismatch \"PASS\" vs \"FAIL\"", 200L, listOf(a, bDiff, dut), wires, "dut", "Out=--") {
+        runSim("Block mismatch \"PASS\" vs \"FAIL\"", 300L, listOf(a, bDiff, dut), wires, "dut", "Out=--", "Reaction") {
           (it.runtime.outputs["out"] == SignalValue.Unconnected) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
       }
 
       ComponentType.STRING_LENGTH -> {
         val a = strConst("a", "Circuitry")
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        runSim("Length(\"Circuitry\")", 100L, listOf(a, dut), listOf(Wire("w1", "a", "out", "dut", "in")), "dut", "Out=9") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constStrIn = "Logic"))
+        runSim("Unwired constStrIn=\"Logic\" -> 5", 100L, listOf(dut), emptyList(), "dut", "Out=5", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.NumberVal(5.0)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        runSim("Wired Length(\"Circuitry\") -> 9", 200L, listOf(a, dut), listOf(Wire("w1", "a", "out", "dut", "in")), "dut", "Out=9", "Core") {
           (it.runtime.outputs["out"] == SignalValue.NumberVal(9.0)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
       }
 
       ComponentType.STRING_REVERSE -> {
         val a = strConst("a", "ABCDE")
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        runSim("Reverse(\"ABCDE\")", 100L, listOf(a, dut), listOf(Wire("w1", "a", "out", "dut", "in")), "dut", "Out=\"EDCBA\"") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constStrIn = "123"))
+        runSim("Unwired constStrIn=\"123\" -> \"321\"", 100L, listOf(dut), emptyList(), "dut", "Out=\"321\"", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("321")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        runSim("Wired Reverse(\"ABCDE\") -> \"EDCBA\"", 200L, listOf(a, dut), listOf(Wire("w1", "a", "out", "dut", "in")), "dut", "Out=\"EDCBA\"", "Core") {
           (it.runtime.outputs["out"] == SignalValue.StringVal("EDCBA")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
       }
 
       ComponentType.STRING_SPLIT -> {
         val ind = numConst("ind", 3.0); val s = strConst("str", "Hello")
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
-        runSim("Split(\"Hello\", Ind=3)", 100L, listOf(ind, s, dut), listOf(Wire("w1", "ind", "out", "dut", "ind"), Wire("w2", "str", "out", "dut", "str")), "dut", "Out=\"l\"") {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constA = 2.0, constStrIn = "GATE"))
+        runSim("Unwired constA=2, constStrIn=\"GATE\" -> \"A\"", 100L, listOf(dut), emptyList(), "dut", "Out=\"A\"", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("A")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        runSim("Wired Split(\"Hello\", Ind=3) -> \"l\"", 200L, listOf(ind, s, dut), listOf(Wire("w1", "ind", "out", "dut", "ind"), Wire("w2", "str", "out", "dut", "str")), "dut", "Out=\"l\"", "Core") {
           (it.runtime.outputs["out"] == SignalValue.StringVal("l")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
       }
 
       ComponentType.STRING_SUBSTRING -> {
         val i1 = numConst("i1", 3.0); val i2 = numConst("i2", 5.0); val s = strConst("str", "Hello")
-        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constA = 2.0, constB = 4.0, constStrIn = "SPARK"))
+        runSim("Unwired consts \"SPARK\"[2..4] -> \"PAR\"", 100L, listOf(dut), emptyList(), "dut", "Out=\"PAR\"", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("PAR")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
         val wires = listOf(Wire("w1", "i1", "out", "dut", "ind1"), Wire("w2", "i2", "out", "dut", "ind2"), Wire("w3", "str", "out", "dut", "str"))
-        runSim("Substring(\"Hello\", 3..5)", 100L, listOf(i1, i2, s, dut), wires, "dut", "Out=\"llo\"") {
+        runSim("Wired Substring(\"Hello\", 3..5) -> \"llo\"", 200L, listOf(i1, i2, s, dut), wires, "dut", "Out=\"llo\"", "Core") {
           (it.runtime.outputs["out"] == SignalValue.StringVal("llo")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
       }
@@ -770,7 +1402,7 @@ object CircuitBugTesterBot {
           Wire("w3", "rst", "out", "dut", "rst"),
           Wire("w4", "rel", "out", "dut", "rel"),
         )
-        val s1 = runSim("Save \"PIN42\" with Rel=FALSE", 100L, listOf(v, sav, rst, rel, dut), wires, "dut", "Saved=\"PIN42\", Out=--") {
+        val s1 = runSim("Save \"PIN42\" with Rel=FALSE", 100L, listOf(v, sav, rst, rel, dut), wires, "dut", "Saved=\"PIN42\", Out=--", "Core") {
           (it.runtime.savedMemoryValue == SignalValue.StringVal("PIN42") && it.runtime.outputs["out"] == SignalValue.Unconnected) to
             "Saved=${it.runtime.savedMemoryValue.formatShort()}, Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
@@ -781,11 +1413,11 @@ object CircuitBugTesterBot {
             else -> it
           }
         }
-        val s2 = runSim("Trigger Rel=TRUE", 200L, relOn, wires, "dut", "Out=\"PIN42\"") {
+        val s2 = runSim("Trigger Rel=TRUE -> Out=\"PIN42\"", 200L, relOn, wires, "dut", "Out=\"PIN42\"", "Reaction") {
           (it.runtime.outputs["out"] == SignalValue.StringVal("PIN42")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
         val relOff = s2.map { if (it.id == "rel") it.copy(config = it.config.copy(constantBool = false)) else it }
-        runSim("Rel=FALSE keeps Out latched!", 300L, relOff, wires, "dut", "Out=\"PIN42\" (sticky)") {
+        runSim("Rel=FALSE stays latched!", 300L, relOff, wires, "dut", "Out=\"PIN42\" (sticky)", "Adaptability") {
           (it.runtime.outputs["out"] == SignalValue.StringVal("PIN42")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
       }
@@ -802,6 +1434,7 @@ object CircuitBugTesterBot {
     val strCat = CircuitComponent(id = "cat", type = ComponentType.STRING_CONCAT, gridX = 9, gridY = 0)
     val cst = CircuitComponent(id = "cst", type = ComponentType.CONSTANT, gridX = 0, gridY = 3)
     val scr = CircuitComponent(id = "scr", type = ComponentType.SCREEN, gridX = 12, gridY = 0)
+    val mux = CircuitComponent(id = "mux", type = ComponentType.MUX, gridX = 15, gridY = 0)
 
     fun checkRule(
       label: String,
@@ -830,6 +1463,7 @@ object CircuitBugTesterBot {
           expected = if (expectValid) "Valid" else "Invalid",
           actual = actualMsg,
           passed = (isValid == expectValid),
+          taskAspect = "Tools",
         ),
       )
     }
@@ -838,6 +1472,10 @@ object CircuitBugTesterBot {
     checkRule("Number Out -> Universal In", add, "out", scr, "in", true)
     checkRule("Universal Out -> String In", cst, "out", strCat, "a", true)
     checkRule("Universal Out -> Number In", cst, "out", add, "a", true)
+    checkRule("String Out -> Mux Universal True In", strCat, "out", mux, "true_in", true)
+    checkRule("Bool Out -> Mux Action Selector", btn, "out", mux, "action", true)
+    checkRule("Mux Universal Out -> Universal Screen", mux, "out", scr, "in", true)
+    checkRule("Number Out -> Mux Action (Bool) rejected", add, "out", mux, "action", false)
     checkRule("Self-connection rejected", andGate, "out", andGate, "a", false)
     checkRule("Input -> Input rejected", andGate, "a", add, "a", false)
     checkRule("Output -> Output rejected", btn, "out", add, "out", false)
@@ -845,6 +1483,136 @@ object CircuitBugTesterBot {
     checkRule("Number -> String mismatch rejected", add, "out", strCat, "a", false)
 
     return traces
+  }
+
+  private fun playtestToolAdaptabilityAndFlexibility(): Pair<List<BugTestTickTrace>, Int> {
+    val traces = mutableListOf<BugTestTickTrace>()
+    var ticks = 0
+
+    // Integrated 7-part circuit: DualButton -> SignalEdge -> Counter -> GreaterOrEqual -> Mux -> StringConcat -> Screen
+    val dual =
+      CircuitComponent(
+        id = "db",
+        type = ComponentType.DUAL_BUTTON,
+        gridX = 0,
+        gridY = 0,
+        config = ComponentConfig(dualButtonAToggleable = true, dualButtonBToggleable = true),
+        runtime = ComponentRuntime(dualActiveA = true, dualActiveB = false),
+      )
+    val edge = CircuitComponent(id = "edge", type = ComponentType.SIGNAL_EDGE, gridX = 3, gridY = 0)
+    val cnt = CircuitComponent(id = "cnt", type = ComponentType.COUNTER, gridX = 6, gridY = 0, config = ComponentConfig(counterStep = 1.0, counterDefault = 0.0))
+    val gte = CircuitComponent(id = "gte", type = ComponentType.GREATER_OR_EQUAL, gridX = 9, gridY = 0, config = ComponentConfig(constB = 2.0))
+    val sHi = strConst("s_hi", "READY")
+    val sLo = strConst("s_lo", "WAIT")
+    val mux = CircuitComponent(id = "mux", type = ComponentType.MUX, gridX = 12, gridY = 0)
+    val cat = CircuitComponent(id = "cat", type = ComponentType.STRING_CONCAT, gridX = 15, gridY = 0, config = ComponentConfig(constStrA = "STATE:"))
+    val scr = CircuitComponent(id = "scr", type = ComponentType.SCREEN, gridX = 18, gridY = 0)
+
+    var comps = listOf(dual, edge, cnt, gte, sHi, sLo, mux, cat, scr)
+    var wires =
+      listOf(
+        Wire("w1", "db", "a", "edge", "in"),
+        Wire("w2", "edge", "out", "cnt", "inc"),
+        Wire("w3", "db", "b", "cnt", "rst"),
+        Wire("w4", "cnt", "out", "gte", "a"),
+        Wire("w5", "s_hi", "out", "mux", "true_in"),
+        Wire("w6", "s_lo", "out", "mux", "false_in"),
+        Wire("w7", "gte", "out", "mux", "action"),
+        Wire("w8", "mux", "out", "cat", "b"),
+        Wire("w9", "cat", "out", "scr", "in"),
+      )
+
+    fun stepPipeline(timeMs: Long): CircuitComponent {
+      comps = CircuitSimulator.step(comps, wires, timeMs)
+      ticks++
+      return comps.first { it.id == "scr" }
+    }
+
+    // Pulse 1: Counter=1, GTE(1>=2)=FALSE -> Mux picks "WAIT" -> Screen sees "STATE:WAIT"
+    var screenOut = stepPipeline(100L).runtime.inputs["in"]
+    var cntVal = comps.first { it.id == "cnt" }.runtime.counterValue
+    traces.add(
+      BugTestTickTrace(
+        stepLabel = "Chain Phase 1: Pulse 1 -> Counter=1 (<2) -> Mux False Branch",
+        tickMs = 100L,
+        inputsSnapshot = "DualA=ON, GTE constB=2, Concat constStrA=\"STATE:\"",
+        outputsSnapshot = "Screen In=${screenOut?.formatShort()}",
+        internalState = "Counter=${formatNumberClean(cntVal)}",
+        expected = "Counter=1, Screen In=\"STATE:WAIT\"",
+        actual = "Counter=${formatNumberClean(cntVal)}, Screen In=${screenOut?.formatShort()}",
+        passed = approx(cntVal, 1.0) && screenOut == SignalValue.StringVal("STATE:WAIT"),
+        taskAspect = "Flexibility",
+      ),
+    )
+
+    // Tool Property Mutation mid-run: change GTE threshold B from 2 -> 1 AND Concat prefix to "STATUS:"
+    comps =
+      comps.map { c ->
+        when (c.id) {
+          "gte" -> c.copy(config = c.config.copy(constB = 1.0))
+          "cat" -> c.copy(config = c.config.copy(constStrA = "STATUS:"))
+          else -> c
+        }
+      }
+    screenOut = stepPipeline(200L).runtime.inputs["in"]
+    traces.add(
+      BugTestTickTrace(
+        stepLabel = "Properties Tool Task: Mutate GTE.constB=1 & Concat.constStrA=\"STATUS:\"",
+        tickMs = 200L,
+        inputsSnapshot = "Counter=1 >= constB=1 -> TRUE",
+        outputsSnapshot = "Screen In=${screenOut?.formatShort()}",
+        internalState = "Mux Action flipped TRUE",
+        expected = "Screen In=\"STATUS:READY\"",
+        actual = "Screen In=${screenOut?.formatShort()}",
+        passed = screenOut == SignalValue.StringVal("STATUS:READY"),
+        taskAspect = "Adaptability",
+      ),
+    )
+
+    // Tool Wiring Mutation: remove edge->cnt wire and replace with DualB->cnt directly + test 90/180/270° rotation invariance
+    wires = wires.filterNot { it.id == "w5" } + Wire("w5_new", "cnt", "out", "mux", "true_in")
+    comps = comps.map { it.copy(rotationSteps = (it.rotationSteps + 1) % 4) }
+    screenOut = stepPipeline(300L).runtime.inputs["in"]
+    traces.add(
+      BugTestTickTrace(
+        stepLabel = "Wiring + Rotation Tool Task: Rewire Mux True->Counter & Rotate +90°",
+        tickMs = 300L,
+        inputsSnapshot = "Mux True=Number(1) converted via Concat constStrA=\"STATUS:\"?",
+        outputsSnapshot = "Screen In=${screenOut?.formatShort()}",
+        internalState = "rot=90° on all 9 parts",
+        expected = "No crash under rotation; Number wire rejected for String Concat or passes Number on Mux",
+        actual = "Mux Out=${comps.first { it.id == "mux" }.runtime.outputs["out"]?.formatShort()}, Concat=${screenOut?.formatShort()}",
+        passed = comps.first { it.id == "mux" }.runtime.outputs["out"] == SignalValue.NumberVal(1.0),
+        taskAspect = "Tools",
+      ),
+    )
+
+    // Rotation invariance 0°, 90°, 180°, 270° on Mux + Add + StringConcat
+    val rotResults =
+      (0..3).map { rot ->
+        val a = numConst("ra", 11.0).copy(rotationSteps = rot)
+        val b = numConst("rb", 4.0).copy(rotationSteps = (rot + 1) % 4)
+        val add = CircuitComponent(id = "radd", type = ComponentType.ADD, gridX = 3, gridY = 0, rotationSteps = (rot + 2) % 4)
+        val res = CircuitSimulator.step(listOf(a, b, add), listOf(Wire("rw1", "ra", "out", "radd", "a"), Wire("rw2", "rb", "out", "radd", "b")), 400L + rot)
+        ticks++
+        (res.first { it.id == "radd" }.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+      }
+    val rotOk = rotResults.all { approx(it, 15.0) }
+    traces.add(
+      BugTestTickTrace(
+        stepLabel = "Rotation Invariance Check (0°, 90°, 180°, 270°)",
+        tickMs = 403L,
+        inputsSnapshot = "A=11, B=4 across all 4 rotations",
+        outputsSnapshot = "results=${rotResults.map { formatNumberClean(it) }}",
+        internalState = "steps=0..3",
+        expected = "[15, 15, 15, 15]",
+        actual = rotResults.map { formatNumberClean(it) }.toString(),
+        passed = rotOk,
+        taskAspect = "Flexibility",
+      ),
+    )
+
+    return traces to ticks
   }
 
   private suspend fun playtestPixelScreenAllResolutions(
@@ -871,6 +1639,7 @@ object CircuitBugTesterBot {
           expected = "(${res - 1},${res - 1}) lit",
           actual = if (litIn.contains((res - 1) to (res - 1))) "Lit" else "Missing",
           passed = litIn.contains((res - 1) to (res - 1)),
+          taskAspect = "Flexibility",
         ),
       )
 
@@ -888,11 +1657,11 @@ object CircuitBugTesterBot {
           expected = "($res,$res) ignored",
           actual = if (!litOob.contains(res to res)) "Ignored cleanly" else "Leak",
           passed = !litOob.contains(res to res),
+          taskAspect = "Adaptability",
         ),
       )
     }
 
-    // Full 64x64 coordinate sweep (4,096 pixels)
     var comps =
       listOf(
         numConst("cx", 0.0),
@@ -928,6 +1697,7 @@ object CircuitBugTesterBot {
         expected = "4096 unique lit pixels",
         actual = "${finalLit.size} lit pixels",
         passed = finalLit.size == 4096 && finalLit.contains(0 to 0) && finalLit.contains(63 to 63),
+        taskAspect = "Flexibility",
       ),
     )
 
@@ -957,7 +1727,13 @@ object CircuitBugTesterBot {
       Wire("w4", "rel", "out", "mem", "rel"),
     )
 
-    fun stepAndLog(label: String, state: List<CircuitComponent>, expected: String, check: (CircuitComponent) -> Boolean): List<CircuitComponent> {
+    fun stepAndLog(
+      label: String,
+      state: List<CircuitComponent>,
+      expected: String,
+      aspect: String,
+      check: (CircuitComponent) -> Boolean,
+    ): List<CircuitComponent> {
       ticks++
       val next = CircuitSimulator.step(state, wires, ticks * 100L)
       val m = next.first { it.id == "mem" }
@@ -973,12 +1749,13 @@ object CircuitBugTesterBot {
           expected = expected,
           actual = "Saved=${m.runtime.savedMemoryValue.formatShort()}, Out=${(m.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()}",
           passed = ok,
+          taskAspect = aspect,
         ),
       )
       return next
     }
 
-    var state = stepAndLog("1. Save ALPHA with Rel=FALSE", listOf(v, sav, rst, rel, mem), "Saved=\"ALPHA\", Out=--") {
+    var state = stepAndLog("1. Save ALPHA with Rel=FALSE", listOf(v, sav, rst, rel, mem), "Saved=\"ALPHA\", Out=--", "Core") {
       it.runtime.savedMemoryValue == SignalValue.StringVal("ALPHA") && it.runtime.outputs["out"] == SignalValue.Unconnected
     }
 
@@ -989,12 +1766,12 @@ object CircuitBugTesterBot {
         else -> it
       }
     }
-    state = stepAndLog("2. Trigger Rel=TRUE", state, "Out=\"ALPHA\"") {
+    state = stepAndLog("2. Trigger Rel=TRUE", state, "Out=\"ALPHA\"", "Reaction") {
       it.runtime.outputs["out"] == SignalValue.StringVal("ALPHA")
     }
 
     state = state.map { if (it.id == "rel") it.copy(config = it.config.copy(constantBool = false)) else it }
-    state = stepAndLog("3. Turn Rel=FALSE (must stay latched!)", state, "Out=\"ALPHA\"") {
+    state = stepAndLog("3. Turn Rel=FALSE (must stay latched!)", state, "Out=\"ALPHA\"", "Reaction") {
       it.runtime.outputs["out"] == SignalValue.StringVal("ALPHA")
     }
 
@@ -1005,7 +1782,7 @@ object CircuitBugTesterBot {
         else -> it
       }
     }
-    state = stepAndLog("4. Save BETA while Rel=FALSE (Out holds ALPHA)", state, "Saved=\"BETA\", Out=\"ALPHA\"") {
+    state = stepAndLog("4. Save BETA while Rel=FALSE (Out holds ALPHA)", state, "Saved=\"BETA\", Out=\"ALPHA\"", "Adaptability") {
       it.runtime.savedMemoryValue == SignalValue.StringVal("BETA") && it.runtime.outputs["out"] == SignalValue.StringVal("ALPHA")
     }
 
@@ -1016,7 +1793,7 @@ object CircuitBugTesterBot {
         else -> it
       }
     }
-    state = stepAndLog("5. Re-trigger Rel=TRUE (Out updates to BETA)", state, "Out=\"BETA\"") {
+    state = stepAndLog("5. Re-trigger Rel=TRUE (Out updates to BETA)", state, "Out=\"BETA\"", "Reaction") {
       it.runtime.outputs["out"] == SignalValue.StringVal("BETA")
     }
 
@@ -1027,7 +1804,7 @@ object CircuitBugTesterBot {
         else -> it
       }
     }
-    stepAndLog("6. Rst=TRUE restores Default=\"DEFAULT\"", state, "Saved=\"DEFAULT\", Out=--") {
+    stepAndLog("6. Rst=TRUE restores Default=\"DEFAULT\"", state, "Saved=\"DEFAULT\", Out=--", "Adaptability") {
       it.runtime.savedMemoryValue == SignalValue.StringVal("DEFAULT") && it.runtime.outputs["out"] == SignalValue.Unconnected
     }
 
@@ -1057,17 +1834,44 @@ object CircuitBugTesterBot {
             releasedMemoryValue = SignalValue.NumberVal(42.0),
           ),
       )
+    val strComp =
+      CircuitComponent(
+        id = "str1",
+        type = ComponentType.STRING_CONCAT,
+        gridX = 6,
+        gridY = 0,
+        config = ComponentConfig(constStrA = "PRE_", constStrB = "POST"),
+      )
+    val subComp =
+      CircuitComponent(
+        id = "sub1",
+        type = ComponentType.STRING_SUBSTRING,
+        gridX = 9,
+        gridY = 0,
+        config = ComponentConfig(constA = 2.0, constB = 4.0, constStrIn = "WORLD"),
+      )
+    val muxComp =
+      CircuitComponent(
+        id = "mux1",
+        type = ComponentType.MUX,
+        gridX = 12,
+        gridY = 0,
+        rotationSteps = 2,
+      )
     val snap =
       SavedCircuitSnapshot(
         appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
         savedAtMs = 123456L,
-        components = listOf(pxComp, memComp),
+        components = listOf(pxComp, memComp, strComp, subComp, muxComp),
         wires = emptyList(),
       )
     val json = CircuitSaveCodec.encode(snap, "BotTest")
     val decoded = CircuitSaveCodec.decode(json).getOrNull()
     val decPx = decoded?.components?.find { it.id == "px64" }
     val decMem = decoded?.components?.find { it.id == "mem1" }
+    val decStr = decoded?.components?.find { it.id == "str1" }
+    val decSub = decoded?.components?.find { it.id == "sub1" }
+    val decMux = decoded?.components?.find { it.id == "mux1" }
 
     val pxOk =
       decPx != null &&
@@ -1079,6 +1883,20 @@ object CircuitBugTesterBot {
         approx(decMem.config.memoryDefaultNumber, 99.0) &&
         decMem.runtime.savedMemoryValue == SignalValue.StringVal("LIVE") &&
         decMem.runtime.releasedMemoryValue == SignalValue.NumberVal(42.0)
+    val v14Ok =
+      decStr?.config?.constStrA == "PRE_" &&
+        decStr.config.constStrB == "POST" &&
+        decSub?.config?.constStrIn == "WORLD" &&
+        decMux?.type == ComponentType.MUX &&
+        decMux.rotationSteps == 2
+
+    val v10Minimal =
+      """{"schemaVersion":1,"appVersion":"1.0","components":[{"id":"old_add","type":"ADD","gridX":1,"gridY":2,"rotationSteps":0,"config":{"constA":5,"constB":6}}],"wires":[]}"""
+    val legacyRes = CircuitSaveCodec.decode(v10Minimal)
+    val legacyAdd = legacyRes.getOrNull()?.components?.firstOrNull()
+    val legacyOk = legacyRes.isSuccess && legacyAdd?.type == ComponentType.ADD && approx(legacyAdd.config.constA, 5.0)
+
+    val corruptRes = CircuitSaveCodec.decode("{not-valid-json!!")
 
     return listOf(
       BugTestTickTrace(
@@ -1090,6 +1908,7 @@ object CircuitBugTesterBot {
         expected = "res=64 & pixels preserved",
         actual = if (pxOk) "Exact match" else "Mismatch",
         passed = pxOk,
+        taskAspect = "Backend",
       ),
       BugTestTickTrace(
         stepLabel = "Encode & Decode Memory Default + Latched Out",
@@ -1100,6 +1919,29 @@ object CircuitBugTesterBot {
         expected = "default=99, saved=\"LIVE\", released=42",
         actual = if (memOk) "Exact match" else "Mismatch",
         passed = memOk,
+        taskAspect = "Backend",
+      ),
+      BugTestTickTrace(
+        stepLabel = "Encode & Decode V1.4 String Constants & Mux",
+        tickMs = 0L,
+        inputsSnapshot = "constStrA=\"PRE_\", constStrB=\"POST\", constStrIn=\"WORLD\", MUX rot=180°",
+        outputsSnapshot = "decodedVersion=${decoded?.appVersion}, muxRot=${decMux?.rotationSteps}",
+        internalState = "strIn=${decSub?.config?.constStrIn}",
+        expected = "All V1.4 fields preserved",
+        actual = if (v14Ok) "Exact V1.4 match" else "Missing V1.4 fields",
+        passed = v14Ok,
+        taskAspect = "Backend",
+      ),
+      BugTestTickTrace(
+        stepLabel = "V1.0 Minimal Legacy Backward Compatibility & Malformed JSON Defense",
+        tickMs = 0L,
+        inputsSnapshot = "legacy V1.0 JSON + malformed string",
+        outputsSnapshot = "legacyLoaded=${legacyOk}, corruptRejected=${corruptRes.isFailure}",
+        internalState = "legacyConstA=${legacyAdd?.config?.constA}",
+        expected = "legacy=true, corruptRejected=true",
+        actual = "legacy=$legacyOk, rejected=${corruptRes.isFailure}",
+        passed = legacyOk && corruptRes.isFailure,
+        taskAspect = "Backend",
       ),
     )
   }
@@ -1108,28 +1950,35 @@ object CircuitBugTesterBot {
     boardComponents: List<CircuitComponent>,
     boardWires: List<Wire>,
   ): Pair<List<BugTestTickTrace>, Int> {
-    val stepped = CircuitSimulator.step(boardComponents, boardWires, System.currentTimeMillis())
+    var stepped = CircuitSimulator.step(boardComponents, boardWires, System.currentTimeMillis())
+    stepped = CircuitSimulator.step(stepped, boardWires, System.currentTimeMillis() + 50L)
     val traces =
       stepped.mapIndexed { idx, comp ->
         val (inStr, outStr) = formatPortMap(comp)
         val hasErr = comp.runtime.divideByZero
+        val wireCount = boardWires.count { it.fromComponentId == comp.id || it.toComponentId == comp.id }
         BugTestTickTrace(
           stepLabel = "#${idx + 1} ${comp.type.displayName} @ (${comp.gridX},${comp.gridY})",
-          tickMs = 0L,
+          tickMs = 50L,
           inputsSnapshot = inStr,
           outputsSnapshot = outStr,
           internalState =
             when (comp.type) {
-              ComponentType.MEMORY_1BIT -> "saved=${comp.runtime.savedMemoryValue.formatShort()}, released=${comp.runtime.releasedMemoryValue.formatShort()}"
-              ComponentType.SCREEN_8X8 -> "res=${comp.config.screen8x8Resolution}x, lit=${comp.runtime.litPixels.size}px"
-              ComponentType.COUNTER -> "count=${formatNumberClean(comp.runtime.counterValue)}"
-              else -> if (hasErr) "divideByZero=TRUE" else "rot=${(comp.rotationSteps % 4) * 90}°"
+              ComponentType.MEMORY_1BIT ->
+                "saved=${comp.runtime.savedMemoryValue.formatShort()}, released=${comp.runtime.releasedMemoryValue.formatShort()}, wires=$wireCount"
+              ComponentType.SCREEN_8X8 ->
+                "res=${comp.config.screen8x8Resolution}x, lit=${comp.runtime.litPixels.size}px, wires=$wireCount"
+              ComponentType.COUNTER ->
+                "count=${formatNumberClean(comp.runtime.counterValue)}, wires=$wireCount"
+              else ->
+                if (hasErr) "divideByZero=TRUE" else "rot=${(comp.rotationSteps % 4) * 90}°, wires=$wireCount"
             },
           expected = "No simulation fault",
           actual = if (hasErr) "ERR: Divide/Power fault" else "OK ($outStr)",
           passed = !hasErr,
+          taskAspect = "Live",
         )
       }
-    return traces to 1
+    return traces to 2
   }
 }

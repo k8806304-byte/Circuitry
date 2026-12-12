@@ -750,33 +750,95 @@ class CircuitSimulatorTest {
   }
 
   @Test
-  fun `bug tester bot verifies all 39 components and subsystems cleanly`() = runTest {
-    val progressUpdates = mutableListOf<Int>()
-    val report =
-      CircuitBugTesterBot.runFullPlaytest(
-        boardComponents =
-          listOf(
-            CircuitComponent(
-              id = "board_const",
-              type = ComponentType.CONSTANT,
-              gridX = 0,
-              gridY = 0,
-              config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 21.0),
-            ),
-            CircuitComponent(id = "board_scr", type = ComponentType.SCREEN, gridX = 3, gridY = 0),
-          ),
-        boardWires = listOf(Wire("bw1", "board_const", "out", "board_scr", "in")),
-        stepDelayMs = 0L,
-      ) { progress ->
-        progressUpdates.add(progress.completedTests)
-      }
+  fun `mux routes Universal True or False input dynamically based on Bool Action`() {
+    val tBool = CircuitComponent(id = "tb", type = ComponentType.CONSTANT, gridX = 0, gridY = 0, config = ComponentConfig(constantMode = ConstantMode.BOOL, constantBool = true))
+    val fStr = CircuitComponent(id = "fs", type = ComponentType.CONSTANT, gridX = 0, gridY = 3, config = ComponentConfig(constantMode = ConstantMode.STRING, constantString = "ALT"))
+    val act = CircuitComponent(id = "act", type = ComponentType.CONSTANT, gridX = 0, gridY = 6, config = ComponentConfig(constantMode = ConstantMode.BOOL, constantBool = true))
+    val mux = CircuitComponent(id = "mux", type = ComponentType.MUX, gridX = 3, gridY = 0)
 
-    assertTrue("Expected all bug tester suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
-    assertEquals(0, report.failedCount)
-    assertTrue(report.entries.size >= ComponentType.entries.size + 4)
-    assertTrue(progressUpdates.isNotEmpty())
-    val logText = report.toDetailedTextLog()
-    assertTrue(logText.contains("CIRCUITRY V1.3 BUG TESTER PLAYTEST LOG"))
-    assertTrue(logText.contains("Full 64x64 Matrix Sweep"))
+    val wires =
+      listOf(
+        Wire("w1", "tb", "out", "mux", "true_in"),
+        Wire("w2", "fs", "out", "mux", "false_in"),
+        Wire("w3", "act", "out", "mux", "action"),
+      )
+
+    var res = CircuitSimulator.step(listOf(tBool, fStr, act, mux), wires, 100L).associateBy { it.id }
+    assertEquals(SignalValue.BoolVal(true), res["mux"]!!.runtime.outputs["out"])
+
+    // Flip Action to FALSE -> routes String "ALT"
+    val actFalse = listOf(tBool, fStr, act.copy(config = act.config.copy(constantBool = false)), mux)
+    res = CircuitSimulator.step(actFalse, wires, 200L).associateBy { it.id }
+    assertEquals(SignalValue.StringVal("ALT"), res["mux"]!!.runtime.outputs["out"])
+
+    // Switch True branch to Number 42 and Action=TRUE -> routes Number 42
+    val tNum = CircuitComponent(id = "tb", type = ComponentType.CONSTANT, gridX = 0, gridY = 0, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 42.0))
+    res = CircuitSimulator.step(listOf(tNum, fStr, act, mux), wires, 300L).associateBy { it.id }
+    assertEquals(SignalValue.NumberVal(42.0), res["mux"]!!.runtime.outputs["out"])
+  }
+
+  @Test
+  fun `string components apply configurable constants when unwired and cancel when wired`() {
+    val concat = CircuitComponent(id = "cat", type = ComponentType.STRING_CONCAT, gridX = 0, gridY = 0, config = ComponentConfig(constStrA = "PRE_", constStrB = "SUF"))
+    val cmpB = CircuitComponent(id = "cb", type = ComponentType.STRING_COMPARE_BOOL, gridX = 0, gridY = 3, config = ComponentConfig(constStrA = "KEY", constStrB = "KEY"))
+    val len = CircuitComponent(id = "len", type = ComponentType.STRING_LENGTH, gridX = 0, gridY = 6, config = ComponentConfig(constStrIn = "Logic"))
+    val rev = CircuitComponent(id = "rev", type = ComponentType.STRING_REVERSE, gridX = 0, gridY = 9, config = ComponentConfig(constStrIn = "ABC"))
+    val spl = CircuitComponent(id = "spl", type = ComponentType.STRING_SPLIT, gridX = 0, gridY = 12, config = ComponentConfig(constA = 2.0, constStrIn = "GATE"))
+    val sub = CircuitComponent(id = "sub", type = ComponentType.STRING_SUBSTRING, gridX = 0, gridY = 15, config = ComponentConfig(constA = 2.0, constB = 4.0, constStrIn = "SPARK"))
+
+    // Unwired: all evaluate from internal constants
+    var res = CircuitSimulator.step(listOf(concat, cmpB, len, rev, spl, sub), emptyList(), 100L).associateBy { it.id }
+    assertEquals(SignalValue.StringVal("PRE_SUF"), res["cat"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.BoolVal(true), res["cb"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.NumberVal(5.0), res["len"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.StringVal("CBA"), res["rev"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.StringVal("A"), res["spl"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.StringVal("PAR"), res["sub"]!!.runtime.outputs["out"])
+
+    // Wire override into concat.b -> cancels constStrB ("SUF") while keeping constStrA ("PRE_")
+    val liveB = CircuitComponent(id = "lb", type = ComponentType.CONSTANT, gridX = 3, gridY = 0, config = ComponentConfig(constantMode = ConstantMode.STRING, constantString = "LIVE"))
+    res = CircuitSimulator.step(listOf(concat, liveB), listOf(Wire("w1", "lb", "out", "cat", "b")), 200L).associateBy { it.id }
+    assertEquals(SignalValue.StringVal("PRE_LIVE"), res["cat"]!!.runtime.outputs["out"])
+  }
+
+  @Test
+  fun `debugger audits backend storage all 41 components tools and subsystems cleanly`() = runTest {
+    val tempSavesDir = Files.createTempDirectory("circuitry_dbg_saves").toFile()
+    try {
+      val progressUpdates = mutableListOf<Int>()
+      val report =
+        CircuitBugTesterBot.runFullPlaytest(
+          boardComponents =
+            listOf(
+              CircuitComponent(
+                id = "board_const",
+                type = ComponentType.CONSTANT,
+                gridX = 0,
+                gridY = 0,
+                config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 21.0),
+              ),
+              CircuitComponent(id = "board_scr", type = ComponentType.SCREEN, gridX = 3, gridY = 0),
+            ),
+          boardWires = listOf(Wire("bw1", "board_const", "out", "board_scr", "in")),
+          savesDir = tempSavesDir,
+          stepDelayMs = 0L,
+        ) { progress ->
+          progressUpdates.add(progress.completedTests)
+        }
+
+      assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
+      assertEquals(0, report.failedCount)
+      assertEquals(41, ComponentType.entries.size)
+      assertTrue(report.entries.size >= ComponentType.entries.size + 8)
+      assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.BACKEND })
+      assertTrue(report.entries.any { it.componentType == ComponentType.MUX })
+      assertTrue(progressUpdates.isNotEmpty())
+      val logText = report.toDetailedTextLog()
+      assertTrue(logText.contains("CIRCUITRY V1.4 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CATEGORY: BACKEND"))
+      assertTrue(logText.contains("Full 64x64 Matrix Sweep"))
+    } finally {
+      tempSavesDir.deleteRecursively()
+    }
   }
 }

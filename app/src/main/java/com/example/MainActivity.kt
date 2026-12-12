@@ -194,6 +194,9 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       onUpdateConstA = viewModel::updateConstA,
       onUpdateConstB = viewModel::updateConstB,
       onUpdateConstIn = viewModel::updateConstIn,
+      onUpdateConstStrA = viewModel::updateConstStrA,
+      onUpdateConstStrB = viewModel::updateConstStrB,
+      onUpdateConstStrIn = viewModel::updateConstStrIn,
       onClear8x8Pixels = viewModel::clear8x8Pixels,
       onOpenManual = viewModel::openManual,
       onOpenSaves = viewModel::openSaves,
@@ -252,17 +255,43 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         isRunning = uiState.isBugTesterRunning,
         progress = uiState.bugTestProgress,
         report = uiState.bugTestReport,
+        boardComponents = uiState.components,
+        boardWires = uiState.wires,
         onRunPlaytest = viewModel::runBugTester,
         onCancelPlaytest = viewModel::cancelBugTester,
         onCopyLog = { logText ->
           clipboardManager.setText(AnnotatedString(logText))
-          viewModel.showStatusHint("Playtest log copied to clipboard")
+          viewModel.showStatusHint("Debugger log copied to clipboard")
         },
         onExportLog = { logText ->
           pendingBugLogText = logText
-          createBugLogLauncher.launch("circuitry_v13_playtest_log.txt")
+          createBugLogLauncher.launch("circuitry_v14_debugger_log.txt")
         },
         onClose = viewModel::closeBugTester,
+        onStepTick = viewModel::stepSimulationOnce,
+        onConnectNodes = viewModel::connectNodes,
+        onRemoveWire = viewModel::removeWire,
+        onTriggerButton = viewModel::triggerButton,
+        onTriggerDualButton = viewModel::triggerDualButton,
+        onRotateComponent = viewModel::rotateComponent,
+        onDeleteComponent = viewModel::deleteComponent,
+        onUpdateCounterStep = viewModel::updateCounterStep,
+        onUpdateCounterDefault = viewModel::updateCounterDefault,
+        onResetCounter = viewModel::resetCounterValue,
+        onResetMemory = viewModel::resetMemoryValue,
+        onUpdateMemoryDefaultConfig = viewModel::updateMemoryDefaultConfig,
+        onUpdateConstantConfig = viewModel::updateConstantConfig,
+        onUpdateButtonToggleable = viewModel::updateButtonToggleable,
+        onUpdateScreenCustomText = viewModel::updateScreenCustomText,
+        onUpdate8x8Config = viewModel::update8x8Config,
+        onClear8x8Pixels = viewModel::clear8x8Pixels,
+        onUpdateRoundDecimals = viewModel::updateRoundDecimals,
+        onUpdateConstA = viewModel::updateConstA,
+        onUpdateConstB = viewModel::updateConstB,
+        onUpdateConstIn = viewModel::updateConstIn,
+        onUpdateConstStrA = viewModel::updateConstStrA,
+        onUpdateConstStrB = viewModel::updateConstStrB,
+        onUpdateConstStrIn = viewModel::updateConstStrIn,
       )
     }
   }

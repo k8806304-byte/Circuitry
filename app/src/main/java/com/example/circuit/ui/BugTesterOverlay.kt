@@ -34,7 +34,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -43,10 +45,13 @@ import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UnfoldLess
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -73,6 +78,12 @@ import com.example.circuit.engine.BugTestEntry
 import com.example.circuit.engine.BugTestProgress
 import com.example.circuit.engine.BugTestReport
 import com.example.circuit.engine.BugTestTickTrace
+import com.example.circuit.engine.DebuggerCategory
+import com.example.circuit.model.CircuitComponent
+import com.example.circuit.model.ComponentType
+import com.example.circuit.model.ConstantMode
+import com.example.circuit.model.NodeRef
+import com.example.circuit.model.Wire
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.AmoledBlack
@@ -95,16 +106,48 @@ private enum class LogFilter {
   FAILED,
 }
 
+private enum class DebuggerTab(val label: String) {
+  SCAN_LOG("Scan Log"),
+  PROPS_TOOL("Tools: Props"),
+  WIRING_TOOL("Tools: Wiring"),
+}
+
 @Composable
 fun BugTesterOverlay(
   isRunning: Boolean,
   progress: BugTestProgress?,
   report: BugTestReport?,
+  boardComponents: List<CircuitComponent>,
+  boardWires: List<Wire>,
   onRunPlaytest: () -> Unit,
   onCancelPlaytest: () -> Unit,
   onCopyLog: (String) -> Unit,
   onExportLog: (String) -> Unit,
   onClose: () -> Unit,
+  onStepTick: () -> Unit,
+  onConnectNodes: (NodeRef, NodeRef) -> Unit,
+  onRemoveWire: (String) -> Unit,
+  onTriggerButton: (String) -> Unit,
+  onTriggerDualButton: (String, Boolean) -> Unit,
+  onRotateComponent: (String) -> Unit,
+  onDeleteComponent: (String) -> Unit,
+  onUpdateCounterStep: (String, Double) -> Unit,
+  onUpdateCounterDefault: (String, Double) -> Unit,
+  onResetCounter: (String) -> Unit,
+  onResetMemory: (String) -> Unit,
+  onUpdateMemoryDefaultConfig: (String, ConstantMode?, Double?, String?, Boolean?) -> Unit,
+  onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?) -> Unit,
+  onUpdateButtonToggleable: (String, Boolean) -> Unit,
+  onUpdateScreenCustomText: (String, String) -> Unit,
+  onUpdate8x8Config: (String, Long?, Boolean?, Int?) -> Unit,
+  onClear8x8Pixels: (String) -> Unit,
+  onUpdateRoundDecimals: (String, Int) -> Unit,
+  onUpdateConstA: (String, Double) -> Unit,
+  onUpdateConstB: (String, Double) -> Unit,
+  onUpdateConstIn: (String, Double) -> Unit,
+  onUpdateConstStrA: (String, String) -> Unit,
+  onUpdateConstStrB: (String, String) -> Unit,
+  onUpdateConstStrIn: (String, String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   BackHandler {
@@ -128,15 +171,40 @@ fun BugTesterOverlay(
         onCancel = onCancelPlaytest,
       )
     } else if (report != null) {
-      BugTesterReportScreen(
+      DebuggerReportScreen(
         report = report,
+        boardComponents = boardComponents,
+        boardWires = boardWires,
         onReRun = onRunPlaytest,
         onCopyLog = { onCopyLog(report.toDetailedTextLog()) },
         onExportLog = { onExportLog(report.toDetailedTextLog()) },
         onClose = onClose,
+        onStepTick = onStepTick,
+        onConnectNodes = onConnectNodes,
+        onRemoveWire = onRemoveWire,
+        onTriggerButton = onTriggerButton,
+        onTriggerDualButton = onTriggerDualButton,
+        onRotateComponent = onRotateComponent,
+        onDeleteComponent = onDeleteComponent,
+        onUpdateCounterStep = onUpdateCounterStep,
+        onUpdateCounterDefault = onUpdateCounterDefault,
+        onResetCounter = onResetCounter,
+        onResetMemory = onResetMemory,
+        onUpdateMemoryDefaultConfig = onUpdateMemoryDefaultConfig,
+        onUpdateConstantConfig = onUpdateConstantConfig,
+        onUpdateButtonToggleable = onUpdateButtonToggleable,
+        onUpdateScreenCustomText = onUpdateScreenCustomText,
+        onUpdate8x8Config = onUpdate8x8Config,
+        onClear8x8Pixels = onClear8x8Pixels,
+        onUpdateRoundDecimals = onUpdateRoundDecimals,
+        onUpdateConstA = onUpdateConstA,
+        onUpdateConstB = onUpdateConstB,
+        onUpdateConstIn = onUpdateConstIn,
+        onUpdateConstStrA = onUpdateConstStrA,
+        onUpdateConstStrB = onUpdateConstStrB,
+        onUpdateConstStrIn = onUpdateConstStrIn,
       )
     } else {
-      // Fallback ready state if opened without auto-start
       Column(
         modifier =
           Modifier
@@ -156,13 +224,13 @@ fun BugTesterOverlay(
           modifier = Modifier.size(40.dp),
         )
         Text(
-          text = "Circuitry Bug Tester Bot",
+          text = "Circuitry V1.4 Debugger",
           style = MaterialTheme.typography.titleMedium,
           color = TextPrimary,
           fontWeight = FontWeight.Bold,
         )
         Text(
-          text = "Runs automated background playtests on all 39 components, wiring rules, 8x–64x screens, sticky memory, save codec, and your live board.",
+          text = "Audits backend storage & codecs, reaction/adaptability/flexibility across all ${ComponentType.entries.size} components, and unlocks live Properties & Wiring tools.",
           style = MaterialTheme.typography.bodyMedium,
           color = TextSecondary,
         )
@@ -179,7 +247,7 @@ fun BugTesterOverlay(
           ) {
             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(4.dp))
-            Text("Start Playtest", fontWeight = FontWeight.Bold)
+            Text("Run Debugger", fontWeight = FontWeight.Bold)
           }
         }
       }
@@ -213,6 +281,7 @@ private fun BugTesterLoadingScreen(
       label = "progress_anim",
     )
   val pct = (animatedFraction * 100f).toInt().coerceIn(0, 100)
+  val catAccent = progress?.currentCategory?.let { Color(it.accentHex) } ?: AccentCyan
 
   Column(
     modifier =
@@ -221,7 +290,7 @@ private fun BugTesterLoadingScreen(
         .fillMaxWidth()
         .clip(RoundedCornerShape(22.dp))
         .background(SurfacePanel)
-        .border(1.dp, AccentCyan.copy(alpha = 0.6f), RoundedCornerShape(22.dp))
+        .border(1.dp, catAccent.copy(alpha = 0.6f), RoundedCornerShape(22.dp))
         .padding(22.dp)
         .testTag("bug_tester_loading_screen"),
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -232,38 +301,63 @@ private fun BugTesterLoadingScreen(
         Modifier
           .size(64.dp)
           .clip(CircleShape)
-          .background(AccentCyan.copy(alpha = 0.14f))
-          .border(1.5.dp, AccentCyan.copy(alpha = pulseAlpha), CircleShape),
+          .background(catAccent.copy(alpha = 0.14f))
+          .border(1.5.dp, catAccent.copy(alpha = pulseAlpha), CircleShape),
       contentAlignment = Alignment.Center,
     ) {
       Icon(
         imageVector = Icons.Rounded.BugReport,
-        contentDescription = "Bug Tester Bot",
-        tint = AccentCyan,
+        contentDescription = "Debugger",
+        tint = catAccent,
         modifier = Modifier.size(34.dp).alpha(pulseAlpha),
       )
     }
 
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Box(
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(catAccent.copy(alpha = 0.16f))
+            .border(1.dp, catAccent.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+      ) {
+        Text(
+          text = progress?.currentCategory?.label?.uppercase() ?: "DEBUGGER",
+          style = MaterialTheme.typography.labelSmall,
+          fontFamily = JetBrainsMonoFontFamily,
+          color = catAccent,
+          fontWeight = FontWeight.Bold,
+        )
+      }
       Text(
-        text = "Playtesting Everything...",
+        text = "Auditing Backend & Components...",
         style = MaterialTheme.typography.titleMedium,
         color = TextPrimary,
         fontWeight = FontWeight.Bold,
       )
       Text(
-        text = progress?.currentPhase ?: "Initializing simulation engine",
+        text = progress?.currentPhase ?: "Initializing engine",
         style = MaterialTheme.typography.labelMedium,
         color = AccentCyan,
         fontFamily = JetBrainsMonoFontFamily,
       )
       Text(
-        text = progress?.currentTarget ?: "Preparing test benches...",
+        text = progress?.currentTarget ?: "Preparing benches...",
         style = MaterialTheme.typography.bodyMedium,
-        color = TextSecondary,
+        color = TextPrimary,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
+      if (!progress?.currentTaskDetail.isNullOrBlank()) {
+        Text(
+          text = progress?.currentTaskDetail.orEmpty(),
+          style = MaterialTheme.typography.labelSmall,
+          color = TextMuted,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
     }
 
     Column(
@@ -272,7 +366,7 @@ private fun BugTesterLoadingScreen(
     ) {
       LinearProgressIndicator(
         progress = { animatedFraction },
-        color = AccentCyan,
+        color = catAccent,
         trackColor = SurfaceCard,
         strokeCap = StrokeCap.Round,
         modifier = Modifier.fillMaxWidth().height(10.dp),
@@ -291,13 +385,12 @@ private fun BugTesterLoadingScreen(
           text = "$pct%",
           style = MaterialTheme.typography.labelMedium,
           fontFamily = JetBrainsMonoFontFamily,
-          color = AccentCyan,
+          color = catAccent,
           fontWeight = FontWeight.Bold,
         )
       }
     }
 
-    // Live simulation telemetry
     Row(
       modifier =
         Modifier
@@ -319,47 +412,92 @@ private fun BugTesterLoadingScreen(
 
     Button(
       onClick = onCancel,
-      colors =
-        ButtonDefaults.buttonColors(
-          containerColor = SurfaceElevated,
-          contentColor = TextPrimary,
-        ),
+      colors = ButtonDefaults.buttonColors(containerColor = SurfaceElevated, contentColor = TextPrimary),
       modifier = Modifier.heightIn(min = 48.dp).testTag("bug_tester_cancel_button"),
     ) {
       Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
       Spacer(Modifier.width(6.dp))
-      Text("Stop Playtest")
+      Text("Stop Debugger")
     }
   }
 }
 
 @Composable
-private fun BugTesterReportScreen(
+private fun DebuggerReportScreen(
   report: BugTestReport,
+  boardComponents: List<CircuitComponent>,
+  boardWires: List<Wire>,
   onReRun: () -> Unit,
   onCopyLog: () -> Unit,
   onExportLog: () -> Unit,
   onClose: () -> Unit,
+  onStepTick: () -> Unit,
+  onConnectNodes: (NodeRef, NodeRef) -> Unit,
+  onRemoveWire: (String) -> Unit,
+  onTriggerButton: (String) -> Unit,
+  onTriggerDualButton: (String, Boolean) -> Unit,
+  onRotateComponent: (String) -> Unit,
+  onDeleteComponent: (String) -> Unit,
+  onUpdateCounterStep: (String, Double) -> Unit,
+  onUpdateCounterDefault: (String, Double) -> Unit,
+  onResetCounter: (String) -> Unit,
+  onResetMemory: (String) -> Unit,
+  onUpdateMemoryDefaultConfig: (String, ConstantMode?, Double?, String?, Boolean?) -> Unit,
+  onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?) -> Unit,
+  onUpdateButtonToggleable: (String, Boolean) -> Unit,
+  onUpdateScreenCustomText: (String, String) -> Unit,
+  onUpdate8x8Config: (String, Long?, Boolean?, Int?) -> Unit,
+  onClear8x8Pixels: (String) -> Unit,
+  onUpdateRoundDecimals: (String, Int) -> Unit,
+  onUpdateConstA: (String, Double) -> Unit,
+  onUpdateConstB: (String, Double) -> Unit,
+  onUpdateConstIn: (String, Double) -> Unit,
+  onUpdateConstStrA: (String, String) -> Unit,
+  onUpdateConstStrB: (String, String) -> Unit,
+  onUpdateConstStrIn: (String, String) -> Unit,
 ) {
+  var activeTab by remember { mutableStateOf(DebuggerTab.SCAN_LOG) }
   var filter by remember { mutableStateOf(LogFilter.ALL) }
+  var selectedCategory by remember { mutableStateOf<DebuggerCategory?>(null) }
+  var categoryDropdownExpanded by remember { mutableStateOf(false) }
+
+  var expandedCategories by remember(report) {
+    mutableStateOf(
+      DebuggerCategory.entries.filter { cat ->
+        report.entries.any { it.category == cat && (!it.passed || cat == DebuggerCategory.BACKEND) }
+      }.toSet().ifEmpty { setOf(DebuggerCategory.BACKEND) },
+    )
+  }
   var expandedIds by remember(report) {
     mutableStateOf(report.entries.filter { !it.passed }.map { it.id }.toSet())
   }
 
+  val baseEntries = remember(report, selectedCategory) { report.entriesForCategory(selectedCategory) }
   val filteredEntries =
-    remember(report, filter) {
+    remember(baseEntries, filter) {
       when (filter) {
-        LogFilter.ALL -> report.entries
-        LogFilter.PASSED -> report.entries.filter { it.passed }
-        LogFilter.FAILED -> report.entries.filter { !it.passed }
+        LogFilter.ALL -> baseEntries
+        LogFilter.PASSED -> baseEntries.filter { it.passed }
+        LogFilter.FAILED -> baseEntries.filter { !it.passed }
       }
     }
-  val allExpanded = filteredEntries.isNotEmpty() && filteredEntries.all { expandedIds.contains(it.id) }
+  val groupedCategories =
+    remember(filteredEntries) {
+      DebuggerCategory.entries.mapNotNull { cat ->
+        val list = filteredEntries.filter { it.category == cat }
+        if (list.isEmpty()) null else cat to list
+      }
+    }
+  val allExpanded =
+    groupedCategories.isNotEmpty() &&
+      groupedCategories.all { (cat, list) ->
+        expandedCategories.contains(cat) && list.all { expandedIds.contains(it.id) }
+      }
 
   Column(
     modifier =
       Modifier
-        .widthIn(max = 600.dp)
+        .widthIn(max = 620.dp)
         .fillMaxSize()
         .clip(RoundedCornerShape(20.dp))
         .background(SurfacePanel)
@@ -387,7 +525,7 @@ private fun BugTesterReportScreen(
         )
         Column {
           Text(
-            text = "Playtest Log Report",
+            text = "Circuitry V${report.appVersion} Debugger",
             style = MaterialTheme.typography.titleMedium,
             color = TextPrimary,
             fontWeight = FontWeight.Bold,
@@ -410,132 +548,330 @@ private fun BugTesterReportScreen(
             .background(SurfaceCard)
             .testTag("bug_tester_close_button"),
       ) {
-        Icon(Icons.Rounded.Close, contentDescription = "Close Bug Tester", tint = TextPrimary)
+        Icon(Icons.Rounded.Close, contentDescription = "Close Debugger", tint = TextPrimary)
       }
     }
 
-    // Status Banner
+    // Mode Tabs: Scan Log | Tools: Props | Tools: Wiring
     Row(
-      modifier =
-        Modifier
-          .fillMaxWidth()
-          .clip(RoundedCornerShape(12.dp))
-          .background(if (report.allPassed) ActionConfirmGreen.copy(alpha = 0.14f) else ErrorRed.copy(alpha = 0.16f))
-          .border(
-            1.dp,
-            if (report.allPassed) ActionConfirmGreen.copy(alpha = 0.65f) else ErrorRed.copy(alpha = 0.7f),
-            RoundedCornerShape(12.dp),
-          )
-          .padding(horizontal = 12.dp, vertical = 10.dp),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Icon(
-          imageVector = if (report.allPassed) Icons.Rounded.CheckCircle else Icons.Rounded.Error,
-          contentDescription = null,
-          tint = if (report.allPassed) ActionConfirmGreen else ErrorRed,
-          modifier = Modifier.size(20.dp),
-        )
-        Text(
-          text =
-            if (report.allPassed) {
-              "ALL ${report.passedCount} SUITES PASSED"
-            } else {
-              "${report.failedCount} FAILED • ${report.passedCount} PASSED"
-            },
-          style = MaterialTheme.typography.labelLarge,
-          fontFamily = JetBrainsMonoFontFamily,
-          fontWeight = FontWeight.Bold,
-          color = if (report.allPassed) ActionConfirmGreen else ErrorRed,
-        )
-      }
-      Text(
-        text = "39/39 PARTS",
-        style = MaterialTheme.typography.labelSmall,
-        fontFamily = JetBrainsMonoFontFamily,
-        color = TextSecondary,
-      )
-    }
-
-    // Filter + Expand All Row
-    Row(
-      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+      modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(6.dp),
-      verticalAlignment = Alignment.CenterVertically,
     ) {
-      FilterPill(
-        label = "All (${report.entries.size})",
-        selected = filter == LogFilter.ALL,
+      DebuggerModeTabButton(
+        label = DebuggerTab.SCAN_LOG.label,
+        icon = Icons.Rounded.BugReport,
+        selected = activeTab == DebuggerTab.SCAN_LOG,
         accent = AccentCyan,
-        onClick = { filter = LogFilter.ALL },
+        testTag = "dbg_tab_scan_log",
+        onClick = { activeTab = DebuggerTab.SCAN_LOG },
+        modifier = Modifier.weight(1f),
       )
-      FilterPill(
-        label = "Passed (${report.passedCount})",
-        selected = filter == LogFilter.PASSED,
+      DebuggerModeTabButton(
+        label = DebuggerTab.PROPS_TOOL.label,
+        icon = Icons.Rounded.Tune,
+        selected = activeTab == DebuggerTab.PROPS_TOOL,
         accent = NodeNumberGreen,
-        onClick = { filter = LogFilter.PASSED },
+        testTag = "dbg_tab_tools_props",
+        onClick = { activeTab = DebuggerTab.PROPS_TOOL },
+        modifier = Modifier.weight(1f),
       )
-      FilterPill(
-        label = "Failed (${report.failedCount})",
-        selected = filter == LogFilter.FAILED,
-        accent = ErrorRed,
-        onClick = { filter = LogFilter.FAILED },
+      DebuggerModeTabButton(
+        label = DebuggerTab.WIRING_TOOL.label,
+        icon = Icons.Rounded.Cable,
+        selected = activeTab == DebuggerTab.WIRING_TOOL,
+        accent = NodeBoolOrange,
+        testTag = "dbg_tab_tools_wiring",
+        onClick = { activeTab = DebuggerTab.WIRING_TOOL },
+        modifier = Modifier.weight(1f),
       )
-
-      Spacer(Modifier.width(4.dp))
-
-      Row(
-        modifier =
-          Modifier
-            .heightIn(min = 38.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(SurfaceCard)
-            .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
-            .clickable {
-              expandedIds =
-                if (allExpanded) {
-                  emptySet()
-                } else {
-                  filteredEntries.map { it.id }.toSet()
-                }
-            }
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-            .testTag("bug_tester_expand_all"),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Icon(
-          imageVector = if (allExpanded) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore,
-          contentDescription = null,
-          tint = TextSecondary,
-          modifier = Modifier.size(16.dp),
-        )
-        Text(
-          text = if (allExpanded) "Collapse" else "Expand All",
-          style = MaterialTheme.typography.labelMedium,
-          color = TextSecondary,
-        )
-      }
     }
 
-    // Detailed Scrollable Log List
-    LazyColumn(
-      modifier = Modifier.weight(1f).fillMaxWidth(),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      items(filteredEntries, key = { it.id }) { entry ->
-        val isExpanded = expandedIds.contains(entry.id)
-        BugTestEntryCard(
-          entry = entry,
-          expanded = isExpanded,
-          onToggleExpand = {
-            expandedIds =
-              if (isExpanded) expandedIds - entry.id else expandedIds + entry.id
-          },
+    when (activeTab) {
+      DebuggerTab.SCAN_LOG -> {
+        // Status Banner
+        Row(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(12.dp))
+              .background(if (report.allPassed) ActionConfirmGreen.copy(alpha = 0.14f) else ErrorRed.copy(alpha = 0.16f))
+              .border(
+                1.dp,
+                if (report.allPassed) ActionConfirmGreen.copy(alpha = 0.65f) else ErrorRed.copy(alpha = 0.7f),
+                RoundedCornerShape(12.dp),
+              )
+              .padding(horizontal = 12.dp, vertical = 9.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = if (report.allPassed) Icons.Rounded.CheckCircle else Icons.Rounded.Error,
+              contentDescription = null,
+              tint = if (report.allPassed) ActionConfirmGreen else ErrorRed,
+              modifier = Modifier.size(19.dp),
+            )
+            Text(
+              text =
+                if (report.allPassed) {
+                  "ALL ${report.passedCount} SUITES PASSED"
+                } else {
+                  "${report.failedCount} FAILED • ${report.passedCount} PASSED"
+                },
+              style = MaterialTheme.typography.labelLarge,
+              fontFamily = JetBrainsMonoFontFamily,
+              fontWeight = FontWeight.Bold,
+              color = if (report.allPassed) ActionConfirmGreen else ErrorRed,
+            )
+          }
+          Text(
+            text = "${ComponentType.entries.size}/${ComponentType.entries.size} PARTS",
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = JetBrainsMonoFontFamily,
+            color = TextSecondary,
+          )
+        }
+
+        // Category Dropdown Button + Pass/Fail Pills + Expand All
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Box {
+            val catColor = selectedCategory?.let { Color(it.accentHex) } ?: AccentCyan
+            Row(
+              modifier =
+                Modifier
+                  .heightIn(min = 42.dp)
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(catColor.copy(alpha = 0.14f))
+                  .border(1.dp, catColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                  .clickable { categoryDropdownExpanded = true }
+                  .padding(horizontal = 10.dp, vertical = 6.dp)
+                  .testTag("debugger_category_dropdown_button"),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Text(
+                text = selectedCategory?.label ?: "Category: All",
+                style = MaterialTheme.typography.labelMedium,
+                color = catColor,
+                fontWeight = FontWeight.Bold,
+              )
+              Icon(
+                imageVector = Icons.Rounded.ArrowDropDown,
+                contentDescription = "Select Category",
+                tint = catColor,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+
+            DropdownMenu(
+              expanded = categoryDropdownExpanded,
+              onDismissRequest = { categoryDropdownExpanded = false },
+            ) {
+              DropdownMenuItem(
+                text = { Text("All Categories (${report.entries.size})") },
+                onClick = {
+                  selectedCategory = null
+                  categoryDropdownExpanded = false
+                },
+              )
+              DebuggerCategory.entries.forEach { cat ->
+                val catEntries = report.entries.filter { it.category == cat }
+                if (catEntries.isNotEmpty()) {
+                  val passCount = catEntries.count { it.passed }
+                  DropdownMenuItem(
+                    text = { Text("${cat.label} ($passCount/${catEntries.size})") },
+                    onClick = {
+                      selectedCategory = cat
+                      expandedCategories = expandedCategories + cat
+                      categoryDropdownExpanded = false
+                    },
+                  )
+                }
+              }
+            }
+          }
+
+          Row(
+            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            FilterPill(
+              label = "All (${baseEntries.size})",
+              selected = filter == LogFilter.ALL,
+              accent = AccentCyan,
+              onClick = { filter = LogFilter.ALL },
+            )
+            FilterPill(
+              label = "Pass (${baseEntries.count { it.passed }})",
+              selected = filter == LogFilter.PASSED,
+              accent = NodeNumberGreen,
+              onClick = { filter = LogFilter.PASSED },
+            )
+            FilterPill(
+              label = "Fail (${baseEntries.count { !it.passed }})",
+              selected = filter == LogFilter.FAILED,
+              accent = ErrorRed,
+              onClick = { filter = LogFilter.FAILED },
+            )
+            Row(
+              modifier =
+                Modifier
+                  .heightIn(min = 38.dp)
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(SurfaceCard)
+                  .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                  .clickable {
+                    if (allExpanded) {
+                      expandedIds = emptySet()
+                      expandedCategories = emptySet()
+                    } else {
+                      expandedCategories = groupedCategories.map { it.first }.toSet()
+                      expandedIds = filteredEntries.map { it.id }.toSet()
+                    }
+                  }
+                  .padding(horizontal = 10.dp, vertical = 6.dp)
+                  .testTag("bug_tester_expand_all"),
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                imageVector = if (allExpanded) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore,
+                contentDescription = null,
+                tint = TextSecondary,
+                modifier = Modifier.size(16.dp),
+              )
+              Text(
+                text = if (allExpanded) "Collapse" else "Expand",
+                style = MaterialTheme.typography.labelMedium,
+                color = TextSecondary,
+              )
+            }
+          }
+        }
+
+        // Categorized Dropdown Accordions List
+        LazyColumn(
+          modifier = Modifier.weight(1f).fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          groupedCategories.forEach { (category, catEntries) ->
+            val catOpen = selectedCategory != null || expandedCategories.contains(category)
+            val catPass = catEntries.count { it.passed }
+            val catAllOk = catPass == catEntries.size
+            val catColor = Color(category.accentHex)
+
+            item(key = "cat_hdr_${category.name}") {
+              Row(
+                modifier =
+                  Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(catColor.copy(alpha = 0.11f))
+                    .border(1.dp, catColor.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    .clickable {
+                      expandedCategories =
+                        if (catOpen) expandedCategories - category else expandedCategories + category
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("dbg_cat_dropdown_${category.name.lowercase()}"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Row(
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Box(
+                    modifier =
+                      Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (catAllOk) catColor else ErrorRed),
+                  )
+                  Text(
+                    text = category.label,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                  )
+                  Text(
+                    text = "$catPass/${catEntries.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    color = if (catAllOk) catColor else ErrorRed,
+                  )
+                }
+                Icon(
+                  imageVector = if (catOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                  contentDescription = if (catOpen) "Collapse category" else "Expand category",
+                  tint = catColor,
+                )
+              }
+            }
+
+            if (catOpen) {
+              items(catEntries, key = { it.id }) { entry ->
+                val isExpanded = expandedIds.contains(entry.id)
+                BugTestEntryCard(
+                  entry = entry,
+                  expanded = isExpanded,
+                  onToggleExpand = {
+                    expandedIds = if (isExpanded) expandedIds - entry.id else expandedIds + entry.id
+                  },
+                )
+              }
+            }
+          }
+        }
+      }
+
+      DebuggerTab.PROPS_TOOL -> {
+        DebuggerPropertiesToolTab(
+          components = boardComponents,
+          wires = boardWires,
+          onStepTick = onStepTick,
+          onTriggerButton = onTriggerButton,
+          onTriggerDualButton = onTriggerDualButton,
+          onRotateComponent = onRotateComponent,
+          onDeleteComponent = onDeleteComponent,
+          onUpdateCounterStep = onUpdateCounterStep,
+          onUpdateCounterDefault = onUpdateCounterDefault,
+          onResetCounter = onResetCounter,
+          onResetMemory = onResetMemory,
+          onUpdateMemoryDefaultConfig = onUpdateMemoryDefaultConfig,
+          onUpdateConstantConfig = onUpdateConstantConfig,
+          onUpdateButtonToggleable = onUpdateButtonToggleable,
+          onUpdateScreenCustomText = onUpdateScreenCustomText,
+          onUpdate8x8Config = onUpdate8x8Config,
+          onClear8x8Pixels = onClear8x8Pixels,
+          onUpdateRoundDecimals = onUpdateRoundDecimals,
+          onUpdateConstA = onUpdateConstA,
+          onUpdateConstB = onUpdateConstB,
+          onUpdateConstIn = onUpdateConstIn,
+          onUpdateConstStrA = onUpdateConstStrA,
+          onUpdateConstStrB = onUpdateConstStrB,
+          onUpdateConstStrIn = onUpdateConstStrIn,
+          modifier = Modifier.weight(1f).fillMaxWidth(),
+        )
+      }
+
+      DebuggerTab.WIRING_TOOL -> {
+        DebuggerWiringToolTab(
+          components = boardComponents,
+          wires = boardWires,
+          onConnectNodes = onConnectNodes,
+          onRemoveWire = onRemoveWire,
+          onStepTick = onStepTick,
+          modifier = Modifier.weight(1f).fillMaxWidth(),
         )
       }
     }
@@ -570,6 +906,42 @@ private fun BugTesterReportScreen(
         modifier = Modifier.weight(1f),
       )
     }
+  }
+}
+
+@Composable
+private fun DebuggerModeTabButton(
+  label: String,
+  icon: ImageVector,
+  selected: Boolean,
+  accent: Color,
+  testTag: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Row(
+    modifier =
+      modifier
+        .heightIn(min = 42.dp)
+        .clip(RoundedCornerShape(10.dp))
+        .background(if (selected) accent.copy(alpha = 0.18f) else SurfaceCard)
+        .border(1.dp, if (selected) accent else BorderSubtle, RoundedCornerShape(10.dp))
+        .clickable(onClick = onClick)
+        .padding(horizontal = 6.dp, vertical = 6.dp)
+        .testTag(testTag),
+    horizontalArrangement = Arrangement.Center,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Icon(icon, contentDescription = null, tint = if (selected) accent else TextMuted, modifier = Modifier.size(15.dp))
+    Spacer(Modifier.width(4.dp))
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      color = if (selected) accent else TextSecondary,
+      fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
   }
 }
 
@@ -686,7 +1058,7 @@ private fun BugTraceDetailBox(trace: BugTestTickTrace) {
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(
-        text = trace.stepLabel,
+        text = "[${trace.taskAspect}] ${trace.stepLabel}",
         style = MaterialTheme.typography.labelMedium,
         color = TextPrimary,
         fontWeight = FontWeight.SemiBold,
