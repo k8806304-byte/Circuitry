@@ -1,13 +1,18 @@
 package com.example
 
+import com.example.circuit.data.CircuitSaveCodec
+import com.example.circuit.data.CircuitSaveStorage
+import com.example.circuit.data.SavedCircuitSnapshot
 import com.example.circuit.engine.CircuitSimulator
 import com.example.circuit.engine.WireValidationResult
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentConfig
 import com.example.circuit.model.ComponentRuntime
 import com.example.circuit.model.ComponentType
+import com.example.circuit.model.ConstantMode
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.Wire
+import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -312,10 +317,11 @@ class CircuitSimulatorTest {
   }
 
   @Test
-  fun `manual repository provides computation and graph entries for every component`() {
+  fun `manual repository provides explanation and computation entries for every component`() {
     for (type in ComponentType.entries) {
       val entry = com.example.circuit.data.ManualRepository.getEntry(type)
       assertEquals(type, entry.type)
+      assertTrue(entry.explanation.isNotBlank())
       assertTrue(entry.computations.isNotEmpty())
       assertTrue(entry.formula.isNotBlank())
       assertTrue(entry.futureUseRecipe.isNotBlank())
@@ -366,5 +372,286 @@ class CircuitSimulatorTest {
     assertTrue(pixels.contains(1 to 2))
     assertTrue(pixels.contains(4 to 5))
     assertFalse(pixels.contains(0 to 0))
+  }
+
+  @Test
+  fun `counter resets to configured default value`() {
+    val incBtn =
+      CircuitComponent(
+        id = "inc",
+        type = ComponentType.BUTTON,
+        gridX = 0,
+        gridY = 0,
+        config = ComponentConfig(buttonToggleable = true),
+        runtime = ComponentRuntime(buttonActive = true),
+      )
+    val rstBtn =
+      CircuitComponent(
+        id = "rst",
+        type = ComponentType.BUTTON,
+        gridX = 0,
+        gridY = 3,
+        config = ComponentConfig(buttonToggleable = true),
+        runtime = ComponentRuntime(buttonActive = false),
+      )
+    val counter =
+      CircuitComponent(
+        id = "cnt",
+        type = ComponentType.COUNTER,
+        gridX = 3,
+        gridY = 0,
+        config = ComponentConfig(counterStep = 2.0, counterDefault = 10.0),
+        runtime = ComponentRuntime(counterValue = 10.0),
+      )
+    val wires =
+      listOf(
+        Wire("w1", "inc", "out", "cnt", "inc"),
+        Wire("w2", "rst", "out", "cnt", "rst"),
+      )
+
+    // Step 1: rising +1 increments 10 -> 12
+    var state = CircuitSimulator.step(listOf(incBtn, rstBtn, counter), wires, 100L)
+    assertEquals(12.0, state.first { it.id == "cnt" }.runtime.counterValue, 1e-6)
+
+    // Step 2: trigger Rst -> resets back to configured default value 10.0 (not 0!)
+    state =
+      state.map {
+        if (it.id == "rst") it.copy(runtime = it.runtime.copy(buttonActive = true)) else it
+      }
+    state = CircuitSimulator.step(state, wires, 200L)
+    assertEquals(10.0, state.first { it.id == "cnt" }.runtime.counterValue, 1e-6)
+  }
+
+  @Test
+  fun `constant universal connects to any input and string suite computes accurately`() {
+    val cHello =
+      CircuitComponent(
+        id = "ch",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 0,
+        config = ComponentConfig(constantMode = ConstantMode.STRING, constantString = "Hello"),
+      )
+    val cWorld =
+      CircuitComponent(
+        id = "cw",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 3,
+        config = ComponentConfig(constantMode = ConstantMode.STRING, constantString = "World"),
+      )
+    val cSame =
+      CircuitComponent(
+        id = "cs",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 6,
+        config = ComponentConfig(constantMode = ConstantMode.STRING, constantString = "Hello"),
+      )
+    val cInd1 =
+      CircuitComponent(
+        id = "i1",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 9,
+        config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 3.0),
+      )
+    val cInd2 =
+      CircuitComponent(
+        id = "i2",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 12,
+        config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 5.0),
+      )
+
+    val concat = CircuitComponent(id = "cat", type = ComponentType.STRING_CONCAT, gridX = 3, gridY = 0)
+    val cmpBool = CircuitComponent(id = "cb", type = ComponentType.STRING_COMPARE_BOOL, gridX = 3, gridY = 3)
+    val cmpStr = CircuitComponent(id = "cstr", type = ComponentType.STRING_COMPARE_STR, gridX = 3, gridY = 6)
+    val len = CircuitComponent(id = "len", type = ComponentType.STRING_LENGTH, gridX = 3, gridY = 9)
+    val rev = CircuitComponent(id = "rev", type = ComponentType.STRING_REVERSE, gridX = 3, gridY = 12)
+    val split = CircuitComponent(id = "spl", type = ComponentType.STRING_SPLIT, gridX = 3, gridY = 15)
+    val sub = CircuitComponent(id = "sub", type = ComponentType.STRING_SUBSTRING, gridX = 3, gridY = 18)
+
+    // Verify Universal output can connect to both Number and String inputs
+    val cOut = cInd1.type.ports.first { it.id == "out" }
+    val subInd1 = sub.type.ports.first { it.id == "ind1" }
+    val subStr = sub.type.ports.first { it.id == "str" }
+    assertTrue(CircuitSimulator.validateWire(cInd1, cOut, sub, subInd1) is WireValidationResult.Valid)
+    assertTrue(CircuitSimulator.validateWire(cHello, cOut, sub, subStr) is WireValidationResult.Valid)
+
+    val wires =
+      listOf(
+        Wire("w1", "ch", "out", "cat", "a"),
+        Wire("w2", "cw", "out", "cat", "b"),
+        Wire("w3", "ch", "out", "cb", "a"),
+        Wire("w4", "cs", "out", "cb", "b"),
+        Wire("w5", "ch", "out", "cstr", "a"),
+        Wire("w6", "cs", "out", "cstr", "b"),
+        Wire("w7", "ch", "out", "len", "in"),
+        Wire("w8", "ch", "out", "rev", "in"),
+        Wire("w9", "i1", "out", "spl", "ind"),
+        Wire("w10", "ch", "out", "spl", "str"),
+        Wire("w11", "i1", "out", "sub", "ind1"),
+        Wire("w12", "i2", "out", "sub", "ind2"),
+        Wire("w13", "ch", "out", "sub", "str"),
+      )
+
+    val res =
+      CircuitSimulator.step(
+        listOf(cHello, cWorld, cSame, cInd1, cInd2, concat, cmpBool, cmpStr, len, rev, split, sub),
+        wires,
+        100L,
+      ).associateBy { it.id }
+
+    assertEquals(SignalValue.StringVal("HelloWorld"), res["cat"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.BoolVal(true), res["cb"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.StringVal("Hello"), res["cstr"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.NumberVal(5.0), res["len"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.StringVal("olleH"), res["rev"]!!.runtime.outputs["out"])
+    // 1-based index 3 of "Hello" -> "l"
+    assertEquals(SignalValue.StringVal("l"), res["spl"]!!.runtime.outputs["out"])
+    // 1-based indexes 3..5 of "Hello" -> "llo"
+    assertEquals(SignalValue.StringVal("llo"), res["sub"]!!.runtime.outputs["out"])
+  }
+
+  @Test
+  fun `1 bit memory saves permanently across release cycles until reset`() {
+    val valConst =
+      CircuitComponent(
+        id = "val",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 0,
+        config = ComponentConfig(constantMode = ConstantMode.STRING, constantString = "DATA"),
+      )
+    val savBtn =
+      CircuitComponent(
+        id = "sav",
+        type = ComponentType.BUTTON,
+        gridX = 0,
+        gridY = 3,
+        config = ComponentConfig(buttonToggleable = true),
+        runtime = ComponentRuntime(buttonActive = true),
+      )
+    val rstBtn =
+      CircuitComponent(
+        id = "rst",
+        type = ComponentType.BUTTON,
+        gridX = 0,
+        gridY = 6,
+        config = ComponentConfig(buttonToggleable = true),
+        runtime = ComponentRuntime(buttonActive = false),
+      )
+    val relBtn =
+      CircuitComponent(
+        id = "rel",
+        type = ComponentType.BUTTON,
+        gridX = 0,
+        gridY = 9,
+        config = ComponentConfig(buttonToggleable = true),
+        runtime = ComponentRuntime(buttonActive = false),
+      )
+    val mem = CircuitComponent(id = "mem", type = ComponentType.MEMORY_1BIT, gridX = 3, gridY = 0)
+    val wires =
+      listOf(
+        Wire("w1", "val", "out", "mem", "val"),
+        Wire("w2", "sav", "out", "mem", "save"),
+        Wire("w3", "rst", "out", "mem", "rst"),
+        Wire("w4", "rel", "out", "mem", "rel"),
+      )
+
+    // 1. Save "DATA", Rel=false -> stored in memory, output Unconnected
+    var state = CircuitSimulator.step(listOf(valConst, savBtn, rstBtn, relBtn, mem), wires, 100L)
+    assertEquals(SignalValue.StringVal("DATA"), state.first { it.id == "mem" }.runtime.savedMemoryValue)
+    assertEquals(SignalValue.Unconnected, state.first { it.id == "mem" }.runtime.outputs["out"])
+
+    // 2. Turn off Sav, change Val to something else, and turn ON Rel -> releases original "DATA"
+    state =
+      state.map {
+        when (it.id) {
+          "sav" -> it.copy(runtime = it.runtime.copy(buttonActive = false))
+          "val" -> it.copy(config = it.config.copy(constantString = "OTHER"))
+          "rel" -> it.copy(runtime = it.runtime.copy(buttonActive = true))
+          else -> it
+        }
+      }
+    state = CircuitSimulator.step(state, wires, 200L)
+    assertEquals(SignalValue.StringVal("DATA"), state.first { it.id == "mem" }.runtime.outputs["out"])
+
+    // 3. Turn OFF Rel -> output drops, but "DATA" permanently stays saved!
+    state =
+      state.map {
+        if (it.id == "rel") it.copy(runtime = it.runtime.copy(buttonActive = false)) else it
+      }
+    state = CircuitSimulator.step(state, wires, 300L)
+    assertEquals(SignalValue.Unconnected, state.first { it.id == "mem" }.runtime.outputs["out"])
+    assertEquals(SignalValue.StringVal("DATA"), state.first { it.id == "mem" }.runtime.savedMemoryValue)
+
+    // 4. Trigger Rst -> clears saved memory permanently
+    state =
+      state.map {
+        if (it.id == "rst") it.copy(runtime = it.runtime.copy(buttonActive = true)) else it
+      }
+    state = CircuitSimulator.step(state, wires, 400L)
+    assertEquals(SignalValue.Unconnected, state.first { it.id == "mem" }.runtime.savedMemoryValue)
+  }
+
+  @Test
+  fun `save codec and 3-slot storage round-trip preserves components wires and memory`() {
+    val tempDir = Files.createTempDirectory("circuitry_saves_test").toFile()
+    try {
+      val storage = CircuitSaveStorage(tempDir)
+      assertEquals(3, storage.listSlots().size)
+      assertTrue(storage.listSlots().all { it.isEmpty })
+
+      val memComp =
+        CircuitComponent(
+          id = "m1",
+          type = ComponentType.MEMORY_1BIT,
+          gridX = 2,
+          gridY = 4,
+          config = ComponentConfig(),
+          runtime = ComponentRuntime(savedMemoryValue = SignalValue.StringVal("SAVED\n\"OK\"")),
+        )
+      val cntComp =
+        CircuitComponent(
+          id = "c1",
+          type = ComponentType.COUNTER,
+          gridX = -2,
+          gridY = 0,
+          config = ComponentConfig(counterStep = 3.0, counterDefault = 7.0),
+          runtime = ComponentRuntime(counterValue = 13.0),
+        )
+      val wire = Wire(id = "w1", fromComponentId = "c1", fromPortId = "out", toComponentId = "m1", toPortId = "val")
+
+      val snapshot =
+        SavedCircuitSnapshot(
+          cameraOffsetX = 120.5f,
+          cameraOffsetY = -45.25f,
+          zoom = 1.4f,
+          components = listOf(memComp, cntComp),
+          wires = listOf(wire),
+        )
+
+      val savedInfo = storage.saveToSlot(2, snapshot).getOrThrow()
+      assertFalse(savedInfo.isEmpty)
+      assertEquals(2, savedInfo.componentCount)
+      assertEquals(1, savedInfo.wireCount)
+
+      val exportedJson = storage.encodeSlotForDownload(2).getOrThrow()
+      val decoded = CircuitSaveCodec.decode(exportedJson).getOrThrow()
+      assertEquals(2, decoded.components.size)
+      assertEquals(1, decoded.wires.size)
+
+      val loadedMem = decoded.components.first { it.id == "m1" }
+      val loadedCnt = decoded.components.first { it.id == "c1" }
+      assertEquals(SignalValue.StringVal("SAVED\n\"OK\""), loadedMem.runtime.savedMemoryValue)
+      assertEquals(7.0, loadedCnt.config.counterDefault, 1e-6)
+      assertEquals(13.0, loadedCnt.runtime.counterValue, 1e-6)
+      assertEquals(1.4f, decoded.zoom, 1e-4f)
+    } finally {
+      tempDir.deleteRecursively()
+    }
   }
 }

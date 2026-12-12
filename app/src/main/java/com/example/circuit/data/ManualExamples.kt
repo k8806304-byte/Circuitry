@@ -2,13 +2,6 @@ package com.example.circuit.data
 
 import com.example.circuit.model.ComponentType
 
-enum class ManualGraphKind {
-  MATH_CURVE,
-  LOGIC_WAVEFORM,
-  THRESHOLD_COMPARE,
-  DISPLAY_MATRIX,
-}
-
 data class ComputationRow(
   val inputs: String,
   val output: String,
@@ -16,10 +9,9 @@ data class ComputationRow(
 
 data class ManualEntry(
   val type: ComponentType,
+  val explanation: String,
   val formula: String,
   val computations: List<ComputationRow>,
-  val graphKind: ManualGraphKind,
-  val graphCaption: String,
   val futureUseTitle: String,
   val futureUseRecipe: String,
 )
@@ -31,31 +23,30 @@ object ManualRepository {
       ComponentType.SCREEN ->
         ManualEntry(
           type = type,
-          formula = "If In is wired: displays live Number or TRUE/FALSE. Otherwise shows configured Custom Text.",
+          explanation = "Shows any wired Bool, Number, or String signal on a pure black display. If unwired, it shows your configured custom text.",
+          formula = "Wired In overrides Custom Text",
           computations =
             listOf(
               ComputationRow("In = TRUE (wired)", "Displays TRUE"),
               ComputationRow("In = 42.5 (wired)", "Displays 42.5"),
+              ComputationRow("In = \"HELLO\" (wired)", "Displays HELLO"),
               ComputationRow("Unwired + Custom=\"OK\"", "Displays OK"),
             ),
-          graphKind = ManualGraphKind.DISPLAY_MATRIX,
-          graphCaption = "Signal priority: Wired Universal input overrides custom text",
           futureUseTitle = "Live Logic Debugger",
-          futureUseRecipe = "Wire a Screen to any Gate or Math Out port to inspect live values while testing complex circuits.",
+          futureUseRecipe = "Wire a Screen to any Gate, String, Memory, or Math Out port to inspect live values as your circuit runs.",
         )
 
       ComponentType.SCREEN_8X8 ->
         ManualEntry(
           type = type,
-          formula = "Lights pixel at integer coordinates (floor(X), floor(Y)) for 0 <= X,Y <= 7. Past positions stay lit.",
+          explanation = "Lights individual pixels on an 8x8 matrix at integer X (0..7) and Y (0..7). Past positions stay colored while trail mode is on.",
+          formula = "Pixel(floor(X), floor(Y)) for 0 <= X,Y <= 7",
           computations =
             listOf(
               ComputationRow("X = 0, Y = 0", "Lights top-left pixel (0,0)"),
               ComputationRow("X = 3, Y = 5", "Lights (3,5); (0,0) stays lit"),
-              ComputationRow("X = 8, Y = 2", "Out of bounds (0..7), nothing new"),
+              ComputationRow("X = 8, Y = 2", "Out of bounds (0..7), ignored"),
             ),
-          graphKind = ManualGraphKind.DISPLAY_MATRIX,
-          graphCaption = "8x8 coordinate grid (X right 0..7, Y down 0..7) with trail memory",
           futureUseTitle = "Pixel Plotter / Snake Canvas",
           futureUseRecipe = "Connect Dual Button -> two Counters -> X and Y on 8x8 Screen to draw persistent pixel paths.",
         )
@@ -63,31 +54,29 @@ object ManualRepository {
       ComponentType.ADD ->
         ManualEntry(
           type = type,
-          formula = "Out = A + B (unwired A or B uses its configured constant)",
+          explanation = "Adds two Number inputs A and B together. Unwired inputs use their configured internal constants.",
+          formula = "Out = A + B",
           computations =
             listOf(
               ComputationRow("A = 4, B = 3", "Out = 7"),
               ComputationRow("A = -2, B = 5", "Out = 3"),
               ComputationRow("A = 10, B = 0.5", "Out = 10.5"),
             ),
-          graphKind = ManualGraphKind.MATH_CURVE,
-          graphCaption = "Linear output y = x + 2 as A varies from -4 to 4 (with B = 2)",
-          futureUseTitle = "Score Multiplier Offset",
-          futureUseRecipe = "Configure B = 10 as a constant inside Add to shift a Counter output from 0..7 up to 10..17.",
+          futureUseTitle = "Score Offset",
+          futureUseRecipe = "Configure Constant B = 10 inside Add to shift a Counter output from 0..7 up to 10..17.",
         )
 
       ComponentType.SUBTRACT ->
         ManualEntry(
           type = type,
-          formula = "Out = A - B (B acts as the subtrahend)",
+          explanation = "Subtracts input B from input A, where B acts as the subtrahend (-B).",
+          formula = "Out = A - B",
           computations =
             listOf(
               ComputationRow("A = 9, -B = 4", "Out = 5"),
               ComputationRow("A = 3, -B = 7", "Out = -4"),
               ComputationRow("A = 5, -B = -2", "Out = 7"),
             ),
-          graphKind = ManualGraphKind.MATH_CURVE,
-          graphCaption = "Linear output y = x - 2 as A varies from -4 to 4 (with B = 2)",
           futureUseTitle = "Countdown Timer",
           futureUseRecipe = "Set Constant A = 10 and wire a Counter into -B to count down from 10 to 0.",
         )
@@ -95,15 +84,14 @@ object ManualRepository {
       ComponentType.DIVIDE ->
         ManualEntry(
           type = type,
-          formula = "Out = A ÷ B (outputs 0 with ERR warning when B = 0)",
+          explanation = "Divides A by B. Safely outputs 0 with an ERR indicator if B equals 0.",
+          formula = "Out = A ÷ B (ERR if B = 0)",
           computations =
             listOf(
               ComputationRow("A = 12, ÷B = 4", "Out = 3"),
               ComputationRow("A = 7, ÷B = 2", "Out = 3.5"),
               ComputationRow("A = 5, ÷B = 0", "Out = 0 (ERR)"),
             ),
-          graphKind = ManualGraphKind.MATH_CURVE,
-          graphCaption = "Curve y = 6 ÷ x showing rapid growth near 0 (for B = x > 0)",
           futureUseTitle = "2D Grid Row Wrapping",
           futureUseRecipe = "Wire Counter -> Divide (B=8) -> Floor to compute the Y row index for an 8x8 Screen scan.",
         )
@@ -111,6 +99,7 @@ object ManualRepository {
       ComponentType.MULTIPLY ->
         ManualEntry(
           type = type,
+          explanation = "Multiplies Number A by Number B.",
           formula = "Out = A × B",
           computations =
             listOf(
@@ -118,8 +107,6 @@ object ManualRepository {
               ComputationRow("A = -2, ×B = 5", "Out = -10"),
               ComputationRow("A = 6, ×B = 0", "Out = 0"),
             ),
-          graphKind = ManualGraphKind.MATH_CURVE,
-          graphCaption = "Scaled slope y = 2 × x as A varies from -4 to 4",
           futureUseTitle = "Step Scaling",
           futureUseRecipe = "Multiply a Counter by 2 or -1 to drive mirrored coordinates on two 8x8 Screens.",
         )
@@ -127,15 +114,14 @@ object ManualRepository {
       ComponentType.MODULO ->
         ManualEntry(
           type = type,
-          formula = "Out = Remainder of A ÷ B (0 with ERR if B = 0)",
+          explanation = "Computes the remainder after dividing A by B. Useful for cyclic wrapping.",
+          formula = "Out = A % B",
           computations =
             listOf(
               ComputationRow("A = 7, %B = 3", "Out = 1"),
               ComputationRow("A = 8, %B = 8", "Out = 0"),
               ComputationRow("A = 15, %B = 4", "Out = 3"),
             ),
-          graphKind = ManualGraphKind.MATH_CURVE,
-          graphCaption = "Sawtooth wave y = x mod 3 repeating every 3 units",
           futureUseTitle = "Automatic 0..7 Screen Wrap",
           futureUseRecipe = "Wire Counter -> Modulo (B = 8) -> 8x8 Screen X so pixel X wraps back to 0 seamlessly after 7.",
         )
@@ -143,15 +129,14 @@ object ManualRepository {
       ComponentType.POWER ->
         ManualEntry(
           type = type,
-          formula = "Out = A ^ B (A raised to exponent B)",
+          explanation = "Raises base A to the exponent B.",
+          formula = "Out = A ^ B",
           computations =
             listOf(
               ComputationRow("A = 2, ^B = 3", "Out = 8"),
               ComputationRow("A = 5, ^B = 2", "Out = 25"),
               ComputationRow("A = 9, ^B = 0.5", "Out = 3"),
             ),
-          graphKind = ManualGraphKind.MATH_CURVE,
-          graphCaption = "Parabolic curve y = x² as A varies from -3 to 3 (with B = 2)",
           futureUseTitle = "Binary Bit Weights",
           futureUseRecipe = "Set Constant A = 2 and feed a Counter (0, 1, 2, 3) into ^B to generate powers of 2: 1, 2, 4, 8.",
         )
@@ -159,15 +144,14 @@ object ManualRepository {
       ComponentType.ABSOLUTE ->
         ManualEntry(
           type = type,
-          formula = "Out = |In| (removes negative sign)",
+          explanation = "Removes any negative sign from a Number, keeping its positive magnitude.",
+          formula = "Out = |In|",
           computations =
             listOf(
               ComputationRow("In = -6", "Out = 6"),
               ComputationRow("In = 4.5", "Out = 4.5"),
               ComputationRow("In = 0", "Out = 0"),
             ),
-          graphKind = ManualGraphKind.MATH_CURVE,
-          graphCaption = "V-shaped graph y = |x| reflecting negative values upward",
           futureUseTitle = "Distance Between Two Counters",
           futureUseRecipe = "Wire (Counter A - Counter B) -> Absolute -> Less Than (B = 2) to detect proximity.",
         )
@@ -175,15 +159,14 @@ object ManualRepository {
       ComponentType.NEGATE ->
         ManualEntry(
           type = type,
-          formula = "Out = -In (reverses positive/negative sign)",
+          explanation = "Flips the sign of a Number: positive becomes negative, and negative becomes positive.",
+          formula = "Out = -In",
           computations =
             listOf(
               ComputationRow("In = 5", "Out = -5"),
               ComputationRow("In = -3.2", "Out = 3.2"),
               ComputationRow("In = 0", "Out = 0"),
             ),
-          graphKind = ManualGraphKind.MATH_CURVE,
-          graphCaption = "Inverted slope y = -x flipping positive to negative",
           futureUseTitle = "Reverse Direction Control",
           futureUseRecipe = "Negate a positive offset when toggling direction so an Add block acts as subtraction.",
         )
@@ -191,31 +174,29 @@ object ManualRepository {
       ComponentType.COUNTER ->
         ManualEntry(
           type = type,
-          formula = "On rising +1 (False -> True): Out += Step. When Rst = True: Out = 0.",
+          explanation = "Adds configured Step every time +1 rises from False to True. When Rst triggers, resets back to your configured Default Value.",
+          formula = "+1 rising -> Out += Step | Rst -> Out = Default",
           computations =
             listOf(
-              ComputationRow("+1 pulse (Step=1)", "0 -> 1 -> 2"),
-              ComputationRow("+1 pulse (Step=5)", "0 -> 5 -> 10"),
-              ComputationRow("Rst = TRUE", "Resets Out to 0"),
+              ComputationRow("+1 pulse (Step=1, Def=0)", "0 -> 1 -> 2"),
+              ComputationRow("+1 pulse (Step=5, Def=0)", "0 -> 5 -> 10"),
+              ComputationRow("Rst = TRUE (Default=1)", "Resets Out to 1"),
             ),
-          graphKind = ManualGraphKind.LOGIC_WAVEFORM,
-          graphCaption = "Step count rising on each +1 pulse and dropping to 0 on Rst",
-          futureUseTitle = "Auto-Looping 8-Step Sequencer",
-          futureUseRecipe = "Counter -> Equal (B=8) -> Signal Edge -> Counter Rst creates a clean 0..7 repeating cycle.",
+          futureUseTitle = "1-Based Index Stepper",
+          futureUseRecipe = "Set Counter Default = 1 so resetting starts at 1, ideal for driving String Split/Substring indexes.",
         )
 
       ComponentType.ROUND ->
         ManualEntry(
           type = type,
-          formula = "Out = round(In) to configured decimal places (default 0 = nearest whole number)",
+          explanation = "Rounds a Number to the nearest whole value or configured decimal places (0..3).",
+          formula = "Out = round(In)",
           computations =
             listOf(
               ComputationRow("In = 3.6 (dec=0)", "Out = 4"),
               ComputationRow("In = 3.4 (dec=0)", "Out = 3"),
               ComputationRow("In = 3.146 (dec=2)", "Out = 3.15"),
             ),
-          graphKind = ManualGraphKind.MATH_CURVE,
-          graphCaption = "Staircase rounding function snapping inputs to nearest integer",
           futureUseTitle = "Clean Readouts After Division",
           futureUseRecipe = "Place Round after Division before sending values to Screen or Numeral Gates.",
         )
@@ -223,15 +204,14 @@ object ManualRepository {
       ComponentType.FLOOR ->
         ManualEntry(
           type = type,
-          formula = "Out = greatest integer <= In (always rounds down)",
+          explanation = "Always rounds down to the greatest whole integer less than or equal to the input.",
+          formula = "Out = floor(In)",
           computations =
             listOf(
               ComputationRow("In = 3.9", "Out = 3"),
               ComputationRow("In = 2.0", "Out = 2"),
               ComputationRow("In = -1.2", "Out = -2"),
             ),
-          graphKind = ManualGraphKind.MATH_CURVE,
-          graphCaption = "Floor staircase dropping fractional parts downward",
           futureUseTitle = "Integer Grid Indexing",
           futureUseRecipe = "Floor fractional math coordinates before routing into 8x8 Screen X/Y.",
         )
@@ -239,15 +219,14 @@ object ManualRepository {
       ComponentType.CEILING ->
         ManualEntry(
           type = type,
-          formula = "Out = smallest integer >= In (always rounds up)",
+          explanation = "Always rounds up to the smallest whole integer greater than or equal to the input.",
+          formula = "Out = ceil(In)",
           computations =
             listOf(
               ComputationRow("In = 3.1", "Out = 4"),
               ComputationRow("In = 2.0", "Out = 2"),
               ComputationRow("In = -1.8", "Out = -1"),
             ),
-          graphKind = ManualGraphKind.MATH_CURVE,
-          graphCaption = "Ceiling staircase lifting fractional parts upward",
           futureUseTitle = "Minimum Batch Calculator",
           futureUseRecipe = "Divide item count by container size and pass through Ceiling to find required batches.",
         )
@@ -255,15 +234,14 @@ object ManualRepository {
       ComponentType.MIN ->
         ManualEntry(
           type = type,
-          formula = "Out = lowest of A and B",
+          explanation = "Compares Numbers A and B and outputs whichever one is smaller.",
+          formula = "Out = min(A, B)",
           computations =
             listOf(
               ComputationRow("A = 4, B = 9", "Out = 4"),
               ComputationRow("A = 12, B = 7", "Out = 7"),
               ComputationRow("A = -3, B = 0", "Out = -3"),
             ),
-          graphKind = ManualGraphKind.MATH_CURVE,
-          graphCaption = "Clamped ceiling line y = min(x, 2) capping values at B = 2",
           futureUseTitle = "Upper Bound Clamper (0..7)",
           futureUseRecipe = "Set Constant B = 7 inside Min so an 8x8 Screen X/Y coordinate never exceeds pixel 7.",
         )
@@ -271,15 +249,14 @@ object ManualRepository {
       ComponentType.MAX ->
         ManualEntry(
           type = type,
-          formula = "Out = highest of A and B",
+          explanation = "Compares Numbers A and B and outputs whichever one is larger.",
+          formula = "Out = max(A, B)",
           computations =
             listOf(
               ComputationRow("A = 4, B = 9", "Out = 9"),
               ComputationRow("A = -5, B = 0", "Out = 0"),
               ComputationRow("A = 6, B = 6", "Out = 6"),
             ),
-          graphKind = ManualGraphKind.MATH_CURVE,
-          graphCaption = "Clamped floor line y = max(x, 0) blocking negative values",
           futureUseTitle = "Lower Bound Clamper (>= 0)",
           futureUseRecipe = "Set Constant B = 0 inside Max to keep subtracted values clamped at 0 or above.",
         )
@@ -287,15 +264,14 @@ object ManualRepository {
       ComponentType.AND ->
         ManualEntry(
           type = type,
-          formula = "Out = TRUE only when A = TRUE AND B = TRUE",
+          explanation = "Outputs TRUE only when both Bool inputs A and B are TRUE at the same time.",
+          formula = "Out = A && B",
           computations =
             listOf(
-              ComputationRow("A = 1, B = 1", "Out = TRUE"),
-              ComputationRow("A = 1, B = 0", "Out = FALSE"),
-              ComputationRow("A = 0, B = 0", "Out = FALSE"),
+              ComputationRow("A = TRUE, B = TRUE", "Out = TRUE"),
+              ComputationRow("A = TRUE, B = FALSE", "Out = FALSE"),
+              ComputationRow("A = FALSE, B = FALSE", "Out = FALSE"),
             ),
-          graphKind = ManualGraphKind.LOGIC_WAVEFORM,
-          graphCaption = "Waveform: Out pulses high only where A and B overlap high",
           futureUseTitle = "Two-Key Safety Lock",
           futureUseRecipe = "Wire Dual Button (A, B) into AND so an action fires only when both switches are active.",
         )
@@ -303,15 +279,14 @@ object ManualRepository {
       ComponentType.OR ->
         ManualEntry(
           type = type,
-          formula = "Out = TRUE when A = TRUE OR B = TRUE (or both)",
+          explanation = "Outputs TRUE whenever A is TRUE, B is TRUE, or both are TRUE.",
+          formula = "Out = A || B",
           computations =
             listOf(
-              ComputationRow("A = 0, B = 0", "Out = FALSE"),
-              ComputationRow("A = 1, B = 0", "Out = TRUE"),
-              ComputationRow("A = 1, B = 1", "Out = TRUE"),
+              ComputationRow("A = FALSE, B = FALSE", "Out = FALSE"),
+              ComputationRow("A = TRUE, B = FALSE", "Out = TRUE"),
+              ComputationRow("A = TRUE, B = TRUE", "Out = TRUE"),
             ),
-          graphKind = ManualGraphKind.LOGIC_WAVEFORM,
-          graphCaption = "Waveform: Out stays high whenever either A or B is high",
           futureUseTitle = "Multi-Trigger Reset",
           futureUseRecipe = "Combine a manual Reset Button and an auto-limit Gate using OR into a Counter's Rst node.",
         )
@@ -319,15 +294,14 @@ object ManualRepository {
       ComponentType.NAND ->
         ManualEntry(
           type = type,
-          formula = "Out = !(A && B) — FALSE only when both A and B are TRUE",
+          explanation = "Opposite of AND: outputs FALSE only when both A and B are TRUE.",
+          formula = "Out = !(A && B)",
           computations =
             listOf(
-              ComputationRow("A = 1, B = 1", "Out = FALSE"),
-              ComputationRow("A = 1, B = 0", "Out = TRUE"),
-              ComputationRow("A = 0, B = 0", "Out = TRUE"),
+              ComputationRow("A = TRUE, B = TRUE", "Out = FALSE"),
+              ComputationRow("A = TRUE, B = FALSE", "Out = TRUE"),
+              ComputationRow("A = FALSE, B = FALSE", "Out = TRUE"),
             ),
-          graphKind = ManualGraphKind.LOGIC_WAVEFORM,
-          graphCaption = "Waveform: Out drops low only during A & B simultaneous high",
           futureUseTitle = "Universal Gate Building Block",
           futureUseRecipe = "Any logic gate (NOT, AND, OR) can be built purely by chaining NAND gates together.",
         )
@@ -335,30 +309,28 @@ object ManualRepository {
       ComponentType.NOR ->
         ManualEntry(
           type = type,
-          formula = "Out = !(A || B) — TRUE only when both A and B are FALSE",
+          explanation = "Opposite of OR: outputs TRUE only while both A and B are FALSE.",
+          formula = "Out = !(A || B)",
           computations =
             listOf(
-              ComputationRow("A = 0, B = 0", "Out = TRUE"),
-              ComputationRow("A = 1, B = 0", "Out = FALSE"),
-              ComputationRow("A = 1, B = 1", "Out = FALSE"),
+              ComputationRow("A = FALSE, B = FALSE", "Out = TRUE"),
+              ComputationRow("A = TRUE, B = FALSE", "Out = FALSE"),
+              ComputationRow("A = TRUE, B = TRUE", "Out = FALSE"),
             ),
-          graphKind = ManualGraphKind.LOGIC_WAVEFORM,
-          graphCaption = "Waveform: Out is high only while both A and B remain low",
           futureUseTitle = "Idle State Detector",
-          futureUseRecipe = "Connect two system status signals into NOR to light an IDLE Screen when both are off.",
+          futureUseRecipe = "Connect two status signals into NOR to light an IDLE Screen when both are off.",
         )
 
       ComponentType.NOT ->
         ManualEntry(
           type = type,
-          formula = "Out = !In (inverts Bool signal)",
+          explanation = "Flips a Bool signal: TRUE becomes FALSE, and FALSE becomes TRUE.",
+          formula = "Out = !In",
           computations =
             listOf(
               ComputationRow("In = TRUE", "Out = FALSE"),
               ComputationRow("In = FALSE", "Out = TRUE"),
             ),
-          graphKind = ManualGraphKind.LOGIC_WAVEFORM,
-          graphCaption = "Waveform: Out is the exact mirror opposite of In",
           futureUseTitle = "Active-Low Alarm",
           futureUseRecipe = "Invert a toggle Button or Equal Gate to trigger when a condition stops being true.",
         )
@@ -366,31 +338,29 @@ object ManualRepository {
       ComponentType.XOR ->
         ManualEntry(
           type = type,
-          formula = "Out = (A != B) — TRUE when A and B differ",
+          explanation = "Exclusive OR: outputs TRUE only when inputs A and B are different.",
+          formula = "Out = (A != B)",
           computations =
             listOf(
-              ComputationRow("A = 1, B = 0", "Out = TRUE"),
-              ComputationRow("A = 0, B = 1", "Out = TRUE"),
-              ComputationRow("A = 1, B = 1", "Out = FALSE"),
+              ComputationRow("A = TRUE, B = FALSE", "Out = TRUE"),
+              ComputationRow("A = FALSE, B = TRUE", "Out = TRUE"),
+              ComputationRow("A = TRUE, B = TRUE", "Out = FALSE"),
             ),
-          graphKind = ManualGraphKind.LOGIC_WAVEFORM,
-          graphCaption = "Waveform: Out goes high only when A and B are unequal",
-          futureUseTitle = "2-Way Hallway Light Switch",
+          futureUseTitle = "2-Way Light Switch",
           futureUseRecipe = "Wire Dual Button (both Toggleable) into XOR -> Screen so flipping either switch flips the output.",
         )
 
       ComponentType.XNOR ->
         ManualEntry(
           type = type,
-          formula = "Out = (A == B) — TRUE when A and B match",
+          explanation = "Outputs TRUE whenever Bool inputs A and B match each other.",
+          formula = "Out = (A == B)",
           computations =
             listOf(
-              ComputationRow("A = 1, B = 1", "Out = TRUE"),
-              ComputationRow("A = 0, B = 0", "Out = TRUE"),
-              ComputationRow("A = 1, B = 0", "Out = FALSE"),
+              ComputationRow("A = TRUE, B = TRUE", "Out = TRUE"),
+              ComputationRow("A = FALSE, B = FALSE", "Out = TRUE"),
+              ComputationRow("A = TRUE, B = FALSE", "Out = FALSE"),
             ),
-          graphKind = ManualGraphKind.LOGIC_WAVEFORM,
-          graphCaption = "Waveform: Out goes high whenever A and B are identical",
           futureUseTitle = "2-Bit Password Match",
           futureUseRecipe = "Compare two Toggle Buttons against a secret pattern using XNOR + AND.",
         )
@@ -398,31 +368,29 @@ object ManualRepository {
       ComponentType.EQUAL ->
         ManualEntry(
           type = type,
-          formula = "Out = (A == B) -> Bool (A or B uses configured constant if unwired)",
+          explanation = "Checks if Number A equals Number B and outputs a Bool result.",
+          formula = "Out = (A == B) -> Bool",
           computations =
             listOf(
               ComputationRow("A = 5, B = 5", "Out = TRUE"),
               ComputationRow("A = 5, B = 4", "Out = FALSE"),
-              ComputationRow("Unwired B=7, A=7", "Out = TRUE"),
+              ComputationRow("A = 7, Const B = 7", "Out = TRUE"),
             ),
-          graphKind = ManualGraphKind.THRESHOLD_COMPARE,
-          graphCaption = "Comparison spike: TRUE only at A = B (shown for B = 3)",
-          futureUseTitle = "Target Number Hit Detector",
+          futureUseTitle = "Target Hit Detector",
           futureUseRecipe = "Configure Constant B = 5 inside Equal and wire Counter -> A to trigger an event at count 5.",
         )
 
       ComponentType.GREATER_THAN ->
         ManualEntry(
           type = type,
-          formula = "Out = (A > B) -> Bool (supports constant A/B when unwired)",
+          explanation = "Outputs TRUE when Number A is strictly greater than Number B.",
+          formula = "Out = (A > B) -> Bool",
           computations =
             listOf(
               ComputationRow("A = 6, B = 3", "Out = TRUE"),
               ComputationRow("A = 3, B = 3", "Out = FALSE"),
               ComputationRow("A = 1, B = 3", "Out = FALSE"),
             ),
-          graphKind = ManualGraphKind.THRESHOLD_COMPARE,
-          graphCaption = "Threshold region: TRUE strictly above B (shown for B = 3)",
           futureUseTitle = "Overflow Guard",
           futureUseRecipe = "Set B = 7 in Greater Than -> Signal Edge -> Counter Rst to reset whenever count exceeds 7.",
         )
@@ -430,31 +398,29 @@ object ManualRepository {
       ComponentType.LESS_THAN ->
         ManualEntry(
           type = type,
-          formula = "Out = (A < B) -> Bool (supports constant A/B when unwired)",
+          explanation = "Outputs TRUE when Number A is strictly less than Number B.",
+          formula = "Out = (A < B) -> Bool",
           computations =
             listOf(
               ComputationRow("A = 2, B = 5", "Out = TRUE"),
               ComputationRow("A = 5, B = 5", "Out = FALSE"),
               ComputationRow("A = 8, B = 5", "Out = FALSE"),
             ),
-          graphKind = ManualGraphKind.THRESHOLD_COMPARE,
-          graphCaption = "Threshold region: TRUE strictly below B (shown for B = 3)",
-          futureUseTitle = "Low-Battery / Under-Limit Alert",
+          futureUseTitle = "Under-Limit Alert",
           futureUseRecipe = "Set B = 2 inside Less Than to turn on a warning Screen whenever a value drops below 2.",
         )
 
       ComponentType.GREATER_OR_EQUAL ->
         ManualEntry(
           type = type,
-          formula = "Out = (A >= B) -> Bool (supports constant A/B when unwired)",
+          explanation = "Outputs TRUE when Number A is greater than or equal to Number B.",
+          formula = "Out = (A >= B) -> Bool",
           computations =
             listOf(
               ComputationRow("A = 5, B = 5", "Out = TRUE"),
               ComputationRow("A = 8, B = 5", "Out = TRUE"),
               ComputationRow("A = 4, B = 5", "Out = FALSE"),
             ),
-          graphKind = ManualGraphKind.THRESHOLD_COMPARE,
-          graphCaption = "Threshold region: TRUE at and above B (shown for B = 3)",
           futureUseTitle = "Stage Unlock Gate",
           futureUseRecipe = "Set Constant B = 10 to unlock a downstream circuit once a Counter reaches 10 or more.",
         )
@@ -462,15 +428,14 @@ object ManualRepository {
       ComponentType.LESS_OR_EQUAL ->
         ManualEntry(
           type = type,
-          formula = "Out = (A <= B) -> Bool (supports constant A/B when unwired)",
+          explanation = "Outputs TRUE when Number A is less than or equal to Number B.",
+          formula = "Out = (A <= B) -> Bool",
           computations =
             listOf(
               ComputationRow("A = 3, B = 3", "Out = TRUE"),
               ComputationRow("A = 1, B = 3", "Out = TRUE"),
               ComputationRow("A = 4, B = 3", "Out = FALSE"),
             ),
-          graphKind = ManualGraphKind.THRESHOLD_COMPARE,
-          graphCaption = "Threshold region: TRUE at and below B (shown for B = 3)",
           futureUseTitle = "Safe Range Window",
           futureUseRecipe = "Combine Greater or Equal (B=2) and Less or Equal (B=6) with AND to detect range 2..6.",
         )
@@ -478,49 +443,184 @@ object ManualRepository {
       ComponentType.BUTTON ->
         ManualEntry(
           type = type,
-          formula = "Momentary: sends TRUE pulse (~400ms) per tap. Toggleable: latches ON/OFF.",
+          explanation = "Interactive Bool emitter. Sends a brief 400ms pulse by default, or latches ON/OFF when Toggleable is enabled.",
+          formula = "Tap -> Pulse (400ms) or Toggle (ON/OFF)",
           computations =
             listOf(
               ComputationRow("Tap (Momentary)", "TRUE 400ms -> FALSE"),
               ComputationRow("Tap 1 (Toggleable)", "Latches TRUE (ON)"),
               ComputationRow("Tap 2 (Toggleable)", "Latches FALSE (OFF)"),
             ),
-          graphKind = ManualGraphKind.LOGIC_WAVEFORM,
-          graphCaption = "Waveform comparing brief Momentary pulse vs latched Toggle mode",
           futureUseTitle = "Manual Clock & Mode Switch",
-          futureUseRecipe = "Use Momentary Buttons to step Counters, and Toggleable Buttons to enable/disable Gates.",
+          futureUseRecipe = "Use Momentary Buttons to step Counters or save Memory, and Toggleable Buttons for switches.",
         )
 
       ComponentType.DUAL_BUTTON ->
         ManualEntry(
           type = type,
-          formula = "Top/Left pad controls Out A; Bottom/Right pad controls Out B independently.",
+          explanation = "Compact two-in-one Bool control with independent pads A and B. Each pad can be configured as pulse or toggle.",
+          formula = "Pad A -> Out A | Pad B -> Out B",
           computations =
             listOf(
               ComputationRow("Tap Pad A", "Out A = TRUE, Out B unchanged"),
               ComputationRow("Tap Pad B", "Out B = TRUE, Out A unchanged"),
-              ComputationRow("Independent Config", "A & B each toggle or pulse"),
+              ComputationRow("Independent Config", "A & B toggle or pulse separately"),
             ),
-          graphKind = ManualGraphKind.LOGIC_WAVEFORM,
-          graphCaption = "Dual independent channels A and B firing on their own taps",
           futureUseTitle = "Compact X/Y Controller",
-          futureUseRecipe = "Wire A -> Counter X and B -> Counter Y to steer an 8x8 Screen pixel cursor from one 2x2 tile.",
+          futureUseRecipe = "Wire A -> Counter X and B -> Counter Y to steer an 8x8 Screen pixel cursor from one tile.",
         )
 
       ComponentType.SIGNAL_EDGE ->
         ManualEntry(
           type = type,
-          formula = "Detects False -> True transition on In and emits a single clean TRUE pulse.",
+          explanation = "Detects when a Bool input changes from FALSE to TRUE and converts it into a single brief TRUE pulse.",
+          formula = "In: FALSE -> TRUE => single pulse",
           computations =
             listOf(
               ComputationRow("In: FALSE -> TRUE", "Out emits 1 pulse (TRUE)"),
               ComputationRow("In stays TRUE", "Out returns to FALSE"),
               ComputationRow("In: FALSE -> TRUE again", "Out emits 1 new pulse"),
             ),
-          graphKind = ManualGraphKind.LOGIC_WAVEFORM,
-          graphCaption = "Waveform: long sustained In signal narrowed into a sharp single pulse",
           futureUseTitle = "Continuous-to-Step Converter",
-          futureUseRecipe = "Place Signal Edge between a Toggle Button (or Greater Than Gate) and a Counter's +1 input.",
+          futureUseRecipe = "Place Signal Edge between a Toggle Button (or Gate) and a Counter's +1 or Memory's Sav input.",
+        )
+
+      ComponentType.CONSTANT ->
+        ManualEntry(
+          type = type,
+          explanation = "Universal signal source that can connect to ANY input (Bool, Number, String, or Universal). Configure it as Number, String, Bool, or Undefined.",
+          formula = "Out = Configured Number / String / Bool / Undefined",
+          computations =
+            listOf(
+              ComputationRow("Mode = Number (42)", "Out = 42 (Universal)"),
+              ComputationRow("Mode = String (\"Hi\")", "Out = \"Hi\" (Universal)"),
+              ComputationRow("Mode = Bool (TRUE)", "Out = TRUE (Universal)"),
+              ComputationRow("Mode = Undefined", "Out = -- (Unconnected)"),
+            ),
+          futureUseTitle = "Preset Data Source",
+          futureUseRecipe = "Feed a Constant String into 1-Bit Memory Val or Compare(Str) to build a stored passcode.",
+        )
+
+      ComponentType.STRING_CONCAT ->
+        ManualEntry(
+          type = type,
+          explanation = "Joins String A and String +B together in order, placing B right at the end of A.",
+          formula = "Out = A + B",
+          computations =
+            listOf(
+              ComputationRow("A = \"Hello\", +B = \"!\"", "Out = \"Hello!\""),
+              ComputationRow("A = \"AB\", +B = \"CD\"", "Out = \"ABCD\""),
+              ComputationRow("A = \"Hi\", +B = \"\"", "Out = \"Hi\""),
+            ),
+          futureUseTitle = "Dynamic Message Builder",
+          futureUseRecipe = "Combine two Constant strings or Split/Substring slices into a single Screen readout.",
+        )
+
+      ComponentType.STRING_COMPARE_BOOL ->
+        ManualEntry(
+          type = type,
+          explanation = "Checks whether String A and String B match exactly, outputting a Bool TRUE or FALSE.",
+          formula = "Out = (A == B) -> Bool",
+          computations =
+            listOf(
+              ComputationRow("A = \"KEY\", B = \"KEY\"", "Out = TRUE"),
+              ComputationRow("A = \"KEY\", B = \"key\"", "Out = FALSE"),
+              ComputationRow("A = \"ABC\", B = \"XYZ\"", "Out = FALSE"),
+            ),
+          futureUseTitle = "Text Password Lock",
+          futureUseRecipe = "Compare a user input or Memory string against a Constant passcode to unlock a gate.",
+        )
+
+      ComponentType.STRING_COMPARE_STR ->
+        ManualEntry(
+          type = type,
+          explanation = "Compares String A and String B. If they match, it lets the matching String pass through to Out.",
+          formula = "If A == B -> Out = A (else Unconnected)",
+          computations =
+            listOf(
+              ComputationRow("A = \"PASS\", B = \"PASS\"", "Out = \"PASS\""),
+              ComputationRow("A = \"PASS\", B = \"FAIL\"", "Out = -- (blocked)"),
+              ComputationRow("A = \"OK\", B = \"OK\"", "Out = \"OK\""),
+            ),
+          futureUseTitle = "Verified String Filter",
+          futureUseRecipe = "Gate a string pipeline so downstream displays only receive verified text.",
+        )
+
+      ComponentType.STRING_LENGTH ->
+        ManualEntry(
+          type = type,
+          explanation = "Counts how many characters (indexes) are inside String A and outputs the count as a Number.",
+          formula = "Out = length(A) -> Number",
+          computations =
+            listOf(
+              ComputationRow("A = \"Hello\"", "Out = 5"),
+              ComputationRow("A = \"AI\"", "Out = 2"),
+              ComputationRow("A = \"\"", "Out = 0"),
+            ),
+          futureUseTitle = "Auto End-Index Controller",
+          futureUseRecipe = "Wire Length -> Equal or Substring ind2 to dynamically match the end of any string.",
+        )
+
+      ComponentType.STRING_REVERSE ->
+        ManualEntry(
+          type = type,
+          explanation = "Flips the character order of String A from back to front.",
+          formula = "Out = reverse(A)",
+          computations =
+            listOf(
+              ComputationRow("A = \"ABC\"", "Out = \"CBA\""),
+              ComputationRow("A = \"Hello\"", "Out = \"olleH\""),
+              ComputationRow("A = \"1234\"", "Out = \"4321\""),
+            ),
+          futureUseTitle = "Palindrome Checker",
+          futureUseRecipe = "Wire String -> Reverse -> Compare(Bool) against the original string to detect palindromes.",
+        )
+
+      ComponentType.STRING_SPLIT ->
+        ManualEntry(
+          type = type,
+          explanation = "Extracts the single character at 1-based position Ind from String Str.",
+          formula = "Out = Str[Ind] (1-based index)",
+          computations =
+            listOf(
+              ComputationRow("Str = \"Hello\", Ind = 1", "Out = \"H\""),
+              ComputationRow("Str = \"Hello\", Ind = 3", "Out = \"l\""),
+              ComputationRow("Str = \"Hello\", Ind = 5", "Out = \"o\""),
+              ComputationRow("Str = \"Hello\", Ind = 9", "Out = \"\""),
+            ),
+          futureUseTitle = "Scrolling Marquee Ticker",
+          futureUseRecipe = "Feed a 1..Length Counter into Split Ind to step through a message one letter at a time.",
+        )
+
+      ComponentType.STRING_SUBSTRING ->
+        ManualEntry(
+          type = type,
+          explanation = "Slices the characters from 1-based start index ind1 through end index ind2 (inclusive) out of String Str.",
+          formula = "Out = Str[ind1 .. ind2] (1-based)",
+          computations =
+            listOf(
+              ComputationRow("Str=\"Hello\" (12345), ind1=3, ind2=5", "Out = \"llo\""),
+              ComputationRow("Str=\"Hello\", ind1=1, ind2=2", "Out = \"He\""),
+              ComputationRow("Str=\"Hello\", ind1=2, ind2=4", "Out = \"ell\""),
+            ),
+          futureUseTitle = "Text Window Extractor",
+          futureUseRecipe = "Wire Counter -> ind1 and Counter+2 -> ind2 to slide a 3-letter window across any text.",
+        )
+
+      ComponentType.MEMORY_1BIT ->
+        ManualEntry(
+          type = type,
+          explanation = "Permanent 1-bit Universal memory. Sav stores Val, Rel releases the saved value to Out, and the saved data stays intact even after Rel turns off until Rst clears it.",
+          formula = "Sav -> store Val | Rel -> emit saved | Rst -> clear",
+          computations =
+            listOf(
+              ComputationRow("Val=42, Sav=TRUE", "Saves 42 permanently"),
+              ComputationRow("Rel=TRUE", "Out = 42 (saved value stays)"),
+              ComputationRow("Rel=FALSE", "Out = -- (42 still saved!)"),
+              ComputationRow("Rst=TRUE", "Clears memory to --"),
+            ),
+          futureUseTitle = "Saveable Register / Latch",
+          futureUseRecipe = "Wire a Button to Sav, another to Rel, and a Constant to Val to store Numbers, Bools, or Strings permanently.",
         )
     }
 }

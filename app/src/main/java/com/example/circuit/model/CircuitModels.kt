@@ -3,6 +3,7 @@ package com.example.circuit.model
 import androidx.compose.ui.graphics.Color
 import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeNumberGreen
+import com.example.ui.theme.NodeStringViolet
 import com.example.ui.theme.NodeUniversalWhite
 import java.util.UUID
 
@@ -18,11 +19,14 @@ enum class ComponentCategory(val displayName: String) {
   MATH("Math"),
   GATES("Gates"),
   CONTROL("Control"),
+  STRING("String"),
+  MEMORY("Memory"),
 }
 
 enum class SignalType(val displayName: String, val color: Color) {
   BOOL("Bool", NodeBoolOrange),
   NUMBER("Number", NodeNumberGreen),
+  STRING("String", NodeStringViolet),
   UNIVERSAL("Universal", NodeUniversalWhite),
 }
 
@@ -31,10 +35,19 @@ enum class NodeDirection {
   OUTPUT,
 }
 
+enum class ConstantMode(val displayName: String) {
+  UNDEFINED("Undefined"),
+  NUMBER("Number"),
+  STRING("String"),
+  BOOL("Bool"),
+}
+
 sealed interface SignalValue {
   data class BoolVal(val value: Boolean) : SignalValue
 
   data class NumberVal(val value: Double) : SignalValue
+
+  data class StringVal(val value: String) : SignalValue
 
   data object Unconnected : SignalValue
 }
@@ -201,7 +214,7 @@ enum class ComponentType(
     category = ComponentCategory.MATH,
     miniCategory = "State",
     gridSpan = 2,
-    description = "Increments on +1 pulse and resets to 0 on Rst.",
+    description = "Increments on +1 pulse and resets to default value on Rst.",
     ports =
       listOf(
         PortSpec("inc", "+1", NodeDirection.INPUT, SignalType.BOOL, 0f, 0.30f),
@@ -478,10 +491,139 @@ enum class ComponentType(
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
       ),
   ),
+  CONSTANT(
+    displayName = "Constant",
+    shortLabel = "CONST",
+    category = ComponentCategory.CONTROL,
+    miniCategory = "Universal",
+    gridSpan = 2,
+    description = "Outputs a configured Number, String, Bool, or Undefined Universal signal.",
+    ports =
+      listOf(
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.50f),
+      ),
+  ),
+
+  // --- STRING: (Basic) ---
+  STRING_CONCAT(
+    displayName = "Concat",
+    shortLabel = "A+B",
+    category = ComponentCategory.STRING,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Combines String A and B into AB (B appended at the end).",
+    ports =
+      listOf(
+        PortSpec("a", "A", NodeDirection.INPUT, SignalType.STRING, 0f, 0.30f),
+        PortSpec("b", "+B", NodeDirection.INPUT, SignalType.STRING, 0f, 0.70f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.STRING, 1f, 0.50f),
+      ),
+  ),
+  STRING_COMPARE_BOOL(
+    displayName = "Compare (Bool)",
+    shortLabel = "A=B?",
+    category = ComponentCategory.STRING,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Compares Strings A and B and outputs True when they match.",
+    ports =
+      listOf(
+        PortSpec("a", "A", NodeDirection.INPUT, SignalType.STRING, 0f, 0.30f),
+        PortSpec("b", "B", NodeDirection.INPUT, SignalType.STRING, 0f, 0.70f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
+      ),
+  ),
+  STRING_COMPARE_STR(
+    displayName = "Compare (Str)",
+    shortLabel = "A==B",
+    category = ComponentCategory.STRING,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Compares Strings A and B and passes the matching String through.",
+    ports =
+      listOf(
+        PortSpec("a", "A", NodeDirection.INPUT, SignalType.STRING, 0f, 0.30f),
+        PortSpec("b", "B", NodeDirection.INPUT, SignalType.STRING, 0f, 0.70f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.STRING, 1f, 0.50f),
+      ),
+  ),
+  STRING_LENGTH(
+    displayName = "Length",
+    shortLabel = "LEN",
+    category = ComponentCategory.STRING,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Counts how many characters/indexes are in String A.",
+    ports =
+      listOf(
+        PortSpec("in", "A", NodeDirection.INPUT, SignalType.STRING, 0f, 0.50f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
+      ),
+  ),
+  STRING_REVERSE(
+    displayName = "Reverse",
+    shortLabel = "REV",
+    category = ComponentCategory.STRING,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Reverses the characters of String A (ABC -> CBA).",
+    ports =
+      listOf(
+        PortSpec("in", "A", NodeDirection.INPUT, SignalType.STRING, 0f, 0.50f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.STRING, 1f, 0.50f),
+      ),
+  ),
+  STRING_SPLIT(
+    displayName = "Split",
+    shortLabel = "SPL",
+    category = ComponentCategory.STRING,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Outputs the single character at 1-based index Ind from String Str.",
+    ports =
+      listOf(
+        PortSpec("ind", "Ind", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.30f),
+        PortSpec("str", "Str", NodeDirection.INPUT, SignalType.STRING, 0f, 0.70f),
+        PortSpec("out", "Str", NodeDirection.OUTPUT, SignalType.STRING, 1f, 0.50f),
+      ),
+  ),
+  STRING_SUBSTRING(
+    displayName = "Substring",
+    shortLabel = "SUB",
+    category = ComponentCategory.STRING,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Takes characters from 1-based index ind1 through ind2 of String Str.",
+    ports =
+      listOf(
+        PortSpec("ind1", "ind1", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.22f),
+        PortSpec("ind2", "ind2", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.50f),
+        PortSpec("str", "Str", NodeDirection.INPUT, SignalType.STRING, 0f, 0.78f),
+        PortSpec("out", "Taken", NodeDirection.OUTPUT, SignalType.STRING, 1f, 0.50f),
+      ),
+  ),
+
+  // --- MEMORY ---
+  MEMORY_1BIT(
+    displayName = "1-Bit Memory",
+    shortLabel = "MEM",
+    category = ComponentCategory.MEMORY,
+    gridSpan = 2,
+    description = "Permanent Universal memory: Save stores Val, Rel releases Out, Rst clears.",
+    ports =
+      listOf(
+        PortSpec("val", "Val", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.16f),
+        PortSpec("save", "Sav", NodeDirection.INPUT, SignalType.BOOL, 0f, 0.39f),
+        PortSpec("rst", "Rst", NodeDirection.INPUT, SignalType.BOOL, 0f, 0.61f),
+        PortSpec("rel", "Rel", NodeDirection.INPUT, SignalType.BOOL, 0f, 0.84f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.50f),
+      ),
+  ),
 }
 
 data class ComponentConfig(
   val counterStep: Double = 1.0,
+  val counterDefault: Double = 0.0,
   val buttonToggleable: Boolean = false,
   val dualButtonAToggleable: Boolean = false,
   val dualButtonBToggleable: Boolean = false,
@@ -492,6 +634,10 @@ data class ComponentConfig(
   val constA: Double = 0.0,
   val constB: Double = 0.0,
   val constIn: Double = 0.0,
+  val constantMode: ConstantMode = ConstantMode.UNDEFINED,
+  val constantNumber: Double = 0.0,
+  val constantString: String = "",
+  val constantBool: Boolean = false,
 )
 
 data class ComponentRuntime(
@@ -510,6 +656,7 @@ data class ComponentRuntime(
   val dualActiveB: Boolean = false,
   val dualPulseUntilBMs: Long = 0L,
   val litPixels: Set<Pair<Int, Int>> = emptySet(),
+  val savedMemoryValue: SignalValue = SignalValue.Unconnected,
   val divideByZero: Boolean = false,
 )
 
@@ -582,5 +729,6 @@ fun SignalValue.formatShort(): String =
   when (this) {
     is SignalValue.BoolVal -> if (value) "TRUE" else "FALSE"
     is SignalValue.NumberVal -> formatNumberClean(value)
+    is SignalValue.StringVal -> "\"$value\""
     SignalValue.Unconnected -> "--"
   }

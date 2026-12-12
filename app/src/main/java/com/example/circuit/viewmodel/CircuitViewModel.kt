@@ -1,16 +1,23 @@
 package com.example.circuit.viewmodel
 
+import android.app.Application
 import androidx.compose.ui.geometry.Offset
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.circuit.data.CircuitSaveCodec
+import com.example.circuit.data.CircuitSaveStorage
+import com.example.circuit.data.SaveSlotInfo
+import com.example.circuit.data.SavedCircuitSnapshot
 import com.example.circuit.engine.CircuitSimulator
 import com.example.circuit.engine.WireValidationResult
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentCategory
 import com.example.circuit.model.ComponentConfig
 import com.example.circuit.model.ComponentType
+import com.example.circuit.model.ConstantMode
 import com.example.circuit.model.NodeRef
 import com.example.circuit.model.PendingBuildPlacement
+import com.example.circuit.model.SignalValue
 import com.example.circuit.model.ToolMode
 import com.example.circuit.model.Wire
 import com.example.circuit.model.rotateNormCoords
@@ -36,14 +43,18 @@ data class CircuitUiState(
   val cameraOffset: Offset = Offset.Zero,
   val zoom: Float = 1f,
   val isManualOpen: Boolean = false,
+  val isSavesOpen: Boolean = false,
+  val saveSlots: List<SaveSlotInfo> = emptyList(),
 ) {
   val selectedComponent: CircuitComponent?
     get() = components.find { it.id == selectedComponentId }
 }
 
-class CircuitViewModel : ViewModel() {
+class CircuitViewModel(application: Application) : AndroidViewModel(application) {
 
-  private val _uiState = MutableStateFlow(CircuitUiState())
+  private val saveStorage = CircuitSaveStorage(application.filesDir.resolve("circuit_saves"))
+
+  private val _uiState = MutableStateFlow(CircuitUiState(saveSlots = saveStorage.listSlots()))
   val uiState: StateFlow<CircuitUiState> = _uiState.asStateFlow()
 
   init {
@@ -64,11 +75,145 @@ class CircuitViewModel : ViewModel() {
   }
 
   fun openManual() {
-    _uiState.update { it.copy(isManualOpen = true) }
+    _uiState.update { it.copy(isManualOpen = true, isSavesOpen = false) }
   }
 
   fun closeManual() {
     _uiState.update { it.copy(isManualOpen = false) }
+  }
+
+  fun openSaves() {
+    _uiState.update {
+      it.copy(
+        isSavesOpen = true,
+        isManualOpen = false,
+        saveSlots = saveStorage.listSlots(),
+      )
+    }
+  }
+
+  fun closeSaves() {
+    _uiState.update { it.copy(isSavesOpen = false) }
+  }
+
+  fun showStatusHint(message: String, isError: Boolean = false) {
+    _uiState.update { it.copy(statusHint = message, statusHintIsError = isError) }
+  }
+
+  fun saveToSlot(slotIndex: Int) {
+    val state = _uiState.value
+    val snapshot =
+      SavedCircuitSnapshot(
+        appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+        savedAtMs = System.currentTimeMillis(),
+        cameraOffsetX = state.cameraOffset.x,
+        cameraOffsetY = state.cameraOffset.y,
+        zoom = state.zoom,
+        components = state.components,
+        wires = state.wires,
+      )
+    saveStorage
+      .saveToSlot(slotIndex, snapshot)
+      .onSuccess {
+        _uiState.update {
+          it.copy(
+            saveSlots = saveStorage.listSlots(),
+            statusHint = "Saved to Slot $slotIndex",
+            statusHintIsError = false,
+          )
+        }
+      }
+      .onFailure { err ->
+        _uiState.update {
+          it.copy(
+            statusHint = err.message ?: "Failed to save Slot $slotIndex",
+            statusHintIsError = true,
+          )
+        }
+      }
+  }
+
+  fun loadFromSlot(slotIndex: Int) {
+    saveStorage
+      .loadFromSlot(slotIndex)
+      .onSuccess { snapshot -> applyLoadedSnapshot(snapshot, "Loaded Slot $slotIndex") }
+      .onFailure { err ->
+        _uiState.update {
+          it.copy(
+            statusHint = err.message ?: "Failed to load Slot $slotIndex",
+            statusHintIsError = true,
+          )
+        }
+      }
+  }
+
+  fun deleteSaveSlot(slotIndex: Int) {
+    saveStorage
+      .deleteSlot(slotIndex)
+      .onSuccess {
+        _uiState.update {
+          it.copy(
+            saveSlots = saveStorage.listSlots(),
+            statusHint = "Cleared Slot $slotIndex",
+            statusHintIsError = false,
+          )
+        }
+      }
+  }
+
+  fun getSlotExportJson(slotIndex: Int): Result<String> = saveStorage.encodeSlotForDownload(slotIndex)
+
+  fun buildCurrentExportJson(slotName: String = "Circuit"): String {
+    val state = _uiState.value
+    val snapshot =
+      SavedCircuitSnapshot(
+        appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+        savedAtMs = System.currentTimeMillis(),
+        cameraOffsetX = state.cameraOffset.x,
+        cameraOffsetY = state.cameraOffset.y,
+        zoom = state.zoom,
+        components = state.components,
+        wires = state.wires,
+      )
+    return CircuitSaveCodec.encode(snapshot, slotName = slotName)
+  }
+
+  fun importCircuitJson(rawJson: String): Boolean {
+    val decoded = CircuitSaveCodec.decode(rawJson)
+    return decoded.fold(
+      onSuccess = { snapshot ->
+        applyLoadedSnapshot(snapshot, "Imported circuit (${snapshot.components.size} parts)")
+        true
+      },
+      onFailure = { err ->
+        _uiState.update {
+          it.copy(
+            statusHint = "Import failed: ${err.message ?: "Invalid file"}",
+            statusHintIsError = true,
+          )
+        }
+        false
+      },
+    )
+  }
+
+  private fun applyLoadedSnapshot(snapshot: SavedCircuitSnapshot, hint: String) {
+    val stepped =
+      CircuitSimulator.step(snapshot.components, snapshot.wires, System.currentTimeMillis())
+    _uiState.update { state ->
+      state.copy(
+        components = stepped,
+        wires = snapshot.wires,
+        cameraOffset = Offset(snapshot.cameraOffsetX, snapshot.cameraOffsetY),
+        zoom = snapshot.zoom.coerceIn(0.45f, 2.2f),
+        pendingPlacement = null,
+        selectedComponentId = null,
+        selectedWireOrigin = null,
+        isSavesOpen = false,
+        statusHint = hint,
+        statusHintIsError = false,
+      )
+    }
   }
 
   fun selectTool(tool: ToolMode) {
@@ -447,18 +592,54 @@ class CircuitViewModel : ViewModel() {
     updateComponentConfig(componentId) { it.copy(counterStep = stepAmount) }
   }
 
+  fun updateCounterDefault(componentId: String, defaultValue: Double) {
+    updateComponentConfig(componentId) { it.copy(counterDefault = defaultValue) }
+  }
+
   fun resetCounterValue(componentId: String) {
     _uiState.update { state ->
       val updated =
         state.components.map { comp ->
           if (comp.id == componentId && comp.type == ComponentType.COUNTER) {
-            comp.copy(runtime = comp.runtime.copy(counterValue = 0.0))
+            comp.copy(runtime = comp.runtime.copy(counterValue = comp.config.counterDefault))
           } else {
             comp
           }
         }
       val stepped = CircuitSimulator.step(updated, state.wires, System.currentTimeMillis())
       state.copy(components = stepped)
+    }
+  }
+
+  fun resetMemoryValue(componentId: String) {
+    _uiState.update { state ->
+      val updated =
+        state.components.map { comp ->
+          if (comp.id == componentId && comp.type == ComponentType.MEMORY_1BIT) {
+            comp.copy(runtime = comp.runtime.copy(savedMemoryValue = SignalValue.Unconnected))
+          } else {
+            comp
+          }
+        }
+      val stepped = CircuitSimulator.step(updated, state.wires, System.currentTimeMillis())
+      state.copy(components = stepped)
+    }
+  }
+
+  fun updateConstantConfig(
+    componentId: String,
+    mode: ConstantMode? = null,
+    numberVal: Double? = null,
+    stringVal: String? = null,
+    boolVal: Boolean? = null,
+  ) {
+    updateComponentConfig(componentId) { current ->
+      current.copy(
+        constantMode = mode ?: current.constantMode,
+        constantNumber = numberVal ?: current.constantNumber,
+        constantString = stringVal ?: current.constantString,
+        constantBool = boolVal ?: current.constantBool,
+      )
     }
   }
 

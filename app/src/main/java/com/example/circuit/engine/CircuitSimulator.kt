@@ -2,11 +2,13 @@ package com.example.circuit.engine
 
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentType
+import com.example.circuit.model.ConstantMode
 import com.example.circuit.model.NodeDirection
 import com.example.circuit.model.PortSpec
 import com.example.circuit.model.SignalType
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.Wire
+import com.example.circuit.model.formatNumberClean
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -165,7 +167,7 @@ object CircuitSimulator {
 
       var newCount = current.runtime.counterValue
       if (rstVal) {
-        newCount = 0.0
+        newCount = current.config.counterDefault
       } else if (!current.runtime.prevIncSignal && incVal) {
         newCount += current.config.counterStep
       }
@@ -189,7 +191,43 @@ object CircuitSimulator {
         )
     }
 
-    // 5. Re-propagate if any sequential counter changed so downstream math/comparators/displays update immediately
+    // 4b. Process 1-Bit Memory (permanent): Sav stores Val, Rst clears, Rel releases stored value
+    for (comp in components) {
+      if (comp.type != ComponentType.MEMORY_1BIT) continue
+      val current = stateMap[comp.id] ?: continue
+      val resolvedInputs = resolveInputs(current, wiresByTarget, stateMap)
+      val valSig = resolvedInputs["val"] ?: SignalValue.Unconnected
+      val saveSig = (resolvedInputs["save"] as? SignalValue.BoolVal)?.value ?: false
+      val rstSig = (resolvedInputs["rst"] as? SignalValue.BoolVal)?.value ?: false
+      val relSig = (resolvedInputs["rel"] as? SignalValue.BoolVal)?.value ?: false
+
+      val newSaved =
+        when {
+          rstSig -> SignalValue.Unconnected
+          saveSig && valSig != SignalValue.Unconnected -> valSig
+          else -> current.runtime.savedMemoryValue
+        }
+      val newOut = if (relSig && !rstSig) newSaved else SignalValue.Unconnected
+
+      if (
+        newSaved != current.runtime.savedMemoryValue ||
+          newOut != current.runtime.outputs["out"]
+      ) {
+        sequentialChanged = true
+      }
+
+      stateMap[comp.id] =
+        current.copy(
+          runtime =
+            current.runtime.copy(
+              inputs = resolvedInputs,
+              savedMemoryValue = newSaved,
+              outputs = mapOf("out" to newOut),
+            ),
+        )
+    }
+
+    // 5. Re-propagate if any sequential counter or memory changed so downstream nodes update immediately
     if (sequentialChanged) {
       propagateCombinational(components, wiresByTarget, stateMap)
     }
@@ -301,8 +339,8 @@ object CircuitSimulator {
         sig.value
       } else {
         when (portId) {
-          "a" -> comp.config.constA
-          "b" -> comp.config.constB
+          "a", "ind", "ind1" -> comp.config.constA
+          "b", "ind2" -> comp.config.constB
           "in" -> comp.config.constIn
           else -> 0.0
         }
@@ -311,6 +349,19 @@ object CircuitSimulator {
 
     fun bool(portId: String): Boolean =
       (inputs[portId] as? SignalValue.BoolVal)?.value ?: false
+
+    fun str(portId: String): String =
+      when (val sig = inputs[portId]) {
+        is SignalValue.StringVal -> sig.value
+        is SignalValue.NumberVal -> formatNumberClean(sig.value)
+        is SignalValue.BoolVal -> if (sig.value) "TRUE" else "FALSE"
+        else -> ""
+      }
+
+    fun hasValue(portId: String): Boolean {
+      val sig = inputs[portId]
+      return sig != null && sig != SignalValue.Unconnected
+    }
 
     return when (comp.type) {
       ComponentType.SCREEN,
@@ -328,8 +379,26 @@ object CircuitSimulator {
       ComponentType.SIGNAL_EDGE ->
         mapOf("out" to SignalValue.BoolVal(comp.runtime.edgePulseActive)) to false
 
+      ComponentType.CONSTANT -> {
+        val outVal: SignalValue =
+          when (comp.config.constantMode) {
+            ConstantMode.UNDEFINED -> SignalValue.Unconnected
+            ConstantMode.NUMBER -> SignalValue.NumberVal(comp.config.constantNumber)
+            ConstantMode.STRING -> SignalValue.StringVal(comp.config.constantString)
+            ConstantMode.BOOL -> SignalValue.BoolVal(comp.config.constantBool)
+          }
+        mapOf("out" to outVal) to false
+      }
+
       ComponentType.COUNTER ->
         mapOf("out" to SignalValue.NumberVal(comp.runtime.counterValue)) to false
+
+      ComponentType.MEMORY_1BIT -> {
+        val rel = bool("rel")
+        val rst = bool("rst")
+        val outVal = if (rel && !rst) comp.runtime.savedMemoryValue else SignalValue.Unconnected
+        mapOf("out" to outVal) to false
+      }
 
       ComponentType.ADD ->
         mapOf("out" to SignalValue.NumberVal(num("a") + num("b"))) to false
@@ -430,6 +499,51 @@ object CircuitSimulator {
 
       ComponentType.LESS_OR_EQUAL ->
         mapOf("out" to SignalValue.BoolVal(num("a") <= num("b") + 1e-9)) to false
+
+      ComponentType.STRING_CONCAT ->
+        mapOf("out" to SignalValue.StringVal(str("a") + str("b"))) to false
+
+      ComponentType.STRING_COMPARE_BOOL -> {
+        val active = hasValue("a") || hasValue("b")
+        val matches = active && str("a") == str("b")
+        mapOf("out" to SignalValue.BoolVal(matches)) to false
+      }
+
+      ComponentType.STRING_COMPARE_STR -> {
+        val active = hasValue("a") || hasValue("b")
+        val aStr = str("a")
+        val outVal: SignalValue =
+          if (active && aStr == str("b")) SignalValue.StringVal(aStr) else SignalValue.Unconnected
+        mapOf("out" to outVal) to false
+      }
+
+      ComponentType.STRING_LENGTH ->
+        mapOf("out" to SignalValue.NumberVal(str("in").length.toDouble())) to false
+
+      ComponentType.STRING_REVERSE ->
+        mapOf("out" to SignalValue.StringVal(str("in").reversed())) to false
+
+      ComponentType.STRING_SPLIT -> {
+        val s = str("str")
+        val idx = floor(num("ind")).toInt() - 1
+        val ch = if (idx in s.indices) s[idx].toString() else ""
+        mapOf("out" to SignalValue.StringVal(ch)) to false
+      }
+
+      ComponentType.STRING_SUBSTRING -> {
+        val s = str("str")
+        val start1 = floor(num("ind1")).toInt()
+        val end1 = floor(num("ind2")).toInt()
+        val startIdx = (start1 - 1).coerceAtLeast(0)
+        val endIdx = (end1 - 1).coerceAtMost(s.length - 1)
+        val taken =
+          if (s.isEmpty() || end1 < 1 || start1 > s.length || startIdx > endIdx) {
+            ""
+          } else {
+            s.substring(startIdx, endIdx + 1)
+          }
+        mapOf("out" to SignalValue.StringVal(taken)) to false
+      }
     }
   }
 }

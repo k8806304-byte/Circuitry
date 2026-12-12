@@ -24,9 +24,12 @@ val NodeNumberGreen = Color(0xFF00E676)
 val NodeNumberGreenDim = Color(0xFF004D28)
 val NodeUniversalWhite = Color(0xFFFFFFFF)
 val NodeUniversalDim = Color(0xFF5A6270)
+val NodeStringViolet = Color(0xFFC084FC)
+val NodeStringVioletDim = Color(0xFF4C1D95)
 
 // Tool & action accents
 val AccentCyan = Color(0xFF38BDF8)
+val AccentMemoryTeal = Color(0xFF2DD4BF)
 val ActionConfirmGreen = Color(0xFF00E676)
 val ActionCancelGray = Color(0xFF6B7280)
 val ActionRotateBlue = Color(0xFF60A5FA)

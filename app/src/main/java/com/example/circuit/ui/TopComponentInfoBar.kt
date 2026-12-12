@@ -31,19 +31,23 @@ import androidx.compose.ui.unit.dp
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentCategory
 import com.example.circuit.model.ComponentType
+import com.example.circuit.model.ConstantMode
 import com.example.circuit.model.NodeDirection
 import com.example.circuit.model.PendingBuildPlacement
+import com.example.circuit.model.SignalType
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.ToolMode
 import com.example.circuit.model.Wire
 import com.example.circuit.model.formatNumberClean
 import com.example.circuit.model.formatShort
 import com.example.ui.theme.AccentCyan
+import com.example.ui.theme.AccentMemoryTeal
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeNumberGreen
+import com.example.ui.theme.NodeStringViolet
 import com.example.ui.theme.SurfacePanel
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -219,6 +223,8 @@ fun TopComponentInfoBar(
                   when {
                     statusSummary.contains("TRUE") || statusSummary.contains("ON") -> NodeBoolOrange
                     comp.type.category == ComponentCategory.MATH -> NodeNumberGreen
+                    comp.type.category == ComponentCategory.STRING -> NodeStringViolet
+                    comp.type.category == ComponentCategory.MEMORY -> AccentMemoryTeal
                     else -> AccentCyan
                   },
               )
@@ -243,13 +249,13 @@ fun TopComponentInfoBar(
                   val wired = wires.any { it.toComponentId == comp.id && it.toPortId == port.id }
                   if (wired) {
                     (comp.runtime.inputs[port.id] ?: SignalValue.Unconnected).formatShort()
-                  } else if (port.signalType == com.example.circuit.model.SignalType.NUMBER &&
+                  } else if (port.signalType == SignalType.NUMBER &&
                     comp.type != ComponentType.SCREEN_8X8
                   ) {
                     val cVal =
                       when (port.id) {
-                        "a" -> comp.config.constA
-                        "b" -> comp.config.constB
+                        "a", "ind", "ind1" -> comp.config.constA
+                        "b", "ind2" -> comp.config.constB
                         "in" -> comp.config.constIn
                         else -> 0.0
                       }
@@ -337,7 +343,25 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
     ComponentType.LESS_THAN,
     ComponentType.GREATER_OR_EQUAL,
     ComponentType.LESS_OR_EQUAL,
-    ComponentType.SIGNAL_EDGE ->
+    ComponentType.SIGNAL_EDGE,
+    ComponentType.STRING_COMPARE_BOOL ->
       (comp.runtime.outputs["out"] ?: SignalValue.BoolVal(false)).formatShort()
+    ComponentType.CONSTANT ->
+      when (comp.config.constantMode) {
+        ConstantMode.UNDEFINED -> "UNDEF"
+        ConstantMode.NUMBER -> formatNumberClean(comp.config.constantNumber)
+        ConstantMode.STRING -> "\"${comp.config.constantString}\""
+        ConstantMode.BOOL -> if (comp.config.constantBool) "TRUE" else "FALSE"
+      }
+    ComponentType.STRING_CONCAT,
+    ComponentType.STRING_COMPARE_STR,
+    ComponentType.STRING_REVERSE,
+    ComponentType.STRING_SPLIT,
+    ComponentType.STRING_SUBSTRING ->
+      (comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()
+    ComponentType.STRING_LENGTH ->
+      "LEN ${(comp.runtime.outputs["out"] ?: SignalValue.NumberVal(0.0)).formatShort()}"
+    ComponentType.MEMORY_1BIT ->
+      "SAVED: ${comp.runtime.savedMemoryValue.formatShort()}"
   }
 }

@@ -38,6 +38,7 @@ import com.example.circuit.engine.CircuitSimulator
 import com.example.circuit.engine.WireValidationResult
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentType
+import com.example.circuit.model.ConstantMode
 import com.example.circuit.model.NodeDirection
 import com.example.circuit.model.NodeRef
 import com.example.circuit.model.PendingBuildPlacement
@@ -47,9 +48,11 @@ import com.example.circuit.model.SignalValue
 import com.example.circuit.model.ToolMode
 import com.example.circuit.model.Wire
 import com.example.circuit.model.formatNumberClean
+import com.example.circuit.model.formatShort
 import com.example.circuit.model.rotateNormCoords
 import com.example.circuit.viewmodel.CircuitUiState
 import com.example.ui.theme.AccentCyan
+import com.example.ui.theme.AccentMemoryTeal
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.BorderActive
@@ -62,6 +65,8 @@ import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeBoolOrangeDim
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeNumberGreenDim
+import com.example.ui.theme.NodeStringViolet
+import com.example.ui.theme.NodeStringVioletDim
 import com.example.ui.theme.NodeUniversalDim
 import com.example.ui.theme.NodeUniversalWhite
 import com.example.ui.theme.SpaceGroteskFontFamily
@@ -430,7 +435,13 @@ private fun DrawScope.drawWires(
           val valNum = (signal as? SignalValue.NumberVal)?.value ?: 0.0
           if (valNum != 0.0) NodeNumberGreen else NodeNumberGreenDim
         }
-        SignalType.UNIVERSAL -> NodeUniversalWhite
+        SignalType.STRING -> {
+          val strVal = (signal as? SignalValue.StringVal)?.value
+          if (!strVal.isNullOrEmpty()) NodeStringViolet else NodeStringVioletDim
+        }
+        SignalType.UNIVERSAL -> {
+          if (signal == SignalValue.Unconnected) NodeUniversalDim else NodeUniversalWhite
+        }
       }
 
     val start = fromPort.screenPos
@@ -448,7 +459,8 @@ private fun DrawScope.drawWires(
 
     val isLive =
       (signal as? SignalValue.BoolVal)?.value == true ||
-        ((signal as? SignalValue.NumberVal)?.value ?: 0.0) != 0.0
+        ((signal as? SignalValue.NumberVal)?.value ?: 0.0) != 0.0 ||
+        !((signal as? SignalValue.StringVal)?.value.isNullOrEmpty())
 
     if (isLive) {
       drawPath(
@@ -520,6 +532,10 @@ private fun DrawScope.drawCircuitComponent(
           is SignalValue.NumberVal -> {
             displayText = formatNumberClean(inSignal.value)
             displayColor = NodeNumberGreen
+          }
+          is SignalValue.StringVal -> {
+            displayText = inSignal.value.ifEmpty { "\"\"" }.take(12)
+            displayColor = NodeStringViolet
           }
           SignalValue.Unconnected -> {
             displayText = "--"
@@ -736,7 +752,8 @@ private fun DrawScope.drawCircuitComponent(
     ComponentType.FLOOR,
     ComponentType.CEILING,
     ComponentType.MIN,
-    ComponentType.MAX -> {
+    ComponentType.MAX,
+    ComponentType.STRING_LENGTH -> {
       val outNum = (comp.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: 0.0
       val isNonZero = outNum != 0.0
       drawRoundRect(
@@ -810,7 +827,8 @@ private fun DrawScope.drawCircuitComponent(
     ComponentType.LESS_THAN,
     ComponentType.GREATER_OR_EQUAL,
     ComponentType.LESS_OR_EQUAL,
-    ComponentType.SIGNAL_EDGE -> {
+    ComponentType.SIGNAL_EDGE,
+    ComponentType.STRING_COMPARE_BOOL -> {
       val outBool = (comp.runtime.outputs["out"] as? SignalValue.BoolVal)?.value ?: false
       val isFlashing =
         comp.type == ComponentType.SIGNAL_EDGE &&
@@ -862,6 +880,183 @@ private fun DrawScope.drawCircuitComponent(
             fontWeight = FontWeight.Medium,
             fontSize = (compSize * 0.14f).coerceIn(9f, 15f).sp / density,
             color = if (isLit) litColor else TextMuted,
+          ),
+      )
+    }
+
+    ComponentType.CONSTANT -> {
+      val (valText, valColor) =
+        when (comp.config.constantMode) {
+          ConstantMode.UNDEFINED -> "UNDEF" to TextMuted
+          ConstantMode.NUMBER -> formatNumberClean(comp.config.constantNumber) to NodeNumberGreen
+          ConstantMode.STRING ->
+            "\"${comp.config.constantString.take(6)}\"" to NodeStringViolet
+          ConstantMode.BOOL ->
+            (if (comp.config.constantBool) "TRUE" else "FALSE") to NodeBoolOrange
+        }
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color =
+          when {
+            isSelected -> AccentCyan
+            comp.config.constantMode == ConstantMode.UNDEFINED -> BorderSubtle
+            else -> NodeUniversalWhite.copy(alpha = 0.72f)
+          },
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected) 2.2f else 1.4f),
+      )
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = comp.type.shortLabel,
+        center = Offset(center.x, center.y - rectSize.height * 0.16f),
+        maxWidth = rectSize.width * 0.85f,
+        style =
+          TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (compSize * 0.13f).coerceIn(8f, 15f).sp / density,
+            color = TextSecondary,
+          ),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = valText,
+        center = Offset(center.x, center.y + rectSize.height * 0.16f),
+        maxWidth = rectSize.width * 0.88f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.15f).coerceIn(9f, 17f).sp / density,
+            color = valColor,
+          ),
+      )
+    }
+
+    ComponentType.STRING_CONCAT,
+    ComponentType.STRING_COMPARE_STR,
+    ComponentType.STRING_REVERSE,
+    ComponentType.STRING_SPLIT,
+    ComponentType.STRING_SUBSTRING -> {
+      val outSig = comp.runtime.outputs["out"]
+      val strText =
+        when (outSig) {
+          is SignalValue.StringVal ->
+            if (outSig.value.isEmpty()) "\"\"" else "\"${outSig.value.take(7)}\""
+          else -> "--"
+        }
+      val isActive = outSig is SignalValue.StringVal && outSig.value.isNotEmpty()
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color =
+          when {
+            isSelected -> AccentCyan
+            isActive -> NodeStringViolet.copy(alpha = 0.78f)
+            else -> BorderSubtle
+          },
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected) 2.2f else 1.4f),
+      )
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = comp.type.shortLabel,
+        center = Offset(center.x, center.y - rectSize.height * 0.16f),
+        maxWidth = rectSize.width * 0.85f,
+        style =
+          TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (compSize * 0.14f).coerceIn(9f, 16f).sp / density,
+            color = TextSecondary,
+          ),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = strText,
+        center = Offset(center.x, center.y + rectSize.height * 0.16f),
+        maxWidth = rectSize.width * 0.88f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.15f).coerceIn(9f, 17f).sp / density,
+            color = if (isActive) NodeStringViolet else TextMuted,
+          ),
+      )
+    }
+
+    ComponentType.MEMORY_1BIT -> {
+      val saved = comp.runtime.savedMemoryValue
+      val hasSaved = saved != SignalValue.Unconnected
+      val isReleasing = (comp.runtime.outputs["out"] ?: SignalValue.Unconnected) != SignalValue.Unconnected
+      val savedColor =
+        when (saved) {
+          is SignalValue.BoolVal -> NodeBoolOrange
+          is SignalValue.NumberVal -> NodeNumberGreen
+          is SignalValue.StringVal -> NodeStringViolet
+          SignalValue.Unconnected -> TextMuted
+        }
+
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color =
+          when {
+            isSelected -> AccentCyan
+            isReleasing -> NodeUniversalWhite
+            hasSaved -> AccentMemoryTeal.copy(alpha = 0.85f)
+            else -> BorderSubtle
+          },
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected || isReleasing) 2.2f else 1.4f),
+      )
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = if (isReleasing) "MEM•REL" else "MEM",
+        center = Offset(center.x, center.y - rectSize.height * 0.17f),
+        maxWidth = rectSize.width * 0.86f,
+        style =
+          TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.13f).coerceIn(8f, 14f).sp / density,
+            color = if (isReleasing) NodeUniversalWhite else AccentMemoryTeal,
+          ),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = if (hasSaved) saved.formatShort().take(8) else "EMPTY",
+        center = Offset(center.x, center.y + rectSize.height * 0.17f),
+        maxWidth = rectSize.width * 0.88f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.14f).coerceIn(9f, 16f).sp / density,
+            color = savedColor,
           ),
       )
     }

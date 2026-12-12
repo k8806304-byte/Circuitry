@@ -5,8 +5,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,8 +17,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.circuit.model.ToolMode
@@ -24,6 +30,7 @@ import com.example.circuit.ui.BottomCircuitDock
 import com.example.circuit.ui.CircuitCanvas
 import com.example.circuit.ui.ManualBookOverlay
 import com.example.circuit.ui.RightBuildControls
+import com.example.circuit.ui.SavesOverlay
 import com.example.circuit.ui.TopComponentInfoBar
 import com.example.circuit.viewmodel.CircuitViewModel
 import com.example.ui.theme.AmoledBlack
@@ -47,10 +54,49 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val context = LocalContext.current
+  var pendingExportJson by remember { mutableStateOf<String?>(null) }
+
+  val createDocumentLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+      val payload = pendingExportJson
+      pendingExportJson = null
+      if (uri != null && payload != null) {
+        runCatching {
+          context.contentResolver.openOutputStream(uri)?.use { stream ->
+            stream.write(payload.toByteArray(Charsets.UTF_8))
+          } ?: error("Unable to open destination file")
+        }.onSuccess {
+          viewModel.showStatusHint("Circuit exported successfully")
+        }.onFailure { err ->
+          viewModel.showStatusHint("Export failed: ${err.message}", isError = true)
+        }
+      }
+    }
+
+  val openDocumentLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+      if (uri != null) {
+        runCatching {
+          context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+            it.readText()
+          } ?: error("Unable to read selected file")
+        }.onSuccess { rawJson ->
+          viewModel.importCircuitJson(rawJson)
+        }.onFailure { err ->
+          viewModel.showStatusHint("Import failed: ${err.message}", isError = true)
+        }
+      }
+    }
 
   BackHandler(
     enabled =
       !uiState.isManualOpen &&
+        !uiState.isSavesOpen &&
         (uiState.pendingPlacement != null || uiState.activeTool != ToolMode.INTERACT),
   ) {
     if (uiState.pendingPlacement != null) {
@@ -93,7 +139,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       modifier = Modifier.align(Alignment.CenterEnd),
     )
 
-    // 4. Bottom: Build panel, Config partial panel, Tool Dock, & Manual Book button
+    // 4. Bottom: Build panel, Config partial panel, Tool Dock, Manual Book & Saves buttons
     BottomCircuitDock(
       activeTool = uiState.activeTool,
       activeCategory = uiState.activeCategory,
@@ -109,7 +155,10 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       onDeleteSelected = viewModel::deleteSelectedComponent,
       onClearWiresSelected = viewModel::clearWiresForSelected,
       onUpdateCounterStep = viewModel::updateCounterStep,
+      onUpdateCounterDefault = viewModel::updateCounterDefault,
       onResetCounter = viewModel::resetCounterValue,
+      onResetMemory = viewModel::resetMemoryValue,
+      onUpdateConstantConfig = viewModel::updateConstantConfig,
       onUpdateButtonToggleable = viewModel::updateButtonToggleable,
       onUpdateDualButtonToggleable = viewModel::updateDualButtonToggleable,
       onUpdateScreenCustomText = viewModel::updateScreenCustomText,
@@ -120,6 +169,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       onUpdateConstIn = viewModel::updateConstIn,
       onClear8x8Pixels = viewModel::clear8x8Pixels,
       onOpenManual = viewModel::openManual,
+      onOpenSaves = viewModel::openSaves,
       modifier = Modifier.align(Alignment.BottomCenter),
     )
 
@@ -130,6 +180,38 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       exit = fadeOut(),
     ) {
       ManualBookOverlay(onClose = viewModel::closeManual)
+    }
+
+    // 6. 3-Slot Saves & Download/Import overlay
+    AnimatedVisibility(
+      visible = uiState.isSavesOpen,
+      enter = fadeIn(),
+      exit = fadeOut(),
+    ) {
+      SavesOverlay(
+        slots = uiState.saveSlots,
+        currentComponentCount = uiState.components.size,
+        currentWireCount = uiState.wires.size,
+        onSaveSlot = viewModel::saveToSlot,
+        onLoadSlot = viewModel::loadFromSlot,
+        onDeleteSlot = viewModel::deleteSaveSlot,
+        onDownloadSlot = { slotIndex ->
+          viewModel.getSlotExportJson(slotIndex).onSuccess { json ->
+            pendingExportJson = json
+            createDocumentLauncher.launch("circuitry_slot$slotIndex.circuitry.json")
+          }.onFailure { err ->
+            viewModel.showStatusHint(err.message ?: "Export failed", isError = true)
+          }
+        },
+        onDownloadCurrent = {
+          pendingExportJson = viewModel.buildCurrentExportJson("Circuit")
+          createDocumentLauncher.launch("circuitry_build.circuitry.json")
+        },
+        onImportFile = {
+          openDocumentLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+        },
+        onClose = viewModel::closeSaves,
+      )
     }
   }
 }
