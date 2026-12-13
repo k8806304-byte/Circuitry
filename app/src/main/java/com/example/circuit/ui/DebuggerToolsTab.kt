@@ -79,7 +79,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeStringViolet
-import com.example.ui.theme.NodeVectorBlue
+import com.example.ui.theme.NodeVectorPurple
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextMuted
@@ -364,11 +364,11 @@ private fun LiveComponentPropertyCard(
               accent = NodeBoolOrange,
               onClick = onClear8x8Pixels,
             )
-          } else if (comp.type == ComponentType.TOUCHSCREEN) {
+          } else if (comp.type == ComponentType.TOUCHSCREEN || comp.type == ComponentType.TOUCHSCREEN_COMPONENT) {
             SmallDebuggerPillButton(
               label = "Reset (0,0)",
               icon = Icons.Rounded.Refresh,
-              accent = NodeVectorBlue,
+              accent = NodeVectorPurple,
               onClick = { onUpdateTouchscreenCoords(0.0, 0.0) },
             )
           }
@@ -435,7 +435,7 @@ private fun LiveComponentPropertyCard(
           ComponentType.ROUND -> {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
               Text("Decimals:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-              (0..3).forEach { d ->
+              (0..4).forEach { d ->
                 SmallChoiceChip(
                   label = "$d",
                   selected = comp.config.roundDecimals == d,
@@ -665,7 +665,21 @@ private fun LiveComponentPropertyCard(
             )
           }
 
-          ComponentType.VECTOR2_SPLIT -> {
+          ComponentType.MUX_4,
+          ComponentType.MUX_6 -> {
+            DbgNumberField(
+              label = if (isPortWired.contains("action")) "Action (Wired)" else "Const Action",
+              value = comp.config.constIn,
+              enabled = !isPortWired.contains("action"),
+              onApply = onUpdateConstIn,
+            )
+          }
+
+          ComponentType.VECTOR2_SPLIT,
+          ComponentType.VECTOR2_DIST_DIAGONAL,
+          ComponentType.VECTOR2_DIST_STRAIGHT,
+          ComponentType.VECTOR2_NORMALIZE,
+          ComponentType.VECTOR2_MAGNITUDE -> {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               DbgNumberField(
                 label = if (isPortWired.contains("in")) "X (Vec Wired)" else "Const X",
@@ -684,7 +698,8 @@ private fun LiveComponentPropertyCard(
             }
           }
 
-          ComponentType.TOUCHSCREEN -> {
+          ComponentType.TOUCHSCREEN,
+          ComponentType.TOUCHSCREEN_COMPONENT -> {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               DbgNumberField(
                 label = "Tap X",

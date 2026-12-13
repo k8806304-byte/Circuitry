@@ -5,7 +5,7 @@ import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeStringViolet
 import com.example.ui.theme.NodeUniversalWhite
-import com.example.ui.theme.NodeVectorBlue
+import com.example.ui.theme.NodeVectorPurple
 import java.util.UUID
 
 enum class ToolMode {
@@ -13,6 +13,7 @@ enum class ToolMode {
   BUILD,
   WIRING,
   CONFIGURE,
+  OVERVIEW,
 }
 
 enum class ComponentCategory(val displayName: String, val isUpcoming: Boolean = false) {
@@ -30,7 +31,7 @@ enum class SignalType(val displayName: String, val color: Color) {
   BOOL("Bool", NodeBoolOrange),
   NUMBER("Number", NodeNumberGreen),
   STRING("String", NodeStringViolet),
-  VECTOR2("Vector2", NodeVectorBlue),
+  VECTOR2("Vector2", NodeVectorPurple),
   UNIVERSAL("Universal", NodeUniversalWhite),
 }
 
@@ -401,6 +402,40 @@ enum class ComponentType(
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.50f),
       ),
   ),
+  MUX_4(
+    displayName = "Mux 4:1",
+    shortLabel = "MUX4",
+    category = ComponentCategory.GATES,
+    gridSpan = 2,
+    description = "Selects Universal input 1–4 based on Number Action (clamped to 1–4).",
+    ports =
+      listOf(
+        PortSpec("in1", "1", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.14f),
+        PortSpec("in2", "2", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.32f),
+        PortSpec("in3", "3", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.50f),
+        PortSpec("in4", "4", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.68f),
+        PortSpec("action", "Act", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.86f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.50f),
+      ),
+  ),
+  MUX_6(
+    displayName = "Mux 6:1",
+    shortLabel = "MUX6",
+    category = ComponentCategory.GATES,
+    gridSpan = 3,
+    description = "Selects Universal input 1–6 based on Number Action (clamped to 1–6).",
+    ports =
+      listOf(
+        PortSpec("in1", "1", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.11f),
+        PortSpec("in2", "2", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.24f),
+        PortSpec("in3", "3", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.37f),
+        PortSpec("in4", "4", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.50f),
+        PortSpec("in5", "5", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.63f),
+        PortSpec("in6", "6", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.76f),
+        PortSpec("action", "Act", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.89f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.50f),
+      ),
+  ),
 
   // --- GATES: (Numeral) ---
   EQUAL(
@@ -697,15 +732,79 @@ enum class ComponentType(
         PortSpec("y", "Y", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.70f),
       ),
   ),
+  VECTOR2_DIST_DIAGONAL(
+    displayName = "Distance (Diagonal)",
+    shortLabel = "DST↗",
+    category = ComponentCategory.VECTOR2,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Calculates Euclidean diagonal distance √(X² + Y²) from Vector2 (max 4 decimals).",
+    ports =
+      listOf(
+        PortSpec("in", "Vec", NodeDirection.INPUT, SignalType.VECTOR2, 0f, 0.50f),
+        PortSpec("out", "Dist", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
+      ),
+  ),
+  VECTOR2_DIST_STRAIGHT(
+    displayName = "Distance (Straight)",
+    shortLabel = "DST┼",
+    category = ComponentCategory.VECTOR2,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Calculates straight grid pathfinding distance |X| + |Y| from Vector2.",
+    ports =
+      listOf(
+        PortSpec("in", "Vec", NodeDirection.INPUT, SignalType.VECTOR2, 0f, 0.50f),
+        PortSpec("out", "Dist", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
+      ),
+  ),
+  VECTOR2_NORMALIZE(
+    displayName = "Normalize",
+    shortLabel = "NORM",
+    category = ComponentCategory.VECTOR2,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Outputs unit length (1 if non-zero Vector2, else 0) as a Number.",
+    ports =
+      listOf(
+        PortSpec("in", "Vec", NodeDirection.INPUT, SignalType.VECTOR2, 0f, 0.50f),
+        PortSpec("out", "Len", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
+      ),
+  ),
+  VECTOR2_MAGNITUDE(
+    displayName = "Magnitude",
+    shortLabel = "MAG",
+    category = ComponentCategory.VECTOR2,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Outputs the Number magnitude of the Vector2 input (max 4 decimals).",
+    ports =
+      listOf(
+        PortSpec("in", "Vec", NodeDirection.INPUT, SignalType.VECTOR2, 0f, 0.50f),
+        PortSpec("out", "Mag", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
+      ),
+  ),
 
   // --- SENSORS: (Sensory) ---
   TOUCHSCREEN(
-    displayName = "Touchscreen",
-    shortLabel = "TOUCH",
+    displayName = "Touchscreen (Screen)",
+    shortLabel = "TSCR",
     category = ComponentCategory.SENSORS,
     miniCategory = "Sensory",
     gridSpan = 2,
-    description = "Outputs tapped canvas coordinates (X, Y) with detailed decimals as a Vector2.",
+    description = "Outputs tapped canvas coordinates (X, Y) anywhere on the screen as Vector2.",
+    ports =
+      listOf(
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.VECTOR2, 1f, 0.50f),
+      ),
+  ),
+  TOUCHSCREEN_COMPONENT(
+    displayName = "Touchscreen (Component)",
+    shortLabel = "TPAD",
+    category = ComponentCategory.SENSORS,
+    miniCategory = "Sensory",
+    gridSpan = 2,
+    description = "Outputs tapped coordinates (X, Y) only when tapped directly inside this component.",
     ports =
       listOf(
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.VECTOR2, 1f, 0.50f),
@@ -751,7 +850,7 @@ data class ComponentConfig(
     when (portId) {
       "a", "ind", "ind1" -> constA
       "b", "ind2" -> constB
-      "in" -> constIn
+      "in", "action" -> constIn
       else -> 0.0
     }
 
@@ -843,9 +942,16 @@ fun rotateNormCoords(normX: Float, normY: Float, rotationSteps: Int): Pair<Float
   }
 }
 
+fun roundMax4Decimals(value: Double): Double {
+  if (value.isNaN() || value.isInfinite()) return value
+  if (kotlin.math.abs(value) >= 1e11) return value
+  val rounded = kotlin.math.round(value * 10000.0) / 10000.0
+  return if (kotlin.math.abs(rounded) < 1e-9) 0.0 else rounded
+}
+
 fun formatNumberClean(value: Double): String {
   if (value.isNaN() || value.isInfinite()) return "ERR"
-  val normalized = if (kotlin.math.abs(value) < 1e-9) 0.0 else value
+  val normalized = roundMax4Decimals(value)
   val roundedLong = normalized.toLong()
   return if (kotlin.math.abs(normalized - roundedLong.toDouble()) < 1e-6) {
     roundedLong.toString()

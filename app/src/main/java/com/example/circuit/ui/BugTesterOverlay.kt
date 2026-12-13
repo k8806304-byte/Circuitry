@@ -226,7 +226,7 @@ fun BugTesterOverlay(
           modifier = Modifier.size(40.dp),
         )
         Text(
-          text = "Circuitry V1.6 Debugger",
+          text = "Circuitry V1.7 Debugger",
           style = MaterialTheme.typography.titleMedium,
           color = TextPrimary,
           fontWeight = FontWeight.Bold,

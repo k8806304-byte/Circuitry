@@ -3,6 +3,7 @@
     <string name="tool_build">Build</string>
     <string name="tool_wire">Wiring</string>
     <string name="tool_config">Config</string>
+    <string name="tool_overview">Overview</string>
     <string name="cat_displays">Displays</string>
     <string name="cat_math">Math</string>
     <string name="cat_gates">Gates</string>

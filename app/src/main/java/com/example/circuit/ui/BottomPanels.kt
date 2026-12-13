@@ -45,7 +45,9 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Monitor
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -96,6 +99,7 @@ import com.example.circuit.model.ToolMode
 import com.example.circuit.model.Wire
 import com.example.circuit.model.formatNumberClean
 import com.example.circuit.model.formatShort
+import com.example.circuit.model.roundMax4Decimals
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.AccentMemoryTeal
 import com.example.ui.theme.ActionCancelGray
@@ -110,13 +114,14 @@ import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeStringViolet
 import com.example.ui.theme.NodeUniversalWhite
-import com.example.ui.theme.NodeVectorBlue
+import com.example.ui.theme.NodeVectorPurple
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.SurfacePanel
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlin.math.round
 
 @Composable
 fun RightBuildControls(
@@ -207,6 +212,7 @@ fun BottomCircuitDock(
   activeCategory: ComponentCategory,
   selectedBuildType: ComponentType,
   selectedComponent: CircuitComponent?,
+  components: List<CircuitComponent>,
   wires: List<Wire>,
   statusHint: String?,
   statusHintIsError: Boolean,
@@ -236,6 +242,8 @@ fun BottomCircuitDock(
   onUpdateConstStrIn: (String, String) -> Unit,
   onUpdateTouchscreenCoords: (String, Double, Double) -> Unit,
   onClear8x8Pixels: (String) -> Unit,
+  onOpenOverviewInspector: (String) -> Unit,
+  onReplayOverviewTips: () -> Unit,
   onOpenManual: () -> Unit,
   onOpenSaves: () -> Unit,
   onOpenBugTester: () -> Unit,
@@ -323,7 +331,22 @@ fun BottomCircuitDock(
       )
     }
 
-    // Main Tool Switcher Dock (Build, Wiring, Config) + Manual Book + Saves beside the tools
+    // Overview Backend Panel
+    AnimatedVisibility(
+      visible = activeTool == ToolMode.OVERVIEW,
+      enter = fadeIn() + slideInVertically { it / 2 },
+      exit = fadeOut() + slideOutVertically { it / 2 },
+    ) {
+      OverviewBackendPanel(
+        components = components,
+        selectedComponent = selectedComponent,
+        wires = wires,
+        onInspectComponent = onOpenOverviewInspector,
+        onReplayTips = onReplayOverviewTips,
+      )
+    }
+
+    // Main Tool Switcher Dock (Build, Wiring, Config, Overview) + Manual Book + Saves + BugTester beside the tools
     Row(
       modifier =
         Modifier
@@ -365,6 +388,14 @@ fun BottomCircuitDock(
           accentColor = AccentCyan,
           testTag = "tool_config_button",
           onClick = { onSelectTool(ToolMode.CONFIGURE) },
+        )
+        ToolChipButton(
+          label = stringResource(R.string.tool_overview),
+          icon = Icons.Rounded.Visibility,
+          selected = activeTool == ToolMode.OVERVIEW,
+          accentColor = NodeVectorPurple,
+          testTag = "tool_overview_button",
+          onClick = { onSelectTool(ToolMode.OVERVIEW) },
         )
       }
 
@@ -726,7 +757,7 @@ private fun categoryAccentColor(category: ComponentCategory): Color {
     ComponentCategory.CONTROL -> AccentCyan
     ComponentCategory.STRING -> NodeStringViolet
     ComponentCategory.MEMORY -> AccentMemoryTeal
-    ComponentCategory.VECTOR2 -> NodeVectorBlue
+    ComponentCategory.VECTOR2 -> NodeVectorPurple
     ComponentCategory.SENSORS -> ActionConfirmGreen
   }
 }
@@ -1089,6 +1120,27 @@ private fun ConfigurationPartialPanel(
               )
             }
           }
+          ComponentType.MUX_4,
+          ComponentType.MUX_6 -> {
+            val maxCh = if (comp.type == ComponentType.MUX_4) 4 else 6
+            val wiredAct = wires.any { it.toComponentId == comp.id && it.toPortId == "action" }
+            val rawAct = (comp.runtime.inputs["action"] as? SignalValue.NumberVal)?.value ?: comp.config.constIn
+            val ch = round(rawAct).toInt().coerceIn(1, maxCh)
+            val outVal = (comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              ConstantNumberRow(
+                label = "Action Channel (1..$maxCh)",
+                value = comp.config.constIn,
+                isWired = wiredAct,
+                onValueChanged = { onUpdateConstIn(comp.id, it) },
+                testTagPrefix = "mux_action",
+              )
+              CurrentOutputCard(
+                outText = "CH$ch -> $outVal",
+                valueColor = NodeVectorPurple,
+              )
+            }
+          }
           ComponentType.BUTTON -> {
             ButtonConfigSection(
               comp = comp,
@@ -1165,10 +1217,20 @@ private fun ConfigurationPartialPanel(
               onUpdateConstB = { onUpdateConstB(comp.id, it) },
             )
           }
-          ComponentType.VECTOR2_SPLIT -> {
+          ComponentType.VECTOR2_SPLIT,
+          ComponentType.VECTOR2_DIST_DIAGONAL,
+          ComponentType.VECTOR2_DIST_STRAIGHT,
+          ComponentType.VECTOR2_NORMALIZE,
+          ComponentType.VECTOR2_MAGNITUDE -> {
             val wiredIn = wires.any { it.toComponentId == comp.id && it.toPortId == "in" }
-            val outX = (comp.runtime.outputs["x"] ?: SignalValue.Unconnected).formatShort()
-            val outY = (comp.runtime.outputs["y"] ?: SignalValue.Unconnected).formatShort()
+            val summaryText =
+              if (comp.type == ComponentType.VECTOR2_SPLIT) {
+                val outX = (comp.runtime.outputs["x"] ?: SignalValue.Unconnected).formatShort()
+                val outY = (comp.runtime.outputs["y"] ?: SignalValue.Unconnected).formatShort()
+                "X: $outX  |  Y: $outY"
+              } else {
+                (comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()
+              }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
               ConstantNumberRow(
                 label = "Fallback X (Const A)",
@@ -1185,12 +1247,13 @@ private fun ConfigurationPartialPanel(
                 testTagPrefix = "v2split_y",
               )
               CurrentOutputCard(
-                outText = "X: $outX  |  Y: $outY",
+                outText = summaryText,
                 valueColor = NodeNumberGreen,
               )
             }
           }
-          ComponentType.TOUCHSCREEN -> {
+          ComponentType.TOUCHSCREEN,
+          ComponentType.TOUCHSCREEN_COMPONENT -> {
             TouchscreenConfigSection(
               comp = comp,
               onUpdateCoords = { x, y -> onUpdateTouchscreenCoords(comp.id, x, y) },
@@ -1203,13 +1266,220 @@ private fun ConfigurationPartialPanel(
                 ComponentCategory.MEMORY -> AccentMemoryTeal
                 ComponentCategory.MATH -> NodeNumberGreen
                 ComponentCategory.VECTOR2,
-                ComponentCategory.SENSORS -> NodeVectorBlue
+                ComponentCategory.SENSORS -> NodeVectorPurple
                 else -> AccentCyan
               }
             CurrentOutputCard(
               outText = (comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort(),
               valueColor = outColor,
             )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun OverviewBackendPanel(
+  components: List<CircuitComponent>,
+  selectedComponent: CircuitComponent?,
+  wires: List<Wire>,
+  onInspectComponent: (String) -> Unit,
+  onReplayTips: () -> Unit,
+) {
+  val ordered =
+    remember(components, selectedComponent?.id) {
+      if (selectedComponent == null) {
+        components
+      } else {
+        listOf(selectedComponent) + components.filterNot { it.id == selectedComponent.id }
+      }
+    }
+
+  Box(
+    modifier =
+      Modifier
+        .widthIn(max = 600.dp)
+        .fillMaxWidth()
+        .padding(horizontal = 10.dp)
+        .clip(RoundedCornerShape(18.dp))
+        .background(SurfacePanel)
+        .border(1.dp, NodeVectorPurple.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+        .padding(12.dp)
+        .testTag("overview_backend_panel"),
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "Backend Overview (${components.size})",
+            style = MaterialTheme.typography.titleSmall,
+            color = NodeVectorPurple,
+            fontWeight = FontWeight.Bold,
+          )
+          Text(
+            text = "All I/O, functions & fallbacks • Tap Display or Distance on canvas",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = TextMuted,
+          )
+        }
+        Row(
+          modifier =
+            Modifier
+              .heightIn(min = 38.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .background(NodeVectorPurple.copy(alpha = 0.16f))
+              .border(1.dp, NodeVectorPurple.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+              .clickable(onClick = onReplayTips)
+              .padding(horizontal = 10.dp, vertical = 6.dp)
+              .testTag("overview_replay_tips_button"),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Lightbulb,
+            contentDescription = "Show Overview Tips",
+            tint = NodeVectorPurple,
+            modifier = Modifier.size(15.dp),
+          )
+          Text(
+            text = "Tips",
+            style = MaterialTheme.typography.labelSmall,
+            color = NodeVectorPurple,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+
+      if (ordered.isEmpty()) {
+        Box(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(10.dp))
+              .background(SurfaceCard)
+              .padding(12.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = "No components placed yet. Build components to inspect backend data.",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextSecondary,
+          )
+        }
+      } else {
+        Column(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .heightIn(max = 250.dp)
+              .verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          ordered.forEach { comp ->
+            val info = remember(comp, wires) { describeComponentBackend(comp, wires) }
+            val isSel = comp.id == selectedComponent?.id
+            val inspectLabel =
+              when (comp.type) {
+                ComponentType.SCREEN_8X8 -> "Pixel Matrix"
+                ComponentType.SCREEN -> "View Display"
+                ComponentType.VECTOR2_DIST_DIAGONAL,
+                ComponentType.VECTOR2_DIST_STRAIGHT -> "Vector2 Plane"
+                else -> null
+              }
+
+            Column(
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(10.dp))
+                  .background(SurfaceCard)
+                  .border(
+                    width = 1.dp,
+                    color = if (isSel) AccentCyan else BorderSubtle,
+                    shape = RoundedCornerShape(10.dp),
+                  )
+                  .padding(horizontal = 10.dp, vertical = 8.dp)
+                  .testTag("overview_item_${comp.id}"),
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = "${comp.type.displayName} (${comp.type.shortLabel}) @(${comp.gridX},${comp.gridY})",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = if (isSel) AccentCyan else TextPrimary,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+                if (inspectLabel != null) {
+                  Row(
+                    modifier =
+                      Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(NodeVectorPurple.copy(alpha = 0.16f))
+                        .border(1.dp, NodeVectorPurple.copy(alpha = 0.65f), RoundedCornerShape(7.dp))
+                        .clickable { onInspectComponent(comp.id) }
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .testTag("overview_inspect_${comp.id}"),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Icon(
+                      imageVector =
+                        if (comp.type == ComponentType.SCREEN_8X8 || comp.type == ComponentType.SCREEN) {
+                          Icons.Rounded.GridOn
+                        } else {
+                          Icons.Rounded.Explore
+                        },
+                      contentDescription = inspectLabel,
+                      tint = NodeVectorPurple,
+                      modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                      text = inspectLabel,
+                      style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                      color = NodeVectorPurple,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+                }
+              }
+              Text(
+                text = "FN : ${info.functionSummary}",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                fontFamily = JetBrainsMonoFontFamily,
+                color = TextPrimary,
+              )
+              Text(
+                text = "IN : ${info.inputsSummary}",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                fontFamily = JetBrainsMonoFontFamily,
+                color = TextSecondary,
+              )
+              Text(
+                text = "OUT: ${info.outputsSummary}",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                fontFamily = JetBrainsMonoFontFamily,
+                color = NodeNumberGreen,
+              )
+              Text(
+                text = "ST : ${info.stateSummary} | FB: ${info.fallbacksSummary}",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                fontFamily = JetBrainsMonoFontFamily,
+                color = TextMuted,
+              )
+            }
           }
         }
       }
@@ -1677,7 +1947,7 @@ private fun MemoryConfigSection(
       is SignalValue.BoolVal -> NodeBoolOrange
       is SignalValue.NumberVal -> NodeNumberGreen
       is SignalValue.StringVal -> NodeStringViolet
-      is SignalValue.Vector2Val -> NodeVectorBlue
+      is SignalValue.Vector2Val -> NodeVectorPurple
       SignalValue.Unconnected -> TextMuted
     }
 
@@ -2215,8 +2485,8 @@ private fun RoundConfigSection(
       style = MaterialTheme.typography.bodyMedium,
       color = TextSecondary,
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-      listOf(0, 1, 2, 3).forEach { dec ->
+    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+      listOf(0, 1, 2, 3, 4).forEach { dec ->
         val active = comp.config.roundDecimals == dec
         Box(
           modifier =
@@ -2425,8 +2695,7 @@ private fun ConstantNumberRow(
 }
 
 private fun onUpdateConstNormalized(raw: Double, onUpdate: (Double) -> Unit) {
-  val rounded = kotlin.math.round(raw * 100.0) / 100.0
-  onUpdate(rounded)
+  onUpdate(roundMax4Decimals(raw))
 }
 
 @Composable
@@ -2506,12 +2775,22 @@ private fun TouchscreenConfigSection(
     ) {
       Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = "Canvas Tap Sensor",
+          text =
+            if (comp.type == ComponentType.TOUCHSCREEN_COMPONENT) {
+              "Component Pad Sensor"
+            } else {
+              "Canvas Screen Sensor"
+            },
           style = MaterialTheme.typography.titleSmall,
           color = TextPrimary,
         )
         Text(
-          text = "Captures world tap coordinates (4 decimals)",
+          text =
+            if (comp.type == ComponentType.TOUCHSCREEN_COMPONENT) {
+              "Captures taps inside this component only (4 decimals)"
+            } else {
+              "Captures world tap coordinates anywhere (4 decimals)"
+            },
           style = MaterialTheme.typography.labelSmall,
           color = TextMuted,
         )
@@ -2521,7 +2800,7 @@ private fun TouchscreenConfigSection(
         colors =
           ButtonDefaults.buttonColors(
             containerColor = SurfaceElevated,
-            contentColor = NodeVectorBlue,
+            contentColor = NodeVectorPurple,
           ),
         modifier = Modifier.heightIn(min = 38.dp).testTag("touchscreen_reset_button"),
       ) {
@@ -2547,15 +2826,15 @@ private fun TouchscreenConfigSection(
         textStyle =
           MaterialTheme.typography.bodyMedium.copy(
             fontFamily = JetBrainsMonoFontFamily,
-            color = NodeVectorBlue,
+            color = NodeVectorPurple,
           ),
         colors =
           OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = NodeVectorBlue,
+            focusedBorderColor = NodeVectorPurple,
             unfocusedBorderColor = BorderSubtle,
             focusedContainerColor = AmoledBlack,
             unfocusedContainerColor = AmoledBlack,
-            focusedLabelColor = NodeVectorBlue,
+            focusedLabelColor = NodeVectorPurple,
             unfocusedLabelColor = TextSecondary,
           ),
         modifier = Modifier.weight(1f).testTag("touchscreen_x_input"),
@@ -2572,15 +2851,15 @@ private fun TouchscreenConfigSection(
         textStyle =
           MaterialTheme.typography.bodyMedium.copy(
             fontFamily = JetBrainsMonoFontFamily,
-            color = NodeVectorBlue,
+            color = NodeVectorPurple,
           ),
         colors =
           OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = NodeVectorBlue,
+            focusedBorderColor = NodeVectorPurple,
             unfocusedBorderColor = BorderSubtle,
             focusedContainerColor = AmoledBlack,
             unfocusedContainerColor = AmoledBlack,
-            focusedLabelColor = NodeVectorBlue,
+            focusedLabelColor = NodeVectorPurple,
             unfocusedLabelColor = TextSecondary,
           ),
         modifier = Modifier.weight(1f).testTag("touchscreen_y_input"),
@@ -2589,7 +2868,7 @@ private fun TouchscreenConfigSection(
 
     CurrentOutputCard(
       outText = (comp.runtime.outputs["out"] ?: SignalValue.Vector2Val(curX, curY)).formatShort(),
-      valueColor = NodeVectorBlue,
+      valueColor = NodeVectorPurple,
     )
   }
 }

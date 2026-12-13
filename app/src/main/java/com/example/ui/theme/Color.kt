@@ -26,8 +26,8 @@ val NodeUniversalWhite = Color(0xFFFFFFFF)
 val NodeUniversalDim = Color(0xFF5A6270)
 val NodeStringViolet = Color(0xFFC084FC)
 val NodeStringVioletDim = Color(0xFF4C1D95)
-val NodeVectorBlue = Color(0xFF38BDF8)
-val NodeVectorBlueDim = Color(0xFF0E4B68)
+val NodeVectorPurple = Color(0xFFA855F7)
+val NodeVectorPurpleDim = Color(0xFF4A1D7A)
 
 // Tool & action accents
 val AccentCyan = Color(0xFF38BDF8)

@@ -9,9 +9,11 @@ import com.example.circuit.model.SignalType
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.Wire
 import com.example.circuit.model.formatNumberClean
+import com.example.circuit.model.roundMax4Decimals
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.pow
 import kotlin.math.round
 
@@ -165,11 +167,11 @@ object CircuitSimulator {
       val incVal = (resolvedInputs["inc"] as? SignalValue.BoolVal)?.value ?: false
       val rstVal = (resolvedInputs["rst"] as? SignalValue.BoolVal)?.value ?: false
 
-      var newCount = current.runtime.counterValue
+      var newCount = roundMax4Decimals(current.runtime.counterValue)
       if (rstVal) {
-        newCount = current.config.counterDefault
+        newCount = roundMax4Decimals(current.config.counterDefault)
       } else if (!current.runtime.prevIncSignal && incVal) {
-        newCount += current.config.counterStep
+        newCount = roundMax4Decimals(newCount + current.config.counterStep)
       }
 
       if (
@@ -395,7 +397,7 @@ object CircuitSimulator {
         val outVal: SignalValue =
           when (comp.config.constantMode) {
             ConstantMode.UNDEFINED -> SignalValue.Unconnected
-            ConstantMode.NUMBER -> SignalValue.NumberVal(comp.config.constantNumber)
+            ConstantMode.NUMBER -> SignalValue.NumberVal(roundMax4Decimals(comp.config.constantNumber))
             ConstantMode.STRING -> SignalValue.StringVal(comp.config.constantString)
             ConstantMode.BOOL -> SignalValue.BoolVal(comp.config.constantBool)
           }
@@ -403,26 +405,31 @@ object CircuitSimulator {
       }
 
       ComponentType.COUNTER ->
-        mapOf("out" to SignalValue.NumberVal(comp.runtime.counterValue)) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(comp.runtime.counterValue))) to false
 
       ComponentType.MEMORY_1BIT ->
         mapOf("out" to comp.runtime.releasedMemoryValue) to false
 
       ComponentType.ADD ->
-        mapOf("out" to SignalValue.NumberVal(num("a") + num("b"))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(num("a") + num("b")))) to false
 
       ComponentType.SUBTRACT ->
-        mapOf("out" to SignalValue.NumberVal(num("a") - num("b"))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(num("a") - num("b")))) to false
 
       ComponentType.MULTIPLY ->
-        mapOf("out" to SignalValue.NumberVal(num("a") * num("b"))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(num("a") * num("b")))) to false
 
       ComponentType.DIVIDE -> {
         val divisor = num("b")
         if (abs(divisor) < 1e-9) {
           mapOf("out" to SignalValue.NumberVal(0.0)) to true
         } else {
-          mapOf("out" to SignalValue.NumberVal(num("a") / divisor)) to false
+          val q = num("a") / divisor
+          if (q.isNaN() || q.isInfinite()) {
+            mapOf("out" to SignalValue.NumberVal(0.0)) to true
+          } else {
+            mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(q))) to false
+          }
         }
       }
 
@@ -431,7 +438,12 @@ object CircuitSimulator {
         if (abs(divisor) < 1e-9) {
           mapOf("out" to SignalValue.NumberVal(0.0)) to true
         } else {
-          mapOf("out" to SignalValue.NumberVal(num("a") % divisor)) to false
+          val rem = num("a") % divisor
+          if (rem.isNaN() || rem.isInfinite()) {
+            mapOf("out" to SignalValue.NumberVal(0.0)) to true
+          } else {
+            mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(rem))) to false
+          }
         }
       }
 
@@ -440,37 +452,34 @@ object CircuitSimulator {
         if (res.isNaN() || res.isInfinite()) {
           mapOf("out" to SignalValue.NumberVal(0.0)) to true
         } else {
-          mapOf("out" to SignalValue.NumberVal(res)) to false
+          mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(res))) to false
         }
       }
 
       ComponentType.ABSOLUTE ->
-        mapOf("out" to SignalValue.NumberVal(abs(num("in")))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(abs(num("in"))))) to false
 
-      ComponentType.NEGATE -> {
-        val v = -num("in")
-        val normalized = if (abs(v) < 1e-9) 0.0 else v
-        mapOf("out" to SignalValue.NumberVal(normalized)) to false
-      }
+      ComponentType.NEGATE ->
+        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(-num("in")))) to false
 
       ComponentType.ROUND -> {
         val decimals = comp.config.roundDecimals.coerceIn(0, 4)
         val factor = 10.0.pow(decimals)
         val rounded = round(num("in") * factor) / factor
-        mapOf("out" to SignalValue.NumberVal(if (abs(rounded) < 1e-9) 0.0 else rounded)) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(rounded))) to false
       }
 
       ComponentType.FLOOR ->
-        mapOf("out" to SignalValue.NumberVal(floor(num("in")))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(floor(num("in"))))) to false
 
       ComponentType.CEILING ->
-        mapOf("out" to SignalValue.NumberVal(ceil(num("in")))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(ceil(num("in"))))) to false
 
       ComponentType.MIN ->
-        mapOf("out" to SignalValue.NumberVal(minOf(num("a"), num("b")))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(minOf(num("a"), num("b"))))) to false
 
       ComponentType.MAX ->
-        mapOf("out" to SignalValue.NumberVal(maxOf(num("a"), num("b")))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(maxOf(num("a"), num("b"))))) to false
 
       ComponentType.AND ->
         mapOf("out" to SignalValue.BoolVal(bool("a") && bool("b"))) to false
@@ -496,6 +505,18 @@ object CircuitSimulator {
       ComponentType.MUX -> {
         val selectedPort = if (bool("action")) "true_in" else "false_in"
         val outVal = inputs[selectedPort] ?: SignalValue.Unconnected
+        mapOf("out" to outVal) to false
+      }
+
+      ComponentType.MUX_4 -> {
+        val idx = round(num("action")).toInt().coerceIn(1, 4)
+        val outVal = inputs["in$idx"] ?: SignalValue.Unconnected
+        mapOf("out" to outVal) to false
+      }
+
+      ComponentType.MUX_6 -> {
+        val idx = round(num("action")).toInt().coerceIn(1, 6)
+        val outVal = inputs["in$idx"] ?: SignalValue.Unconnected
         mapOf("out" to outVal) to false
       }
 
@@ -575,28 +596,48 @@ object CircuitSimulator {
         mapOf("out" to SignalValue.StringVal(combined)) to false
       }
 
-      ComponentType.TOUCHSCREEN ->
-        mapOf("out" to SignalValue.Vector2Val(comp.runtime.touchX, comp.runtime.touchY)) to false
+      ComponentType.TOUCHSCREEN,
+      ComponentType.TOUCHSCREEN_COMPONENT ->
+        mapOf(
+          "out" to SignalValue.Vector2Val(
+            roundMax4Decimals(comp.runtime.touchX),
+            roundMax4Decimals(comp.runtime.touchY),
+          ),
+        ) to false
 
       ComponentType.VECTOR2_SPLIT -> {
-        when (val vec = inputs["in"]) {
-          is SignalValue.Vector2Val ->
-            mapOf(
-              "x" to SignalValue.NumberVal(vec.x),
-              "y" to SignalValue.NumberVal(vec.y),
-            ) to false
-          SignalValue.Unconnected, null ->
-            mapOf(
-              "x" to SignalValue.NumberVal(comp.config.constA),
-              "y" to SignalValue.NumberVal(comp.config.constB),
-            ) to false
-          else ->
-            mapOf(
-              "x" to SignalValue.NumberVal(0.0),
-              "y" to SignalValue.NumberVal(0.0),
-            ) to false
-        }
+        val (vx, vy) = resolveVec2(inputs["in"], comp)
+        mapOf(
+          "x" to SignalValue.NumberVal(roundMax4Decimals(vx)),
+          "y" to SignalValue.NumberVal(roundMax4Decimals(vy)),
+        ) to false
+      }
+
+      ComponentType.VECTOR2_DIST_DIAGONAL,
+      ComponentType.VECTOR2_MAGNITUDE -> {
+        val (vx, vy) = resolveVec2(inputs["in"], comp)
+        val dist = roundMax4Decimals(hypot(vx, vy))
+        mapOf("out" to SignalValue.NumberVal(dist)) to false
+      }
+
+      ComponentType.VECTOR2_DIST_STRAIGHT -> {
+        val (vx, vy) = resolveVec2(inputs["in"], comp)
+        val dist = roundMax4Decimals(abs(vx) + abs(vy))
+        mapOf("out" to SignalValue.NumberVal(dist)) to false
+      }
+
+      ComponentType.VECTOR2_NORMALIZE -> {
+        val (vx, vy) = resolveVec2(inputs["in"], comp)
+        val len = if (hypot(vx, vy) > 1e-9) 1.0 else 0.0
+        mapOf("out" to SignalValue.NumberVal(len)) to false
       }
     }
   }
+
+  private fun resolveVec2(signal: SignalValue?, comp: CircuitComponent): Pair<Double, Double> =
+    when (signal) {
+      is SignalValue.Vector2Val -> signal.x to signal.y
+      SignalValue.Unconnected, null -> comp.config.constA to comp.config.constB
+      else -> 0.0 to 0.0
+    }
 }

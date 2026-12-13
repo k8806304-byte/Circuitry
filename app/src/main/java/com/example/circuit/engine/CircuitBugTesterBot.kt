@@ -30,7 +30,7 @@ enum class DebuggerCategory(val label: String, val accentHex: Long) {
   CONTROL("Control", 0xFFFFAB40L),
   STRING("String", 0xFFC084FCL),
   MEMORY("Memory", 0xFF22D3EEL),
-  VECTOR2("Vector2", 0xFF38BDF8L),
+  VECTOR2("Vector2", 0xFFA855F7L),
   SENSORS("Sensors", 0xFF4ADE80L),
   SUBSYSTEMS("Subsystems & Tools", 0xFF4ADE80L),
 }
@@ -92,7 +92,7 @@ data class BugTestReport(
   val durationMs: Long,
   val totalTicksSimulated: Int,
   val entries: List<BugTestEntry>,
-  val appVersion: String = "1.6",
+  val appVersion: String = CircuitSaveCodec.CURRENT_APP_VERSION,
 ) {
   val passedCount: Int = entries.count { it.passed }
   val failedCount: Int = entries.count { !it.passed }
@@ -209,8 +209,8 @@ object CircuitBugTesterBot {
     emitProgress(
       DebuggerCategory.BACKEND,
       "Backend: Codec",
-      "V1.0 - V1.6 JSON Compatibility",
-      "Testing Vector2Val, Touchscreen, String Insert, MUX, memory defaults & malformed rejection",
+      "V1.0 - V1.7 JSON Compatibility",
+      "Testing 4-decimal precision, Mux 4:1/6:1, Vector2 Distance/Normalize/Magnitude & Touchscreen variants",
     )
     run {
       val tStart = System.currentTimeMillis()
@@ -221,10 +221,10 @@ object CircuitBugTesterBot {
           id = "backend_codec_compat",
           category = DebuggerCategory.BACKEND,
           phase = "Backend: Codec",
-          title = "Save/Load Codec V1.0–V1.6 & Error Handling",
+          title = "Save/Load Codec V1.0–V1.7 & Error Handling",
           passed = allOk,
           summary =
-            if (allOk) "Verified V1.6 Vector2/Touchscreen, String Insert/Lower/Upper, MUX, 64x screen, V1.0 legacy load, and corrupt JSON defense."
+            if (allOk) "Verified V1.7 4-decimal Vector2/Touchscreen, Distance/Normalize/Magnitude, Mux 4:1/6:1, 64x screen, V1.0 legacy load, and corrupt JSON defense."
             else "${traces.count { !it.passed }} codec check(s) failed.",
           durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
           traces = traces,
@@ -847,7 +847,11 @@ object CircuitBugTesterBot {
             "A=${target.runtime.dualActiveA}, B=${target.runtime.dualActiveB}"
           ComponentType.MUX ->
             "action=${(target.runtime.inputs["action"] ?: SignalValue.Unconnected).formatShort()}"
-          ComponentType.TOUCHSCREEN ->
+          ComponentType.MUX_4,
+          ComponentType.MUX_6 ->
+            "action=${(target.runtime.inputs["action"] ?: SignalValue.NumberVal(target.config.constIn)).formatShort()}"
+          ComponentType.TOUCHSCREEN,
+          ComponentType.TOUCHSCREEN_COMPONENT ->
             "tap=(${formatNumberClean(target.runtime.touchX)}, ${formatNumberClean(target.runtime.touchY)})"
           else -> if (target.runtime.divideByZero) "divideByZero=TRUE" else ""
         }
@@ -1206,6 +1210,68 @@ object CircuitBugTesterBot {
         }
       }
 
+      ComponentType.MUX_4 -> {
+        val c1 = strConst("c1", "CH1")
+        val c2 = numConst("c2", 22.25)
+        val c3 = boolConst("c3", true)
+        val act = numConst("act", 3.0)
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constIn = 2.0))
+        val wires =
+          listOf(
+            Wire("w1", "c1", "out", "dut", "in1"),
+            Wire("w2", "c2", "out", "dut", "in2"),
+            Wire("w3", "c3", "out", "dut", "in3"),
+            Wire("w5", "act", "out", "dut", "action"),
+          )
+        runSim("Wired Action=3 selects Universal In 3 (TRUE)", 100L, listOf(c1, c2, c3, act, dut), wires, "dut", "Out=TRUE", "Core") {
+          (it.runtime.outputs["out"] == SignalValue.BoolVal(true)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val actClampHi = numConst("act", 9.0)
+        runSim("Action=9 clamps to 4 -> Unwired In 4 (--)", 200L, listOf(c1, c2, c3, actClampHi, dut), wires, "dut", "Out=--", "Flexibility") {
+          (it.runtime.outputs["out"] == SignalValue.Unconnected) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val actClampLo = numConst("act", -4.0)
+        runSim("Action=-4 clamps to 1 -> \"CH1\"", 300L, listOf(c1, c2, c3, actClampLo, dut), wires, "dut", "Out=\"CH1\"", "Reaction") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("CH1")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val unwiredActWires = wires.filterNot { it.toPortId == "action" }
+        runSim("Unwired Action falls back to constIn=2 -> 22.25", 400L, listOf(c1, c2, c3, dut), unwiredActWires, "dut", "Out=22.25", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.NumberVal(22.25)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+      }
+
+      ComponentType.MUX_6 -> {
+        val c1 = strConst("c1", "ONE")
+        val c4 = numConst("c4", 44.5)
+        val c5 = boolConst("c5", true)
+        val c6 = CircuitComponent(id = "c6", type = ComponentType.TOUCHSCREEN_COMPONENT, gridX = 0, gridY = 6, runtime = ComponentRuntime(touchX = 1.5, touchY = -2.5))
+        val act = numConst("act", 6.0)
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constIn = 4.0))
+        val wires =
+          listOf(
+            Wire("w1", "c1", "out", "dut", "in1"),
+            Wire("w4", "c4", "out", "dut", "in4"),
+            Wire("w5", "c5", "out", "dut", "in5"),
+            Wire("w6", "c6", "out", "dut", "in6"),
+            Wire("wa", "act", "out", "dut", "action"),
+          )
+        runSim("Wired Action=6 routes Vector2(1.5, -2.5)", 100L, listOf(c1, c4, c5, c6, act, dut), wires, "dut", "Out=(1.5, -2.5)", "Core") {
+          (it.runtime.outputs["out"] == SignalValue.Vector2Val(1.5, -2.5)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val actFive = numConst("act", 5.0)
+        runSim("React Action=5 routes Bool TRUE", 200L, listOf(c1, c4, c5, c6, actFive, dut), wires, "dut", "Out=TRUE", "Reaction") {
+          (it.runtime.outputs["out"] == SignalValue.BoolVal(true)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val actClamp = numConst("act", 99.0)
+        runSim("Action=99 clamps to 6 -> Vector2(1.5, -2.5)", 300L, listOf(c1, c4, c5, c6, actClamp, dut), wires, "dut", "Out=(1.5, -2.5)", "Flexibility") {
+          (it.runtime.outputs["out"] == SignalValue.Vector2Val(1.5, -2.5)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val unwiredActWires = wires.filterNot { it.toPortId == "action" }
+        runSim("Unwired Action falls back to constIn=4 -> 44.5", 400L, listOf(c1, c4, c5, c6, dut), unwiredActWires, "dut", "Out=44.5", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.NumberVal(44.5)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+      }
+
       ComponentType.EQUAL,
       ComponentType.GREATER_THAN,
       ComponentType.LESS_THAN,
@@ -1519,7 +1585,88 @@ object CircuitBugTesterBot {
         }
       }
 
-      ComponentType.TOUCHSCREEN -> {
+      ComponentType.VECTOR2_DIST_DIAGONAL -> {
+        val touch =
+          CircuitComponent(
+            id = "src",
+            type = ComponentType.TOUCHSCREEN_COMPONENT,
+            gridX = 0,
+            gridY = 0,
+            runtime = ComponentRuntime(touchX = 1.0, touchY = 1.0),
+          )
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constA = 3.0, constB = 4.0))
+        runSim("Unwired fallback (3, 4) -> hypot=5", 100L, listOf(dut), emptyList(), "dut", "Out=5", "Adaptability") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 5.0) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("Wired (1, 1) rounds √2 to 4 decimals (1.4142)", 200L, listOf(touch, dut), listOf(Wire("w1", "src", "out", "dut", "in")), "dut", "Out=1.4142", "Core") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 1.4142) to "Out=${formatNumberClean(v)}"
+        }
+      }
+
+      ComponentType.VECTOR2_DIST_STRAIGHT -> {
+        val touch =
+          CircuitComponent(
+            id = "src",
+            type = ComponentType.TOUCHSCREEN,
+            gridX = 0,
+            gridY = 0,
+            runtime = ComponentRuntime(touchX = -2.25, touchY = 1.5),
+          )
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constA = 3.0, constB = 4.0))
+        runSim("Unwired fallback (3, 4) -> |3|+|4|=7", 100L, listOf(dut), emptyList(), "dut", "Out=7", "Adaptability") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 7.0) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("Wired (-2.25, 1.5) Manhattan distance = 3.75", 200L, listOf(touch, dut), listOf(Wire("w1", "src", "out", "dut", "in")), "dut", "Out=3.75", "Core") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 3.75) to "Out=${formatNumberClean(v)}"
+        }
+      }
+
+      ComponentType.VECTOR2_NORMALIZE -> {
+        val touch =
+          CircuitComponent(
+            id = "src",
+            type = ComponentType.TOUCHSCREEN,
+            gridX = 0,
+            gridY = 0,
+            runtime = ComponentRuntime(touchX = 3.0, touchY = 4.0),
+          )
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constA = 0.0, constB = 0.0))
+        runSim("Zero Vector2 (0, 0) normalizes to 0", 100L, listOf(dut), emptyList(), "dut", "Out=0", "Flexibility") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 0.0) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("Non-zero Vector2 (3, 4) normalizes to unit length 1", 200L, listOf(touch, dut), listOf(Wire("w1", "src", "out", "dut", "in")), "dut", "Out=1", "Core") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 1.0) to "Out=${formatNumberClean(v)}"
+        }
+      }
+
+      ComponentType.VECTOR2_MAGNITUDE -> {
+        val touch =
+          CircuitComponent(
+            id = "src",
+            type = ComponentType.TOUCHSCREEN_COMPONENT,
+            gridX = 0,
+            gridY = 0,
+            runtime = ComponentRuntime(touchX = 2.0, touchY = 3.0),
+          )
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constA = 5.0, constB = 12.0))
+        runSim("Unwired fallback (5, 12) -> magnitude=13", 100L, listOf(dut), emptyList(), "dut", "Out=13", "Adaptability") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 13.0) to "Out=${formatNumberClean(v)}"
+        }
+        runSim("Wired (2, 3) magnitude caps at 4 decimals (3.6056)", 200L, listOf(touch, dut), listOf(Wire("w1", "src", "out", "dut", "in")), "dut", "Out=3.6056", "Core") {
+          val v = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+          approx(v, 3.6056) to "Out=${formatNumberClean(v)}"
+        }
+      }
+
+      ComponentType.TOUCHSCREEN,
+      ComponentType.TOUCHSCREEN_COMPONENT -> {
         val dut = CircuitComponent(id = "dut", type = type, gridX = 0, gridY = 0)
         val s1 = runSim("Default idle (0, 0)", 100L, listOf(dut), emptyList(), "dut", "Out=(0, 0)", "Core") {
           (it.runtime.outputs["out"] == SignalValue.Vector2Val(0.0, 0.0)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
@@ -1530,10 +1677,10 @@ object CircuitBugTesterBot {
           val ok = out != null && approx(out.x, 2.4375) && approx(out.y, -1.8125)
           ok to "Out=${out?.formatShort()}"
         }
-        val tapped2 = s2.map { it.copy(runtime = it.runtime.copy(touchX = -7.125, touchY = 4.9375)) }
-        runSim("Re-tap updates coordinates live to (-7.125, 4.9375)", 300L, tapped2, emptyList(), "dut", "Out=(-7.125, 4.9375)", "Adaptability") {
+        val tapped2 = s2.map { it.copy(runtime = it.runtime.copy(touchX = -7.12549, touchY = 4.9375)) }
+        runSim("Re-tap updates & caps precision at 4 decimals (-7.1255, 4.9375)", 300L, tapped2, emptyList(), "dut", "Out=(-7.1255, 4.9375)", "Adaptability") {
           val out = it.runtime.outputs["out"] as? SignalValue.Vector2Val
-          val ok = out != null && approx(out.x, -7.125) && approx(out.y, 4.9375)
+          val ok = out != null && approx(out.x, -7.1255) && approx(out.y, 4.9375)
           ok to "Out=${out?.formatShort()}"
         }
       }
@@ -1587,16 +1734,23 @@ object CircuitBugTesterBot {
       )
     }
 
+    val v2d = CircuitComponent(id = "v2d", type = ComponentType.VECTOR2_DIST_DIAGONAL, gridX = 9, gridY = 6)
+    val mux4 = CircuitComponent(id = "mux4", type = ComponentType.MUX_4, gridX = 12, gridY = 6)
+
     checkRule("Bool Out -> Bool In", btn, "out", andGate, "a", true)
     checkRule("Number Out -> Universal In", add, "out", scr, "in", true)
     checkRule("Universal Out -> String In", cst, "out", strCat, "a", true)
     checkRule("Universal Out -> Number In", cst, "out", add, "a", true)
     checkRule("Vector2 Out -> Vector2 In", touch, "out", v2s, "in", true)
+    checkRule("Vector2 Out -> Distance In", touch, "out", v2d, "in", true)
+    checkRule("Distance Number Out -> Add In", v2d, "out", add, "a", true)
     checkRule("Vector2 Out -> Universal Screen", touch, "out", scr, "in", true)
     checkRule("Vector2 Out -> Universal Mem", touch, "out", mem, "val", true)
     checkRule("Universal Out -> Vector2 In", cst, "out", v2s, "in", true)
     checkRule("String Out -> Mux Universal True In", strCat, "out", mux, "true_in", true)
     checkRule("Bool Out -> Mux Action Selector", btn, "out", mux, "action", true)
+    checkRule("Number Out -> Mux 4:1 Action Selector", add, "out", mux4, "action", true)
+    checkRule("Bool Out -> Mux 4:1 Action (Number) rejected", btn, "out", mux4, "action", false)
     checkRule("Mux Universal Out -> Universal Screen", mux, "out", scr, "in", true)
     checkRule("Vector2 Out -> Number In rejected", touch, "out", add, "a", false)
     checkRule("Number Out -> Vector2 In rejected", add, "out", v2s, "in", false)
@@ -2019,11 +2173,49 @@ object CircuitBugTesterBot {
             releasedMemoryValue = SignalValue.Vector2Val(1.25, -4.5),
           ),
       )
+    val touchComp2 =
+      CircuitComponent(
+        id = "tpad1",
+        type = ComponentType.TOUCHSCREEN_COMPONENT,
+        gridX = 9,
+        gridY = 4,
+        runtime = ComponentRuntime(touchX = -2.1234, touchY = 5.6789),
+      )
+    val mux4Comp =
+      CircuitComponent(
+        id = "mux4",
+        type = ComponentType.MUX_4,
+        gridX = 12,
+        gridY = 4,
+        config = ComponentConfig(constIn = 3.0),
+      )
+    val distComp =
+      CircuitComponent(
+        id = "v2d1",
+        type = ComponentType.VECTOR2_DIST_DIAGONAL,
+        gridX = 15,
+        gridY = 4,
+        config = ComponentConfig(constA = 3.0, constB = 4.0),
+      )
     val snap =
       SavedCircuitSnapshot(
         appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
         savedAtMs = 123456L,
-        components = listOf(pxComp, memComp, strComp, subComp, muxComp, insComp, touchComp, v2sComp, memVecComp),
+        components =
+          listOf(
+            pxComp,
+            memComp,
+            strComp,
+            subComp,
+            muxComp,
+            insComp,
+            touchComp,
+            v2sComp,
+            memVecComp,
+            touchComp2,
+            mux4Comp,
+            distComp,
+          ),
         wires = emptyList(),
       )
     val json = CircuitSaveCodec.encode(snap, "BotTest")
@@ -2037,6 +2229,9 @@ object CircuitBugTesterBot {
     val decTch = decoded?.components?.find { it.id == "tch1" }
     val decV2s = decoded?.components?.find { it.id == "v2s1" }
     val decMemVec = decoded?.components?.find { it.id == "mem2" }
+    val decTpad = decoded?.components?.find { it.id == "tpad1" }
+    val decMux4 = decoded?.components?.find { it.id == "mux4" }
+    val decV2d = decoded?.components?.find { it.id == "v2d1" }
 
     val pxOk =
       decPx != null &&
@@ -2048,7 +2243,7 @@ object CircuitBugTesterBot {
         approx(decMem.config.memoryDefaultNumber, 99.0) &&
         decMem.runtime.savedMemoryValue == SignalValue.StringVal("LIVE") &&
         decMem.runtime.releasedMemoryValue == SignalValue.NumberVal(42.0)
-    val v16Ok =
+    val v17Ok =
       decStr?.config?.constStrA == "PRE_" &&
         decStr.config.constStrB == "POST" &&
         decSub?.config?.constStrIn == "WORLD" &&
@@ -2064,7 +2259,15 @@ object CircuitBugTesterBot {
         approx(decV2s.config.constA, 1.25) &&
         approx(decV2s.config.constB, -4.5) &&
         decMemVec?.runtime?.savedMemoryValue == SignalValue.Vector2Val(3.4827, -1.6294) &&
-        decMemVec?.runtime?.releasedMemoryValue == SignalValue.Vector2Val(1.25, -4.5)
+        decMemVec?.runtime?.releasedMemoryValue == SignalValue.Vector2Val(1.25, -4.5) &&
+        decTpad?.type == ComponentType.TOUCHSCREEN_COMPONENT &&
+        approx(decTpad.runtime.touchX, -2.1234) &&
+        approx(decTpad.runtime.touchY, 5.6789) &&
+        decMux4?.type == ComponentType.MUX_4 &&
+        approx(decMux4.config.constIn, 3.0) &&
+        decV2d?.type == ComponentType.VECTOR2_DIST_DIAGONAL &&
+        approx(decV2d.config.constA, 3.0) &&
+        approx(decV2d.config.constB, 4.0)
 
     val v10Minimal =
       """{"schemaVersion":1,"appVersion":"1.0","components":[{"id":"old_add","type":"ADD","gridX":1,"gridY":2,"rotationSteps":0,"config":{"constA":5,"constB":6}}],"wires":[]}"""
@@ -2098,14 +2301,14 @@ object CircuitBugTesterBot {
         taskAspect = "Backend",
       ),
       BugTestTickTrace(
-        stepLabel = "Encode & Decode V1.6 Vector2, Touchscreen, Insert & Mux",
+        stepLabel = "Encode & Decode V1.7 Vector2, Distance, Mux 4:1 & Touchscreens",
         tickMs = 0L,
-        inputsSnapshot = "TOUCH(3.4827,-1.6294), V2SPL(1.25,-4.5), Vector2 Memory, STRING_INSERT, MUX",
-        outputsSnapshot = "decodedVersion=${decoded?.appVersion}, touch=(${decTch?.runtime?.touchX}, ${decTch?.runtime?.touchY})",
-        internalState = "memVec=${decMemVec?.runtime?.savedMemoryValue?.formatShort()}",
-        expected = "All V1.6 fields & Vector2 values preserved",
-        actual = if (v16Ok) "Exact V1.6 match" else "Missing V1.6 fields",
-        passed = v16Ok,
+        inputsSnapshot = "TSCR(3.4827,-1.6294), TPAD(-2.1234,5.6789), MUX_4, V2_DIST_DIAG",
+        outputsSnapshot = "decodedVersion=${decoded?.appVersion}, tpad=(${decTpad?.runtime?.touchX}, ${decTpad?.runtime?.touchY})",
+        internalState = "memVec=${decMemVec?.runtime?.savedMemoryValue?.formatShort()}, mux4=${decMux4?.config?.constIn}",
+        expected = "All V1.7 fields & Vector2 values preserved",
+        actual = if (v17Ok) "Exact V1.7 match" else "Missing V1.7 fields",
+        passed = v17Ok,
         taskAspect = "Backend",
       ),
       BugTestTickTrace(
@@ -2146,7 +2349,8 @@ object CircuitBugTesterBot {
                 "res=${comp.config.screen8x8Resolution}x, lit=${comp.runtime.litPixels.size}px, wires=$wireCount"
               ComponentType.COUNTER ->
                 "count=${formatNumberClean(comp.runtime.counterValue)}, wires=$wireCount"
-              ComponentType.TOUCHSCREEN ->
+              ComponentType.TOUCHSCREEN,
+              ComponentType.TOUCHSCREEN_COMPONENT ->
                 "tap=(${formatNumberClean(comp.runtime.touchX)}, ${formatNumberClean(comp.runtime.touchY)}), wires=$wireCount"
               else ->
                 if (hasErr) "divideByZero=TRUE" else "rot=${(comp.rotationSteps % 4) * 90}°, wires=$wireCount"

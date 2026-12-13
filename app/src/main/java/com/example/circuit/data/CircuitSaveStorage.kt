@@ -20,7 +20,7 @@ data class SaveSlotInfo(
 )
 
 data class SavedCircuitSnapshot(
-  val appVersion: String = "1.6",
+  val appVersion: String = "1.7",
   val savedAtMs: Long = 0L,
   val cameraOffsetX: Float = 0f,
   val cameraOffsetY: Float = 0f,
@@ -31,7 +31,7 @@ data class SavedCircuitSnapshot(
 
 object CircuitSaveCodec {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "1.6"
+  const val CURRENT_APP_VERSION = "1.7"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)
@@ -282,7 +282,7 @@ object CircuitSaveCodec {
         when {
           type == ComponentType.MEMORY_1BIT && releasedMem != SignalValue.Unconnected ->
             mapOf("out" to releasedMem)
-          type == ComponentType.TOUCHSCREEN ->
+          type == ComponentType.TOUCHSCREEN || type == ComponentType.TOUCHSCREEN_COMPONENT ->
             mapOf("out" to SignalValue.Vector2Val(touchX, touchY))
           else -> emptyMap()
         },

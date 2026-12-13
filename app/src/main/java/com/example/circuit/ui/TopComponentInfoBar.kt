@@ -48,11 +48,12 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeStringViolet
-import com.example.ui.theme.NodeVectorBlue
+import com.example.ui.theme.NodeVectorPurple
 import com.example.ui.theme.SurfacePanel
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlin.math.round
 
 @Composable
 fun TopComponentInfoBar(
@@ -227,7 +228,7 @@ fun TopComponentInfoBar(
                     comp.type.category == ComponentCategory.STRING -> NodeStringViolet
                     comp.type.category == ComponentCategory.MEMORY -> AccentMemoryTeal
                     comp.type.category == ComponentCategory.VECTOR2 ||
-                      comp.type.category == ComponentCategory.SENSORS -> NodeVectorBlue
+                      comp.type.category == ComponentCategory.SENSORS -> NodeVectorPurple
                     else -> AccentCyan
                   },
               )
@@ -260,7 +261,7 @@ fun TopComponentInfoBar(
                   } else if (port.signalType == SignalType.STRING) {
                     val sVal = comp.config.constStringForPort(comp.type, port.id)
                     if (sVal.isNotEmpty()) "\"$sVal\"" else "--"
-                  } else if (comp.type == ComponentType.VECTOR2_SPLIT &&
+                  } else if (port.signalType == SignalType.VECTOR2 &&
                     (comp.config.constA != 0.0 || comp.config.constB != 0.0)
                   ) {
                     "(${formatNumberClean(comp.config.constA)}, ${formatNumberClean(comp.config.constB)})"
@@ -375,12 +376,25 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
       val branch = if (act) "T" else "F"
       "$branch -> ${(comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()}"
     }
+    ComponentType.MUX_4,
+    ComponentType.MUX_6 -> {
+      val maxCh = if (comp.type == ComponentType.MUX_4) 4 else 6
+      val rawAct = (comp.runtime.inputs["action"] as? SignalValue.NumberVal)?.value ?: comp.config.constIn
+      val ch = round(rawAct).toInt().coerceIn(1, maxCh)
+      "CH$ch -> ${(comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()}"
+    }
     ComponentType.VECTOR2_SPLIT -> {
       val xOut = (comp.runtime.outputs["x"] ?: SignalValue.NumberVal(0.0)).formatShort()
       val yOut = (comp.runtime.outputs["y"] ?: SignalValue.NumberVal(0.0)).formatShort()
       "X:$xOut Y:$yOut"
     }
-    ComponentType.TOUCHSCREEN ->
+    ComponentType.VECTOR2_DIST_DIAGONAL,
+    ComponentType.VECTOR2_DIST_STRAIGHT,
+    ComponentType.VECTOR2_NORMALIZE,
+    ComponentType.VECTOR2_MAGNITUDE ->
+      "= ${(comp.runtime.outputs["out"] ?: SignalValue.NumberVal(0.0)).formatShort()}"
+    ComponentType.TOUCHSCREEN,
+    ComponentType.TOUCHSCREEN_COMPONENT ->
       "(${formatNumberClean(comp.runtime.touchX)}, ${formatNumberClean(comp.runtime.touchY)})"
   }
 }

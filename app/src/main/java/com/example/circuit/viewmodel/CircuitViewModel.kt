@@ -1,6 +1,7 @@
 package com.example.circuit.viewmodel
 
 import android.app.Application
+import android.content.Context
 import androidx.compose.ui.geometry.Offset
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -25,6 +26,7 @@ import com.example.circuit.model.SignalValue
 import com.example.circuit.model.ToolMode
 import com.example.circuit.model.Wire
 import com.example.circuit.model.rotateNormCoords
+import com.example.circuit.model.roundMax4Decimals
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,6 +37,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+sealed interface OverviewInspectTarget {
+  data class Display(val componentId: String) : OverviewInspectTarget
+  data class DistancePlane(val componentId: String) : OverviewInspectTarget
+}
 
 data class CircuitUiState(
   val components: List<CircuitComponent> = emptyList(),
@@ -56,6 +63,9 @@ data class CircuitUiState(
   val bugTestProgress: BugTestProgress? = null,
   val bugTestReport: BugTestReport? = null,
   val saveSlots: List<SaveSlotInfo> = emptyList(),
+  val overviewInspectTarget: OverviewInspectTarget? = null,
+  val overviewTipStep: Int? = null,
+  val hasSeenOverviewTips: Boolean = false,
 ) {
   val selectedComponent: CircuitComponent?
     get() = components.find { it.id == selectedComponentId }
@@ -63,10 +73,17 @@ data class CircuitUiState(
 
 class CircuitViewModel(application: Application) : AndroidViewModel(application) {
 
+  private val prefs = application.getSharedPreferences("circuitry_prefs", Context.MODE_PRIVATE)
   private val savesDir = application.filesDir.resolve("circuit_saves")
   private val saveStorage = CircuitSaveStorage(savesDir)
 
-  private val _uiState = MutableStateFlow(CircuitUiState(saveSlots = saveStorage.listSlots()))
+  private val _uiState =
+    MutableStateFlow(
+      CircuitUiState(
+        saveSlots = saveStorage.listSlots(),
+        hasSeenOverviewTips = prefs.getBoolean("has_seen_overview_tips", false),
+      ),
+    )
   val uiState: StateFlow<CircuitUiState> = _uiState.asStateFlow()
 
   private var bugTesterJob: Job? = null
@@ -142,7 +159,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
             currentCategory = DebuggerCategory.BACKEND,
             currentPhase = "Starting Debugger",
             currentTarget = "Auditing backend & test benches...",
-            currentTaskDetail = "Initializing V1.6 verification",
+            currentTaskDetail = "Initializing V1.7 verification",
             ticksSimulated = 0,
             passedSoFar = 0,
             failedSoFar = 0,
@@ -326,16 +343,77 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun selectTool(tool: ToolMode) {
+    var shouldPersistSeenTips = false
     _uiState.update { state ->
       val nextTool = if (state.activeTool == tool) ToolMode.INTERACT else tool
+      val showFirstTips = nextTool == ToolMode.OVERVIEW && !state.hasSeenOverviewTips
+      if (showFirstTips) {
+        shouldPersistSeenTips = true
+      }
       state.copy(
         activeTool = nextTool,
         pendingPlacement = if (nextTool == ToolMode.BUILD) state.pendingPlacement else null,
         selectedWireOrigin = if (nextTool == ToolMode.WIRING) state.selectedWireOrigin else null,
+        overviewInspectTarget =
+          if (nextTool == ToolMode.OVERVIEW) state.overviewInspectTarget else null,
+        overviewTipStep =
+          when {
+            showFirstTips -> 0
+            nextTool == ToolMode.OVERVIEW -> state.overviewTipStep
+            else -> null
+          },
+        hasSeenOverviewTips = state.hasSeenOverviewTips || showFirstTips,
         statusHint = null,
         statusHintIsError = false,
       )
     }
+    if (shouldPersistSeenTips) {
+      prefs.edit().putBoolean("has_seen_overview_tips", true).apply()
+    }
+  }
+
+  fun advanceOverviewTip() {
+    _uiState.update { state ->
+      val step = state.overviewTipStep ?: return@update state
+      state.copy(overviewTipStep = if (step < 3) step + 1 else null)
+    }
+  }
+
+  fun prevOverviewTip() {
+    _uiState.update { state ->
+      val step = state.overviewTipStep ?: return@update state
+      state.copy(overviewTipStep = (step - 1).coerceAtLeast(0))
+    }
+  }
+
+  fun skipOverviewTips() {
+    _uiState.update { it.copy(overviewTipStep = null) }
+  }
+
+  fun replayOverviewTips() {
+    _uiState.update { it.copy(overviewTipStep = 0, overviewInspectTarget = null) }
+  }
+
+  fun openOverviewInspector(componentId: String) {
+    _uiState.update { state ->
+      val comp = state.components.find { it.id == componentId } ?: return@update state
+      val target =
+        when (comp.type) {
+          ComponentType.SCREEN,
+          ComponentType.SCREEN_8X8 -> OverviewInspectTarget.Display(comp.id)
+          ComponentType.VECTOR2_DIST_DIAGONAL,
+          ComponentType.VECTOR2_DIST_STRAIGHT -> OverviewInspectTarget.DistancePlane(comp.id)
+          else -> null
+        }
+      state.copy(
+        selectedComponentId = comp.id,
+        overviewInspectTarget = target ?: state.overviewInspectTarget,
+      )
+    }
+  }
+
+  fun dismissOverviewInspector() {
+    _uiState.update { it.copy(overviewInspectTarget = null) }
   }
 
   fun selectCategory(category: ComponentCategory) {
@@ -429,20 +507,48 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
           )
         }
       }
+      ToolMode.OVERVIEW -> {
+        val hit = findComponentAt(state.components, gridX, gridY)
+        val inspectTarget =
+          when (hit?.type) {
+            ComponentType.SCREEN,
+            ComponentType.SCREEN_8X8 -> OverviewInspectTarget.Display(hit.id)
+            ComponentType.VECTOR2_DIST_DIAGONAL,
+            ComponentType.VECTOR2_DIST_STRAIGHT -> OverviewInspectTarget.DistancePlane(hit.id)
+            else -> null
+          }
+        _uiState.update {
+          it.copy(
+            selectedComponentId = hit?.id,
+            overviewInspectTarget = inspectTarget,
+            statusHint = null,
+            statusHintIsError = false,
+          )
+        }
+      }
       ToolMode.INTERACT -> {
         val now = System.currentTimeMillis()
         val hit = findComponentAt(state.components, gridX, gridY)
+        val roundedX = roundMax4Decimals(worldX.toDouble())
+        val roundedY = roundMax4Decimals(worldY.toDouble())
         _uiState.update { current ->
-          val hasTouchscreen = current.components.any { it.type == ComponentType.TOUCHSCREEN }
+          val hasTouchUpdate =
+            current.components.any { comp ->
+              comp.type == ComponentType.TOUCHSCREEN ||
+                (comp.type == ComponentType.TOUCHSCREEN_COMPONENT && hit?.id == comp.id)
+            }
           val withTouch =
-            if (hasTouchscreen) {
+            if (hasTouchUpdate) {
               current.components.map { comp ->
-                if (comp.type == ComponentType.TOUCHSCREEN) {
+                val shouldUpdate =
+                  comp.type == ComponentType.TOUCHSCREEN ||
+                    (comp.type == ComponentType.TOUCHSCREEN_COMPONENT && hit?.id == comp.id)
+                if (shouldUpdate) {
                   comp.copy(
                     runtime =
                       comp.runtime.copy(
-                        touchX = worldX.toDouble(),
-                        touchY = worldY.toDouble(),
+                        touchX = roundedX,
+                        touchY = roundedY,
                       ),
                   )
                 } else {
@@ -453,7 +559,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
               current.components
             }
           val stepped =
-            if (hasTouchscreen) {
+            if (hasTouchUpdate) {
               CircuitSimulator.step(withTouch, current.wires, now)
             } else {
               withTouch
@@ -545,10 +651,17 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         state.wires.filterNot { it.fromComponentId == componentId || it.toComponentId == componentId }
       val stepped =
         CircuitSimulator.step(remainingComponents, remainingWires, System.currentTimeMillis())
+      val inspectId =
+        when (val target = state.overviewInspectTarget) {
+          is OverviewInspectTarget.Display -> target.componentId
+          is OverviewInspectTarget.DistancePlane -> target.componentId
+          null -> null
+        }
       state.copy(
         components = stepped,
         wires = remainingWires,
         selectedComponentId = if (state.selectedComponentId == componentId) null else state.selectedComponentId,
+        overviewInspectTarget = if (inspectId == componentId) null else state.overviewInspectTarget,
       )
     }
   }
@@ -738,11 +851,11 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun updateCounterStep(componentId: String, stepAmount: Double) {
-    updateComponentConfig(componentId) { it.copy(counterStep = stepAmount) }
+    updateComponentConfig(componentId) { it.copy(counterStep = roundMax4Decimals(stepAmount)) }
   }
 
   fun updateCounterDefault(componentId: String, defaultValue: Double) {
-    updateComponentConfig(componentId) { it.copy(counterDefault = defaultValue) }
+    updateComponentConfig(componentId) { it.copy(counterDefault = roundMax4Decimals(defaultValue)) }
   }
 
   fun resetCounterValue(componentId: String) {
@@ -808,7 +921,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     updateComponentConfig(componentId) { current ->
       current.copy(
         memoryDefaultMode = mode ?: current.memoryDefaultMode,
-        memoryDefaultNumber = numberVal ?: current.memoryDefaultNumber,
+        memoryDefaultNumber =
+          if (numberVal != null) roundMax4Decimals(numberVal) else current.memoryDefaultNumber,
         memoryDefaultString = stringVal ?: current.memoryDefaultString,
         memoryDefaultBool = boolVal ?: current.memoryDefaultBool,
       )
@@ -825,7 +939,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     updateComponentConfig(componentId) { current ->
       current.copy(
         constantMode = mode ?: current.constantMode,
-        constantNumber = numberVal ?: current.constantNumber,
+        constantNumber =
+          if (numberVal != null) roundMax4Decimals(numberVal) else current.constantNumber,
         constantString = stringVal ?: current.constantString,
         constantBool = boolVal ?: current.constantBool,
       )
@@ -920,15 +1035,15 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun updateConstA(componentId: String, value: Double) {
-    updateComponentConfig(componentId) { it.copy(constA = value) }
+    updateComponentConfig(componentId) { it.copy(constA = roundMax4Decimals(value)) }
   }
 
   fun updateConstB(componentId: String, value: Double) {
-    updateComponentConfig(componentId) { it.copy(constB = value) }
+    updateComponentConfig(componentId) { it.copy(constB = roundMax4Decimals(value)) }
   }
 
   fun updateConstIn(componentId: String, value: Double) {
-    updateComponentConfig(componentId) { it.copy(constIn = value) }
+    updateComponentConfig(componentId) { it.copy(constIn = roundMax4Decimals(value)) }
   }
 
   fun updateConstStrA(componentId: String, value: String) {
@@ -959,11 +1074,17 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   fun updateTouchscreenCoords(componentId: String, x: Double, y: Double) {
     val now = System.currentTimeMillis()
+    val rx = roundMax4Decimals(x)
+    val ry = roundMax4Decimals(y)
     _uiState.update { state ->
       val updated =
         state.components.map { comp ->
-          if (comp.id == componentId && comp.type == ComponentType.TOUCHSCREEN) {
-            comp.copy(runtime = comp.runtime.copy(touchX = x, touchY = y))
+          if (
+            comp.id == componentId &&
+              (comp.type == ComponentType.TOUCHSCREEN ||
+                comp.type == ComponentType.TOUCHSCREEN_COMPONENT)
+          ) {
+            comp.copy(runtime = comp.runtime.copy(touchX = rx, touchY = ry))
           } else {
             comp
           }

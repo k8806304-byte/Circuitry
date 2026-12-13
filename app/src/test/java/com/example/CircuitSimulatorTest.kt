@@ -1018,7 +1018,7 @@ class CircuitSimulatorTest {
     val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
 
-    assertEquals("1.6", decoded.appVersion)
+    assertEquals("1.7", decoded.appVersion)
     val decTouch = decoded.components.first { it.id == "t1" }
     val decSplit = decoded.components.first { it.id == "v1" }
     val decMem = decoded.components.first { it.id == "m1" }
@@ -1032,7 +1032,117 @@ class CircuitSimulatorTest {
   }
 
   @Test
-  fun `debugger audits backend storage all 46 components tools and subsystems cleanly`() = runTest {
+  fun `v1_7 accurate numerals cap at 4 decimals across math and round`() {
+    val div =
+      CircuitComponent(
+        id = "div",
+        type = ComponentType.DIVIDE,
+        gridX = 0,
+        gridY = 0,
+        config = ComponentConfig(constA = 1.0, constB = 3.0),
+      )
+    val rnd =
+      CircuitComponent(
+        id = "rnd",
+        type = ComponentType.ROUND,
+        gridX = 3,
+        gridY = 0,
+        config = ComponentConfig(roundDecimals = 4, constIn = 3.14159265),
+      )
+    val res = CircuitSimulator.step(listOf(div, rnd), emptyList(), 100L).associateBy { it.id }
+    assertEquals(0.3333, (res["div"]!!.runtime.outputs["out"] as SignalValue.NumberVal).value, 1e-6)
+    assertEquals("0.3333", res["div"]!!.runtime.outputs["out"]!!.formatShort())
+    assertEquals(3.1416, (res["rnd"]!!.runtime.outputs["out"] as SignalValue.NumberVal).value, 1e-6)
+  }
+
+  @Test
+  fun `v1_7 mux 4 and mux 6 route universal channels with action clamping and fallback`() {
+    val s1 = CircuitComponent(id = "s1", type = ComponentType.CONSTANT, gridX = 0, gridY = 0, config = ComponentConfig(constantMode = ConstantMode.STRING, constantString = "ONE"))
+    val n2 = CircuitComponent(id = "n2", type = ComponentType.CONSTANT, gridX = 0, gridY = 2, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 22.5))
+    val b3 = CircuitComponent(id = "b3", type = ComponentType.CONSTANT, gridX = 0, gridY = 4, config = ComponentConfig(constantMode = ConstantMode.BOOL, constantBool = true))
+    val v4 = CircuitComponent(id = "v4", type = ComponentType.TOUCHSCREEN_COMPONENT, gridX = 0, gridY = 6, runtime = ComponentRuntime(touchX = 1.25, touchY = -2.75))
+    val act4 = CircuitComponent(id = "a4", type = ComponentType.CONSTANT, gridX = 0, gridY = 8, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 4.0))
+    val mux4 = CircuitComponent(id = "m4", type = ComponentType.MUX_4, gridX = 3, gridY = 0, config = ComponentConfig(constIn = 2.0))
+    val mux6 = CircuitComponent(id = "m6", type = ComponentType.MUX_6, gridX = 6, gridY = 0, config = ComponentConfig(constIn = 5.0))
+
+    val wires =
+      listOf(
+        Wire("w1", "s1", "out", "m4", "in1"),
+        Wire("w2", "n2", "out", "m4", "in2"),
+        Wire("w3", "b3", "out", "m4", "in3"),
+        Wire("w4", "v4", "out", "m4", "in4"),
+        Wire("w5", "act4", "out", "m4", "action"),
+        Wire("w6", "s1", "out", "m6", "in1"),
+        Wire("w7", "b3", "out", "m6", "in5"),
+        Wire("w8", "v4", "out", "m6", "in6"),
+      )
+
+    // Action=4 -> m4 outputs Vector2(1.25, -2.75); m6 unwired Action uses constIn=5 -> TRUE
+    var res = CircuitSimulator.step(listOf(s1, n2, b3, v4, act4, mux4, mux6), wires.map { if (it.fromComponentId == "act4") it.copy(fromComponentId = "a4") else it }, 100L).associateBy { it.id }
+    assertEquals(SignalValue.Vector2Val(1.25, -2.75), res["m4"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.BoolVal(true), res["m6"]!!.runtime.outputs["out"])
+
+    // Action=99 clamps to channel 4 on m4; Action=0 clamps to channel 1 on m4
+    val clampedHi = res.values.map { if (it.id == "a4") it.copy(config = it.config.copy(constantNumber = 99.0)) else it }
+    res = CircuitSimulator.step(clampedHi, wires.map { if (it.fromComponentId == "act4") it.copy(fromComponentId = "a4") else it }, 200L).associateBy { it.id }
+    assertEquals(SignalValue.Vector2Val(1.25, -2.75), res["m4"]!!.runtime.outputs["out"])
+
+    val clampedLo = res.values.map { if (it.id == "a4") it.copy(config = it.config.copy(constantNumber = -5.0)) else it }
+    res = CircuitSimulator.step(clampedLo, wires.map { if (it.fromComponentId == "act4") it.copy(fromComponentId = "a4") else it }, 300L).associateBy { it.id }
+    assertEquals(SignalValue.StringVal("ONE"), res["m4"]!!.runtime.outputs["out"])
+  }
+
+  @Test
+  fun `v1_7 vector2 distance normalize magnitude and component touchscreen compute accurately`() {
+    assertEquals("Touchscreen (Screen)", ComponentType.TOUCHSCREEN.displayName)
+    assertEquals("Touchscreen (Component)", ComponentType.TOUCHSCREEN_COMPONENT.displayName)
+
+    val tpad =
+      CircuitComponent(
+        id = "tpad",
+        type = ComponentType.TOUCHSCREEN_COMPONENT,
+        gridX = 0,
+        gridY = 0,
+        runtime = ComponentRuntime(touchX = 2.0, touchY = 3.0),
+      )
+    val diag = CircuitComponent(id = "diag", type = ComponentType.VECTOR2_DIST_DIAGONAL, gridX = 3, gridY = 0)
+    val straight = CircuitComponent(id = "str", type = ComponentType.VECTOR2_DIST_STRAIGHT, gridX = 3, gridY = 3)
+    val norm = CircuitComponent(id = "norm", type = ComponentType.VECTOR2_NORMALIZE, gridX = 3, gridY = 6)
+    val mag = CircuitComponent(id = "mag", type = ComponentType.VECTOR2_MAGNITUDE, gridX = 3, gridY = 9)
+    val diagFb =
+      CircuitComponent(
+        id = "dfb",
+        type = ComponentType.VECTOR2_DIST_DIAGONAL,
+        gridX = 6,
+        gridY = 0,
+        config = ComponentConfig(constA = 3.0, constB = 4.0),
+      )
+
+    val wires =
+      listOf(
+        Wire("w1", "tpad", "out", "diag", "in"),
+        Wire("w2", "tpad", "out", "str", "in"),
+        Wire("w3", "tpad", "out", "norm", "in"),
+        Wire("w4", "tpad", "out", "mag", "in"),
+      )
+
+    val res = CircuitSimulator.step(listOf(tpad, diag, straight, norm, mag, diagFb), wires, 100L).associateBy { it.id }
+    // hypot(2, 3) = 3.605551... -> 3.6056 (4 decimal cap)
+    assertEquals(3.6056, (res["diag"]!!.runtime.outputs["out"] as SignalValue.NumberVal).value, 1e-6)
+    assertEquals(5.0, (res["str"]!!.runtime.outputs["out"] as SignalValue.NumberVal).value, 1e-6)
+    assertEquals(1.0, (res["norm"]!!.runtime.outputs["out"] as SignalValue.NumberVal).value, 1e-6)
+    assertEquals(3.6056, (res["mag"]!!.runtime.outputs["out"] as SignalValue.NumberVal).value, 1e-6)
+    assertEquals(5.0, (res["dfb"]!!.runtime.outputs["out"] as SignalValue.NumberVal).value, 1e-6)
+
+    // Backend service inspector reports function, fallbacks & state cleanly
+    val overview = com.example.circuit.ui.describeComponentBackend(res["dfb"]!!, wires)
+    assertTrue(overview.functionSummary.contains("hypot"))
+    assertTrue(overview.fallbacksSummary.contains("X=3"))
+    assertTrue(overview.fallbacksSummary.contains("Y=4"))
+  }
+
+  @Test
+  fun `debugger audits backend storage all 53 components tools and subsystems cleanly`() = runTest {
     val tempSavesDir = Files.createTempDirectory("circuitry_dbg_saves").toFile()
     try {
       val progressUpdates = mutableListOf<Int>()
@@ -1058,16 +1168,19 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals(46, ComponentType.entries.size)
+      assertEquals(53, ComponentType.entries.size)
       assertTrue(report.entries.size >= ComponentType.entries.size + 8)
       assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.BACKEND })
-      assertTrue(report.entries.any { it.componentType == ComponentType.MUX })
-      assertTrue(report.entries.any { it.componentType == ComponentType.STRING_INSERT })
-      assertTrue(report.entries.any { it.componentType == ComponentType.TOUCHSCREEN })
-      assertTrue(report.entries.any { it.componentType == ComponentType.VECTOR2_SPLIT })
+      assertTrue(report.entries.any { it.componentType == ComponentType.MUX_4 })
+      assertTrue(report.entries.any { it.componentType == ComponentType.MUX_6 })
+      assertTrue(report.entries.any { it.componentType == ComponentType.VECTOR2_DIST_DIAGONAL })
+      assertTrue(report.entries.any { it.componentType == ComponentType.VECTOR2_DIST_STRAIGHT })
+      assertTrue(report.entries.any { it.componentType == ComponentType.VECTOR2_NORMALIZE })
+      assertTrue(report.entries.any { it.componentType == ComponentType.VECTOR2_MAGNITUDE })
+      assertTrue(report.entries.any { it.componentType == ComponentType.TOUCHSCREEN_COMPONENT })
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V1.6 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V1.7 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("Full 64x64 Matrix Sweep"))
     } finally {

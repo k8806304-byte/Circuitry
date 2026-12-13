@@ -32,10 +32,14 @@ import com.example.circuit.ui.BottomCircuitDock
 import com.example.circuit.ui.BugTesterOverlay
 import com.example.circuit.ui.CircuitCanvas
 import com.example.circuit.ui.ManualBookOverlay
+import com.example.circuit.ui.OverviewDisplayInspectorModal
+import com.example.circuit.ui.OverviewDistancePlaneModal
+import com.example.circuit.ui.OverviewTipsModal
 import com.example.circuit.ui.RightBuildControls
 import com.example.circuit.ui.SavesOverlay
 import com.example.circuit.ui.TopComponentInfoBar
 import com.example.circuit.viewmodel.CircuitViewModel
+import com.example.circuit.viewmodel.OverviewInspectTarget
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.CircuitryTheme
 
@@ -122,12 +126,16 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       !uiState.isManualOpen &&
         !uiState.isSavesOpen &&
         !uiState.isBugTesterOpen &&
-        (uiState.pendingPlacement != null || uiState.activeTool != ToolMode.INTERACT),
+        (uiState.overviewTipStep != null ||
+          uiState.overviewInspectTarget != null ||
+          uiState.pendingPlacement != null ||
+          uiState.activeTool != ToolMode.INTERACT),
   ) {
-    if (uiState.pendingPlacement != null) {
-      viewModel.cancelPendingPlacement()
-    } else if (uiState.activeTool != ToolMode.INTERACT) {
-      viewModel.selectTool(uiState.activeTool)
+    when {
+      uiState.overviewTipStep != null -> viewModel.skipOverviewTips()
+      uiState.overviewInspectTarget != null -> viewModel.dismissOverviewInspector()
+      uiState.pendingPlacement != null -> viewModel.cancelPendingPlacement()
+      uiState.activeTool != ToolMode.INTERACT -> viewModel.selectTool(uiState.activeTool)
     }
   }
 
@@ -164,12 +172,13 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       modifier = Modifier.align(Alignment.CenterEnd),
     )
 
-    // 4. Bottom: Build panel, Config partial panel, Tool Dock, Manual Book & Saves buttons
+    // 4. Bottom: Build panel, Config partial panel, Overview panel, Tool Dock, Manual Book & Saves buttons
     BottomCircuitDock(
       activeTool = uiState.activeTool,
       activeCategory = uiState.activeCategory,
       selectedBuildType = uiState.selectedBuildType,
       selectedComponent = uiState.selectedComponent,
+      components = uiState.components,
       wires = uiState.wires,
       statusHint = uiState.statusHint,
       statusHintIsError = uiState.statusHintIsError,
@@ -199,11 +208,51 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       onUpdateConstStrIn = viewModel::updateConstStrIn,
       onUpdateTouchscreenCoords = viewModel::updateTouchscreenCoords,
       onClear8x8Pixels = viewModel::clear8x8Pixels,
+      onOpenOverviewInspector = viewModel::openOverviewInspector,
+      onReplayOverviewTips = viewModel::replayOverviewTips,
       onOpenManual = viewModel::openManual,
       onOpenSaves = viewModel::openSaves,
       onOpenBugTester = viewModel::openBugTester,
       modifier = Modifier.align(Alignment.BottomCenter),
     )
+
+    // 4b. Overview Centered Display / Cartesian Distance Plane Modals
+    val inspectTarget = uiState.overviewInspectTarget
+    if (uiState.activeTool == ToolMode.OVERVIEW && inspectTarget != null) {
+      when (inspectTarget) {
+        is OverviewInspectTarget.Display -> {
+          val targetComp = uiState.components.find { it.id == inspectTarget.componentId }
+          if (targetComp != null) {
+            OverviewDisplayInspectorModal(
+              comp = targetComp,
+              wires = uiState.wires,
+              onDismiss = viewModel::dismissOverviewInspector,
+            )
+          }
+        }
+        is OverviewInspectTarget.DistancePlane -> {
+          val targetComp = uiState.components.find { it.id == inspectTarget.componentId }
+          if (targetComp != null) {
+            OverviewDistancePlaneModal(
+              comp = targetComp,
+              wires = uiState.wires,
+              onDismiss = viewModel::dismissOverviewInspector,
+            )
+          }
+        }
+      }
+    }
+
+    // 4c. Overview First-Visit / Replayable Interactive Tips (Tip 0/3 .. 3/3)
+    val tipStep = uiState.overviewTipStep
+    if (uiState.activeTool == ToolMode.OVERVIEW && tipStep != null) {
+      OverviewTipsModal(
+        step = tipStep,
+        onBack = viewModel::prevOverviewTip,
+        onNext = viewModel::advanceOverviewTip,
+        onSkip = viewModel::skipOverviewTips,
+      )
+    }
 
     // 5. Full-screen Manual Book overlay
     AnimatedVisibility(
@@ -266,7 +315,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         },
         onExportLog = { logText ->
           pendingBugLogText = logText
-          createBugLogLauncher.launch("circuitry_v16_debugger_log.txt")
+          createBugLogLauncher.launch("circuitry_v17_debugger_log.txt")
         },
         onClose = viewModel::closeBugTester,
         onStepTick = viewModel::stepSimulationOnce,

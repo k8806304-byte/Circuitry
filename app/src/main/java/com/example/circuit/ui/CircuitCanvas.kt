@@ -69,8 +69,8 @@ import com.example.ui.theme.NodeStringViolet
 import com.example.ui.theme.NodeStringVioletDim
 import com.example.ui.theme.NodeUniversalDim
 import com.example.ui.theme.NodeUniversalWhite
-import com.example.ui.theme.NodeVectorBlue
-import com.example.ui.theme.NodeVectorBlueDim
+import com.example.ui.theme.NodeVectorPurple
+import com.example.ui.theme.NodeVectorPurpleDim
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.SurfacePanel
 import com.example.ui.theme.TextMuted
@@ -79,6 +79,7 @@ import com.example.ui.theme.TextSecondary
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.round
 
 private data class ScreenPortPosition(
   val nodeRef: NodeRef,
@@ -344,6 +345,25 @@ fun CircuitCanvas(
         )
       }
 
+      if (state.activeTool == ToolMode.OVERVIEW) {
+        for (comp in state.components) {
+          val topLeft =
+            Offset(
+              x = origin.x + comp.gridX * cellPx,
+              y = origin.y + comp.gridY * cellPx,
+            )
+          val compSize = comp.span * cellPx
+          drawBackendOverviewTag(
+            comp = comp,
+            wires = state.wires,
+            topLeft = topLeft,
+            compSize = compSize,
+            isSelected = comp.id == state.selectedComponentId,
+            textMeasurer = textMeasurer,
+          )
+        }
+      }
+
       // 4. Draw Pending Build Ghost Preview (double-step build)
       state.pendingPlacement?.let { pending ->
         drawPendingPreview(
@@ -459,7 +479,7 @@ private fun DrawScope.drawWires(
         }
         SignalType.VECTOR2 -> {
           val vec = signal as? SignalValue.Vector2Val
-          if (vec != null && (vec.x != 0.0 || vec.y != 0.0)) NodeVectorBlue else NodeVectorBlueDim
+          if (vec != null && (vec.x != 0.0 || vec.y != 0.0)) NodeVectorPurple else NodeVectorPurpleDim
         }
         SignalType.UNIVERSAL -> {
           if (signal == SignalValue.Unconnected) NodeUniversalDim else NodeUniversalWhite
@@ -562,7 +582,7 @@ private fun DrawScope.drawCircuitComponent(
           }
           is SignalValue.Vector2Val -> {
             displayText = "(${formatNumberClean(inSignal.x)}, ${formatNumberClean(inSignal.y)})"
-            displayColor = NodeVectorBlue
+            displayColor = NodeVectorPurple
           }
           SignalValue.Unconnected -> {
             displayText = "--"
@@ -1049,7 +1069,7 @@ private fun DrawScope.drawCircuitComponent(
           is SignalValue.BoolVal -> NodeBoolOrange
           is SignalValue.NumberVal -> NodeNumberGreen
           is SignalValue.StringVal -> NodeStringViolet
-          is SignalValue.Vector2Val -> NodeVectorBlue
+          is SignalValue.Vector2Val -> NodeVectorPurple
           SignalValue.Unconnected -> TextMuted
         }
 
@@ -1101,16 +1121,27 @@ private fun DrawScope.drawCircuitComponent(
       )
     }
 
-    ComponentType.MUX -> {
-      val actionActive = (comp.runtime.inputs["action"] as? SignalValue.BoolVal)?.value == true
+    ComponentType.MUX,
+    ComponentType.MUX_4,
+    ComponentType.MUX_6 -> {
       val outSig = comp.runtime.outputs["out"] ?: SignalValue.Unconnected
       val outColor =
         when (outSig) {
           is SignalValue.BoolVal -> if (outSig.value) NodeBoolOrange else TextSecondary
           is SignalValue.NumberVal -> NodeNumberGreen
           is SignalValue.StringVal -> NodeStringViolet
-          is SignalValue.Vector2Val -> NodeVectorBlue
+          is SignalValue.Vector2Val -> NodeVectorPurple
           SignalValue.Unconnected -> TextMuted
+        }
+      val (headerText, actionActive) =
+        if (comp.type == ComponentType.MUX) {
+          val act = (comp.runtime.inputs["action"] as? SignalValue.BoolVal)?.value == true
+          (if (act) "MUX•T" else "MUX•F") to act
+        } else {
+          val maxCh = if (comp.type == ComponentType.MUX_4) 4 else 6
+          val rawAct = (comp.runtime.inputs["action"] as? SignalValue.NumberVal)?.value ?: comp.config.constIn
+          val ch = round(rawAct).toInt().coerceIn(1, maxCh)
+          "M$maxCh•CH$ch" to (outSig != SignalValue.Unconnected)
         }
       drawRoundRect(
         color = SurfacePanel,
@@ -1134,27 +1165,27 @@ private fun DrawScope.drawCircuitComponent(
       val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
       drawCenteredText(
         textMeasurer = textMeasurer,
-        text = if (actionActive) "MUX•T" else "MUX•F",
+        text = headerText,
         center = Offset(center.x, center.y - rectSize.height * 0.16f),
         maxWidth = rectSize.width * 0.86f,
         style =
           TextStyle(
             fontFamily = SpaceGroteskFontFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = (compSize * 0.14f).coerceIn(9f, 15f).sp / density,
+            fontSize = (compSize * 0.135f).coerceIn(8f, 15f).sp / density,
             color = if (actionActive) NodeBoolOrange else TextPrimary,
           ),
       )
       drawCenteredText(
         textMeasurer = textMeasurer,
-        text = outSig.formatShort().take(7),
+        text = outSig.formatShort().take(8),
         center = Offset(center.x, center.y + rectSize.height * 0.17f),
         maxWidth = rectSize.width * 0.88f,
         style =
           TextStyle(
             fontFamily = JetBrainsMonoFontFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = (compSize * 0.14f).coerceIn(9f, 16f).sp / density,
+            fontSize = (compSize * 0.135f).coerceIn(8f, 16f).sp / density,
             color = outColor,
           ),
       )
@@ -1174,7 +1205,7 @@ private fun DrawScope.drawCircuitComponent(
         color =
           when {
             isSelected -> AccentCyan
-            isActive -> NodeVectorBlue.copy(alpha = 0.8f)
+            isActive -> NodeVectorPurple.copy(alpha = 0.85f)
             else -> BorderSubtle
           },
         topLeft = rectTopLeft,
@@ -1193,7 +1224,7 @@ private fun DrawScope.drawCircuitComponent(
             fontFamily = SpaceGroteskFontFamily,
             fontWeight = FontWeight.SemiBold,
             fontSize = (compSize * 0.13f).coerceIn(8f, 15f).sp / density,
-            color = NodeVectorBlue,
+            color = NodeVectorPurple,
           ),
       )
       drawCenteredText(
@@ -1224,6 +1255,59 @@ private fun DrawScope.drawCircuitComponent(
       )
     }
 
+    ComponentType.VECTOR2_DIST_DIAGONAL,
+    ComponentType.VECTOR2_DIST_STRAIGHT,
+    ComponentType.VECTOR2_NORMALIZE,
+    ComponentType.VECTOR2_MAGNITUDE -> {
+      val outNum = (comp.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: 0.0
+      val isNonZero = outNum != 0.0
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color =
+          when {
+            isSelected -> AccentCyan
+            isNonZero -> NodeVectorPurple.copy(alpha = 0.85f)
+            else -> BorderSubtle
+          },
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected) 2.2f else 1.4f),
+      )
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = comp.type.shortLabel,
+        center = Offset(center.x, center.y - rectSize.height * 0.17f),
+        maxWidth = rectSize.width * 0.86f,
+        style =
+          TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.135f).coerceIn(8f, 15f).sp / density,
+            color = NodeVectorPurple,
+          ),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = formatNumberClean(outNum),
+        center = Offset(center.x, center.y + rectSize.height * 0.17f),
+        maxWidth = rectSize.width * 0.88f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.16f).coerceIn(9f, 19f).sp / density,
+            color = NodeNumberGreen,
+          ),
+      )
+    }
+
     ComponentType.TOUCHSCREEN -> {
       val tx = comp.runtime.touchX
       val ty = comp.runtime.touchY
@@ -1238,7 +1322,7 @@ private fun DrawScope.drawCircuitComponent(
         color =
           when {
             isSelected -> AccentCyan
-            isNonZero -> NodeVectorBlue.copy(alpha = 0.85f)
+            isNonZero -> NodeVectorPurple.copy(alpha = 0.85f)
             else -> BorderSubtle
           },
         topLeft = rectTopLeft,
@@ -1251,19 +1335,19 @@ private fun DrawScope.drawCircuitComponent(
       val reticleCenter = Offset(center.x, center.y - rectSize.height * 0.12f)
       val reticleR = rectSize.width * 0.14f
       drawCircle(
-        color = NodeVectorBlue,
+        color = NodeVectorPurple,
         radius = reticleR,
         center = reticleCenter,
         style = Stroke(width = 1.6f),
       )
       drawLine(
-        color = NodeVectorBlue,
+        color = NodeVectorPurple,
         start = Offset(reticleCenter.x - reticleR * 1.45f, reticleCenter.y),
         end = Offset(reticleCenter.x + reticleR * 1.45f, reticleCenter.y),
         strokeWidth = 1.4f,
       )
       drawLine(
-        color = NodeVectorBlue,
+        color = NodeVectorPurple,
         start = Offset(reticleCenter.x, reticleCenter.y - reticleR * 1.45f),
         end = Offset(reticleCenter.x, reticleCenter.y + reticleR * 1.45f),
         strokeWidth = 1.4f,
@@ -1284,11 +1368,129 @@ private fun DrawScope.drawCircuitComponent(
             fontFamily = JetBrainsMonoFontFamily,
             fontWeight = FontWeight.Bold,
             fontSize = (compSize * 0.105f).coerceIn(7f, 13f).sp / density,
-            color = if (isNonZero) NodeVectorBlue else TextSecondary,
+            color = if (isNonZero) NodeVectorPurple else TextSecondary,
+          ),
+      )
+    }
+
+    ComponentType.TOUCHSCREEN_COMPONENT -> {
+      val tx = comp.runtime.touchX
+      val ty = comp.runtime.touchY
+      val isNonZero = tx != 0.0 || ty != 0.0
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color =
+          when {
+            isSelected -> AccentCyan
+            isNonZero -> NodeVectorPurple.copy(alpha = 0.88f)
+            else -> BorderSubtle
+          },
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected) 2.2f else 1.4f),
+      )
+
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      val padSize = Size(rectSize.width * 0.44f, rectSize.height * 0.28f)
+      val padTopLeft = Offset(center.x - padSize.width / 2f, center.y - rectSize.height * 0.26f)
+      drawRoundRect(
+        color = AmoledBlack,
+        topLeft = padTopLeft,
+        size = padSize,
+        cornerRadius = CornerRadius(compSize * 0.04f),
+      )
+      drawRoundRect(
+        color = NodeVectorPurple,
+        topLeft = padTopLeft,
+        size = padSize,
+        cornerRadius = CornerRadius(compSize * 0.04f),
+        style = Stroke(width = 1.4f),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = "TPAD",
+        center = Offset(center.x, padTopLeft.y + padSize.height / 2f),
+        maxWidth = padSize.width * 0.9f,
+        style =
+          TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.105f).coerceIn(7f, 12f).sp / density,
+            color = NodeVectorPurple,
+          ),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = "(${formatNumberClean(tx)},${formatNumberClean(ty)})",
+        center = Offset(center.x, center.y + rectSize.height * 0.24f),
+        maxWidth = rectSize.width * 0.9f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.105f).coerceIn(7f, 13f).sp / density,
+            color = if (isNonZero) NodeVectorPurple else TextSecondary,
           ),
       )
     }
   }
+}
+
+private fun DrawScope.drawBackendOverviewTag(
+  comp: CircuitComponent,
+  wires: List<Wire>,
+  topLeft: Offset,
+  compSize: Float,
+  isSelected: Boolean,
+  textMeasurer: TextMeasurer,
+) {
+  val overview = describeComponentBackend(comp, wires)
+  val tagLine1 = overview.functionSummary.take(36)
+  val tagLine2 =
+    if (overview.fallbacksSummary != "None") {
+      "FB: ${overview.fallbacksSummary.take(32)}"
+    } else {
+      overview.stateSummary.take(34)
+    }
+  val text = "$tagLine1\n$tagLine2"
+  val style =
+    TextStyle(
+      fontFamily = JetBrainsMonoFontFamily,
+      fontSize = 8.sp,
+      lineHeight = 10.sp,
+      color = TextPrimary,
+    )
+  val measured = textMeasurer.measure(text = text, style = style, maxLines = 2)
+  val boxW = measured.size.width + 10f
+  val boxH = measured.size.height + 6f
+  val tagTopLeft =
+    Offset(
+      x = topLeft.x + compSize / 2f - boxW / 2f,
+      y = topLeft.y + compSize + 3f,
+    )
+  drawRoundRect(
+    color = SurfacePanel.copy(alpha = 0.94f),
+    topLeft = tagTopLeft,
+    size = Size(boxW, boxH),
+    cornerRadius = CornerRadius(6f),
+  )
+  drawRoundRect(
+    color = if (isSelected) AccentCyan else NodeVectorPurple.copy(alpha = 0.7f),
+    topLeft = tagTopLeft,
+    size = Size(boxW, boxH),
+    cornerRadius = CornerRadius(6f),
+    style = Stroke(width = if (isSelected) 1.6f else 1f),
+  )
+  drawText(
+    textLayoutResult = measured,
+    topLeft = Offset(tagTopLeft.x + 5f, tagTopLeft.y + 3f),
+  )
 }
 
 private fun DrawScope.drawPendingPreview(

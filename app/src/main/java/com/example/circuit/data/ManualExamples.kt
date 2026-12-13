@@ -248,13 +248,13 @@ object ManualRepository {
       ComponentType.ROUND ->
         ManualEntry(
           type = type,
-          explanation = "Rounds a Number to the nearest whole value or configured decimal places (0..3).",
+          explanation = "Rounds a Number to the nearest whole value or configured decimal places (0..4).",
           formula = "Out = round(In)",
           computations =
             listOf(
               ComputationRow("In = 3.6 (dec=0)", "Out = 4"),
               ComputationRow("In = 3.4 (dec=0)", "Out = 3"),
-              ComputationRow("In = 3.146 (dec=2)", "Out = 3.15"),
+              ComputationRow("In = 3.14159 (dec=4)", "Out = 3.1416"),
             ),
           futureUseTitle = "Clean Readouts After Division",
           futureUseRecipe = "Place Round after Division before sending values to Screen or Numeral Gates.",
@@ -437,6 +437,36 @@ object ManualRepository {
             ),
           futureUseTitle = "Conditional Data Router",
           futureUseRecipe = "Wire two Constants (e.g. \"PASS\" and \"DENY\") into True/False and a Compare gate into Action -> Screen.",
+        )
+
+      ComponentType.MUX_4 ->
+        ManualEntry(
+          type = type,
+          explanation = "4-to-1 Universal Multiplexer controlled by a Number Action input (or configured fallback), clamped cleanly between channels 1 and 4.",
+          formula = "Out = In[clamp(round(Act), 1..4)]",
+          computations =
+            listOf(
+              ComputationRow("In1=10, In2=20, Act=2", "Out = 20"),
+              ComputationRow("In1=\"A\", In4=\"D\", Act=9 (clamped)", "Out = \"D\""),
+              ComputationRow("In1=TRUE, Act=0 (clamped)", "Out = TRUE"),
+            ),
+          futureUseTitle = "4-Stage Menu / Mode Switcher",
+          futureUseRecipe = "Wire a Counter (1..4) into Act and 4 Constants into In1..In4 to cycle messages or speed presets on a Screen.",
+        )
+
+      ComponentType.MUX_6 ->
+        ManualEntry(
+          type = type,
+          explanation = "6-to-1 Universal Multiplexer controlled by a Number Action input (or configured fallback), clamped between channels 1 and 6.",
+          formula = "Out = In[clamp(round(Act), 1..6)]",
+          computations =
+            listOf(
+              ComputationRow("In1..In6 set, Act=5", "Out = In5"),
+              ComputationRow("Act=-2 (clamped to 1)", "Out = In1"),
+              ComputationRow("Act=99 (clamped to 6)", "Out = In6"),
+            ),
+          futureUseTitle = "6-Channel Telemetry Selector",
+          futureUseRecipe = "Route 6 sensor or string feeds into Mux 6:1 and step Act with a Counter to display one feed at a time on a Screen.",
         )
 
       ComponentType.EQUAL ->
@@ -757,19 +787,94 @@ object ManualRepository {
           futureUseRecipe = "Wire Touchscreen Out -> Vector2 Split Vec, then route X & Y to Floor or Screens to plot or inspect your exact tap coordinates.",
         )
 
+      ComponentType.VECTOR2_DIST_DIAGONAL ->
+        ManualEntry(
+          type = type,
+          explanation = "Calculates the direct diagonal Euclidean distance √(X² + Y²) from a Vector2 position to the origin (up to 4 decimal places). Tap in Overview to inspect its Cartesian diagonal line.",
+          formula = "Dist = hypot(X, Y) = √(X² + Y²)",
+          computations =
+            listOf(
+              ComputationRow("Vec = (3, 4)", "Dist = 5"),
+              ComputationRow("Vec = (1, 1)", "Dist = 1.4142"),
+              ComputationRow("Vec = (-2.5, 6)", "Dist = 6.5"),
+            ),
+          futureUseTitle = "Radial Target Rangefinder",
+          futureUseRecipe = "Wire Touchscreen -> Distance (Diagonal) -> Less Than (B = 2) to detect taps within a circular radius of origin (0, 0).",
+        )
+
+      ComponentType.VECTOR2_DIST_STRAIGHT ->
+        ManualEntry(
+          type = type,
+          explanation = "Calculates shortest straight-line horizontal + vertical pathfinding distance |X| + |Y| without diagonal shortcuts. Tap in Overview to see the X/Y path legs.",
+          formula = "Dist = |X| + |Y|",
+          computations =
+            listOf(
+              ComputationRow("Vec = (3, 4)", "Dist = 7"),
+              ComputationRow("Vec = (-2.25, 1.5)", "Dist = 3.75"),
+              ComputationRow("Vec = (0, 0)", "Dist = 0"),
+            ),
+          futureUseTitle = "Grid Step Budget Calculator",
+          futureUseRecipe = "Measure exact orthogonal grid travel distance from origin (0, 0) to any Touchscreen coordinate.",
+        )
+
+      ComponentType.VECTOR2_NORMALIZE ->
+        ManualEntry(
+          type = type,
+          explanation = "Outputs the normalized unit vector length as a Number: 1 whenever the Vector2 has non-zero length, or 0 at (0, 0).",
+          formula = "Len = (hypot(X, Y) > 0) ? 1 : 0",
+          computations =
+            listOf(
+              ComputationRow("Vec = (3, 4)", "Len = 1"),
+              ComputationRow("Vec = (-0.25, 0.5)", "Len = 1"),
+              ComputationRow("Vec = (0, 0)", "Len = 0"),
+            ),
+          futureUseTitle = "Non-Zero Vector Activity Detector",
+          futureUseRecipe = "Wire any Vector2 sensor into Normalize -> Equal (B = 1) to check whether the vector points away from origin.",
+        )
+
+      ComponentType.VECTOR2_MAGNITUDE ->
+        ManualEntry(
+          type = type,
+          explanation = "Outputs the Number magnitude (vector length) of the incoming Vector2 coordinate, rounded accurately to max 4 decimal places.",
+          formula = "Mag = √(X² + Y²)",
+          computations =
+            listOf(
+              ComputationRow("Vec = (5, 12)", "Mag = 13"),
+              ComputationRow("Vec = (2, 3)", "Mag = 3.6056"),
+              ComputationRow("Vec = (0, 0)", "Mag = 0"),
+            ),
+          futureUseTitle = "Touch Strength / Excursion Meter",
+          futureUseRecipe = "Display Magnitude on a Screen or feed into Round to track distance from origin with 4-decimal precision.",
+        )
+
       ComponentType.TOUCHSCREEN ->
         ManualEntry(
           type = type,
-          explanation = "Sensory input that captures the exact Cartesian (X, Y) coordinates whenever you tap the canvas in Interact mode, outputting a detailed decimal Vector2.",
-          formula = "Tap Canvas (wx, wy) -> Out = Vector2(X, Y)",
+          explanation = "Touchscreen (Screen) captures the exact Cartesian (X, Y) coordinates whenever you tap anywhere on the canvas in Interact mode, outputting a 4-decimal Vector2.",
+          formula = "Tap Screen (wx, wy) -> Out = Vector2(X, Y)",
           computations =
             listOf(
               ComputationRow("Tap near (2.4375, -1.8125)", "Out = (2.4375, -1.8125)"),
               ComputationRow("Tap origin (0, 0)", "Out = (0, 0)"),
-              ComputationRow("Wire Out -> Screen", "Displays full (X, Y) decimals"),
+              ComputationRow("Wire Out -> Screen", "Displays (X, Y) up to 4 decimals"),
             ),
           futureUseTitle = "Interactive Canvas Radar",
-          futureUseRecipe = "Connect Touchscreen Out -> Vector2 Split Vec, then wire X & Y into Greater/Less Gates or an 8x8 Screen to build touch-reactive boards.",
+          futureUseRecipe = "Connect Touchscreen (Screen) Out -> Distance (Diagonal) or Vector2 Split to react to taps anywhere on the grid.",
+        )
+
+      ComponentType.TOUCHSCREEN_COMPONENT ->
+        ManualEntry(
+          type = type,
+          explanation = "Touchscreen (Component) acts as a dedicated touch pad: it ONLY updates its Vector2 (X, Y) coordinates when you tap directly inside this component in Interact mode.",
+          formula = "Tap Inside Component -> Out = Vector2(X, Y)",
+          computations =
+            listOf(
+              ComputationRow("Tap inside component tile", "Out updates to (wx, wy)"),
+              ComputationRow("Tap elsewhere on canvas", "Out stays latched on last pad tap"),
+              ComputationRow("Multiple Touchscreens", "Screen updates everywhere; Component pad stays isolated"),
+            ),
+          futureUseTitle = "Isolated Control Pad Zone",
+          futureUseRecipe = "Use Touchscreen (Component) alongside regular Buttons so tapping buttons or blank grid never overwrites this sensor's coordinates.",
         )
     }
 }
