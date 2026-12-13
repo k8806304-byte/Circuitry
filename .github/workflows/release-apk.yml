@@ -55,15 +55,15 @@ jobs:
       - name: Rename Release APK
         run: |
           mkdir -p release-output
-          cp app/build/outputs/apk/release/*.apk release-output/Circuitry-v1.7-release.apk
+          cp app/build/outputs/apk/release/*.apk release-output/Circuitry-v1.75-release.apk
 
       - name: Publish to Reusable Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.7
-          name: Circuitry V1.7
-          body: Automatic release APK build for Circuitry V1.7.
+          tag_name: v1.75
+          name: Circuitry V1.75
+          body: Automatic release APK build for Circuitry V1.75.
           draft: false
           prerelease: false
           overwrite_files: true
-          files: release-output/Circuitry-v1.7-release.apk
+          files: release-output/Circuitry-v1.75-release.apk

@@ -42,8 +42,10 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.GridView
@@ -64,12 +66,15 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.StrokeCap
+import com.example.circuit.engine.BugTestProgress
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -247,12 +252,36 @@ fun BottomCircuitDock(
   onOpenManual: () -> Unit,
   onOpenSaves: () -> Unit,
   onOpenBugTester: () -> Unit,
+  isBugTesterOpen: Boolean = false,
+  isBugTesterRunning: Boolean = false,
+  bugTestProgress: BugTestProgress? = null,
+  hasUnreadBugReport: Boolean = false,
+  bugTestReportPassed: Boolean? = null,
+  onStopBugTester: () -> Unit = {},
+  onDismissUnreadBugReport: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   Column(
     modifier = modifier.fillMaxWidth().navigationBarsPadding(),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
+    // Background Playtest Live Pill when Debugger is minimized or just finished in background
+    AnimatedVisibility(
+      visible = !isBugTesterOpen && (isBugTesterRunning || hasUnreadBugReport),
+      enter = fadeIn() + slideInVertically { it / 2 },
+      exit = fadeOut() + slideOutVertically { it / 2 },
+    ) {
+      BackgroundPlaytestBanner(
+        isRunning = isBugTesterRunning,
+        progress = bugTestProgress,
+        hasUnreadReport = hasUnreadBugReport,
+        reportPassed = bugTestReportPassed,
+        onOpen = onOpenBugTester,
+        onStop = onStopBugTester,
+        onDismiss = onDismissUnreadBugReport,
+      )
+    }
+
     // Transient wiring/placement hint just above bottom dock (never at the top!)
     AnimatedVisibility(
       visible = !statusHint.isNullOrBlank(),
@@ -440,13 +469,30 @@ fun BottomCircuitDock(
       }
 
       // Bug Tester Bot button beside Saves
+      val bugAccent =
+        when {
+          isBugTesterRunning -> AccentCyan
+          hasUnreadBugReport && bugTestReportPassed == true -> ActionConfirmGreen
+          hasUnreadBugReport && bugTestReportPassed == false -> ErrorRed
+          else -> AccentCyan
+        }
       Box(
         modifier =
           Modifier
             .size(48.dp)
             .clip(RoundedCornerShape(15.dp))
-            .background(SurfacePanel)
-            .border(1.dp, AccentCyan.copy(alpha = 0.65f), RoundedCornerShape(15.dp))
+            .background(
+              if (isBugTesterRunning || hasUnreadBugReport) {
+                bugAccent.copy(alpha = 0.16f)
+              } else {
+                SurfacePanel
+              },
+            )
+            .border(
+              width = if (isBugTesterRunning || hasUnreadBugReport) 1.5.dp else 1.dp,
+              color = bugAccent.copy(alpha = if (isBugTesterRunning || hasUnreadBugReport) 0.95f else 0.65f),
+              shape = RoundedCornerShape(15.dp),
+            )
             .clickable(onClick = onOpenBugTester)
             .testTag("tool_bug_tester_button"),
         contentAlignment = Alignment.Center,
@@ -454,10 +500,135 @@ fun BottomCircuitDock(
         Icon(
           imageVector = Icons.Rounded.BugReport,
           contentDescription = stringResource(R.string.tool_bug_tester),
-          tint = AccentCyan,
+          tint = bugAccent,
           modifier = Modifier.size(21.dp),
         )
+        if (isBugTesterRunning && bugTestProgress != null) {
+          val pct = (bugTestProgress.fraction * 100f).toInt().coerceIn(0, 99)
+          Text(
+            text = "$pct%",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 8.sp),
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            color = AccentCyan,
+            modifier =
+              Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 2.dp),
+          )
+        } else if (hasUnreadBugReport) {
+          Box(
+            modifier =
+              Modifier
+                .align(Alignment.TopEnd)
+                .padding(5.dp)
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(bugAccent),
+          )
+        }
       }
+    }
+  }
+}
+
+@Composable
+private fun BackgroundPlaytestBanner(
+  isRunning: Boolean,
+  progress: BugTestProgress?,
+  hasUnreadReport: Boolean,
+  reportPassed: Boolean?,
+  onOpen: () -> Unit,
+  onStop: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val accent =
+    when {
+      isRunning -> AccentCyan
+      reportPassed == false -> ErrorRed
+      else -> ActionConfirmGreen
+    }
+  val pct = ((progress?.fraction ?: 0f) * 100f).toInt().coerceIn(0, 100)
+
+  Row(
+    modifier =
+      Modifier
+        .padding(horizontal = 14.dp, vertical = 4.dp)
+        .widthIn(max = 460.dp)
+        .fillMaxWidth()
+        .heightIn(min = 48.dp)
+        .clip(RoundedCornerShape(14.dp))
+        .background(SurfacePanel)
+        .border(1.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+        .clickable(onClick = onOpen)
+        .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+        .testTag("bg_playtest_banner"),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    Icon(
+      imageVector =
+        when {
+          isRunning -> Icons.Rounded.BugReport
+          reportPassed == false -> Icons.Rounded.Error
+          else -> Icons.Rounded.CheckCircle
+        },
+      contentDescription = null,
+      tint = accent,
+      modifier = Modifier.size(20.dp),
+    )
+
+    Column(
+      modifier = Modifier.weight(1f),
+      verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+      if (isRunning && progress != null) {
+        Text(
+          text = "BG Scan $pct% • ${progress.combosTestedSoFar}/${progress.totalConnectionCombos} combos • ${progress.currentTarget}",
+          style = MaterialTheme.typography.labelSmall,
+          fontFamily = JetBrainsMonoFontFamily,
+          color = TextPrimary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        LinearProgressIndicator(
+          progress = { progress.fraction },
+          color = accent,
+          trackColor = SurfaceCard,
+          strokeCap = StrokeCap.Round,
+          modifier = Modifier.fillMaxWidth().height(4.dp),
+        )
+      } else if (hasUnreadReport) {
+        Text(
+          text =
+            if (reportPassed == false) {
+              "BG Playtest Done • Issues found (Tap to inspect)"
+            } else {
+              "BG Playtest Complete • All suites passed (Tap to view)"
+            },
+          style = MaterialTheme.typography.labelSmall,
+          fontFamily = JetBrainsMonoFontFamily,
+          color = accent,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+
+    IconButton(
+      onClick = if (isRunning) onStop else onDismiss,
+      modifier =
+        Modifier
+          .size(48.dp)
+          .testTag(if (isRunning) "bg_playtest_stop_button" else "bg_playtest_dismiss_button"),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Close,
+        contentDescription = if (isRunning) "Stop background debugger" else "Dismiss notification",
+        tint = TextSecondary,
+        modifier = Modifier.size(18.dp),
+      )
     }
   }
 }

@@ -1018,7 +1018,7 @@ class CircuitSimulatorTest {
     val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
 
-    assertEquals("1.7", decoded.appVersion)
+    assertEquals("1.75", decoded.appVersion)
     val decTouch = decoded.components.first { it.id == "t1" }
     val decSplit = decoded.components.first { it.id == "v1" }
     val decMem = decoded.components.first { it.id == "m1" }
@@ -1142,10 +1142,12 @@ class CircuitSimulatorTest {
   }
 
   @Test
-  fun `debugger audits backend storage all 53 components tools and subsystems cleanly`() = runTest {
+  fun `debugger audits backend deep accuracy all 53 components and 10 mixed wiring combos per part`() = runTest {
     val tempSavesDir = Files.createTempDirectory("circuitry_dbg_saves").toFile()
     try {
       val progressUpdates = mutableListOf<Int>()
+      var finalComboCount = 0
+      var expectedCombos = 0
       val report =
         CircuitBugTesterBot.runFullPlaytest(
           boardComponents =
@@ -1164,23 +1166,32 @@ class CircuitSimulatorTest {
           stepDelayMs = 0L,
         ) { progress ->
           progressUpdates.add(progress.completedTests)
+          finalComboCount = progress.combosTestedSoFar
+          expectedCombos = progress.totalConnectionCombos
         }
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
+      assertEquals("1.75", report.appVersion)
       assertEquals(53, ComponentType.entries.size)
-      assertTrue(report.entries.size >= ComponentType.entries.size + 8)
+      assertEquals(ComponentType.entries.size * 10, expectedCombos)
+      assertEquals(530, finalComboCount)
+      assertTrue(report.entries.size >= ComponentType.entries.size + 9)
       assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.BACKEND })
-      assertTrue(report.entries.any { it.componentType == ComponentType.MUX_4 })
-      assertTrue(report.entries.any { it.componentType == ComponentType.MUX_6 })
-      assertTrue(report.entries.any { it.componentType == ComponentType.VECTOR2_DIST_DIAGONAL })
-      assertTrue(report.entries.any { it.componentType == ComponentType.VECTOR2_DIST_STRAIGHT })
-      assertTrue(report.entries.any { it.componentType == ComponentType.VECTOR2_NORMALIZE })
-      assertTrue(report.entries.any { it.componentType == ComponentType.VECTOR2_MAGNITUDE })
-      assertTrue(report.entries.any { it.componentType == ComponentType.TOUCHSCREEN_COMPONENT })
+      assertTrue(report.entries.any { it.id == "backend_deep_accuracy" && it.passed })
+
+      // Every single component must have 10 mixed Proper & Improper wiring combination probes
+      for (type in ComponentType.entries) {
+        val entry = report.entries.first { it.componentType == type }
+        val comboTraces = entry.traces.filter { it.taskAspect == "Proper" || it.taskAspect == "Improper" }
+        assertEquals("Expected 10 combos for ${type.name}", 10, comboTraces.size)
+        assertTrue("Expected Proper combo(s) for ${type.name}", comboTraces.any { it.taskAspect == "Proper" })
+        assertTrue("Expected Improper combo(s) for ${type.name}", comboTraces.any { it.taskAspect == "Improper" })
+      }
+
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V1.7 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V1.75 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("Full 64x64 Matrix Sweep"))
     } finally {

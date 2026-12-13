@@ -120,6 +120,7 @@ fun BugTesterOverlay(
   boardComponents: List<CircuitComponent>,
   boardWires: List<Wire>,
   onRunPlaytest: () -> Unit,
+  onRunInBackground: () -> Unit,
   onCancelPlaytest: () -> Unit,
   onCopyLog: (String) -> Unit,
   onExportLog: (String) -> Unit,
@@ -152,7 +153,7 @@ fun BugTesterOverlay(
   modifier: Modifier = Modifier,
 ) {
   BackHandler {
-    if (isRunning) onCancelPlaytest() else onClose()
+    if (isRunning) onRunInBackground() else onClose()
   }
 
   Box(
@@ -169,6 +170,7 @@ fun BugTesterOverlay(
     if (isRunning) {
       BugTesterLoadingScreen(
         progress = progress,
+        onRunInBackground = onRunInBackground,
         onCancel = onCancelPlaytest,
       )
     } else if (report != null) {
@@ -226,13 +228,13 @@ fun BugTesterOverlay(
           modifier = Modifier.size(40.dp),
         )
         Text(
-          text = "Circuitry V1.7 Debugger",
+          text = "Circuitry V1.75 Debugger",
           style = MaterialTheme.typography.titleMedium,
           color = TextPrimary,
           fontWeight = FontWeight.Bold,
         )
         Text(
-          text = "Audits backend storage & codecs, reaction/adaptability/flexibility across all ${ComponentType.entries.size} components, and unlocks live Properties & Wiring tools.",
+          text = "Runs a deep backend audit, tests 10 mixed Proper & Improper wiring combinations per component (${ComponentType.entries.size * 10} total), and can playtest in the background.",
           style = MaterialTheme.typography.bodyMedium,
           color = TextSecondary,
         )
@@ -260,6 +262,7 @@ fun BugTesterOverlay(
 @Composable
 private fun BugTesterLoadingScreen(
   progress: BugTestProgress?,
+  onRunInBackground: () -> Unit,
   onCancel: () -> Unit,
 ) {
   val transition = rememberInfiniteTransition(label = "bot_pulse")
@@ -378,7 +381,7 @@ private fun BugTesterLoadingScreen(
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
         Text(
-          text = "${progress?.completedTests ?: 0} / ${progress?.totalTests ?: 0} suites",
+          text = "${progress?.completedTests ?: 0}/${progress?.totalTests ?: 0} suites • ${progress?.combosTestedSoFar ?: 0}/${progress?.totalConnectionCombos ?: (ComponentType.entries.size * 10)} combos",
           style = MaterialTheme.typography.labelSmall,
           fontFamily = JetBrainsMonoFontFamily,
           color = TextMuted,
@@ -400,9 +403,10 @@ private fun BugTesterLoadingScreen(
           .clip(RoundedCornerShape(12.dp))
           .background(SurfaceCard)
           .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
-          .padding(horizontal = 12.dp, vertical = 10.dp),
+          .padding(horizontal = 10.dp, vertical = 10.dp),
       horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
+      MetricPill(label = "COMBOS", value = "${progress?.combosTestedSoFar ?: 0}", color = AccentCyan)
       MetricPill(label = "TICKS", value = "${progress?.ticksSimulated ?: 0}", color = TextPrimary)
       MetricPill(label = "PASSED", value = "${progress?.passedSoFar ?: 0}", color = NodeNumberGreen)
       MetricPill(
@@ -412,14 +416,28 @@ private fun BugTesterLoadingScreen(
       )
     }
 
-    Button(
-      onClick = onCancel,
-      colors = ButtonDefaults.buttonColors(containerColor = SurfaceElevated, contentColor = TextPrimary),
-      modifier = Modifier.heightIn(min = 48.dp).testTag("bug_tester_cancel_button"),
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-      Spacer(Modifier.width(6.dp))
-      Text("Stop Debugger")
+      Button(
+        onClick = onRunInBackground,
+        colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = AmoledBlack),
+        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("bug_tester_background_button"),
+      ) {
+        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(4.dp))
+        Text("Background", fontWeight = FontWeight.Bold, maxLines = 1)
+      }
+      Button(
+        onClick = onCancel,
+        colors = ButtonDefaults.buttonColors(containerColor = SurfaceElevated, contentColor = TextPrimary),
+        modifier = Modifier.heightIn(min = 48.dp).testTag("bug_tester_cancel_button"),
+      ) {
+        Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(4.dp))
+        Text("Stop", maxLines = 1)
+      }
     }
   }
 }
@@ -534,7 +552,7 @@ private fun DebuggerReportScreen(
             fontWeight = FontWeight.Bold,
           )
           Text(
-            text = "${report.entries.size} suites • ${report.totalTicksSimulated} ticks • ${report.durationMs}ms",
+            text = "${report.entries.size} suites • ${ComponentType.entries.size * 10} combos • ${report.totalTicksSimulated} ticks • ${report.durationMs}ms",
             style = MaterialTheme.typography.labelSmall,
             fontFamily = JetBrainsMonoFontFamily,
             color = TextMuted,

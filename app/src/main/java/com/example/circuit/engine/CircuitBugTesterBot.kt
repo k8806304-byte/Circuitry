@@ -82,6 +82,8 @@ data class BugTestProgress(
   val ticksSimulated: Int,
   val passedSoFar: Int,
   val failedSoFar: Int,
+  val combosTestedSoFar: Int = 0,
+  val totalConnectionCombos: Int = ComponentType.entries.size * 10,
 ) {
   val fraction: Float
     get() = if (totalTests <= 0) 0f else (completedTests.toFloat() / totalTests.toFloat()).coerceIn(0f, 1f)
@@ -139,8 +141,10 @@ data class BugTestReport(
 
 object CircuitBugTesterBot {
 
+  const val COMBOS_PER_COMPONENT = 10
+
   fun expectedTotalSuites(hasBoard: Boolean): Int =
-    4 + ComponentType.entries.size + 4 + if (hasBoard) 1 else 0
+    5 + ComponentType.entries.size + 4 + if (hasBoard) 1 else 0
 
   suspend fun runFullPlaytest(
     boardComponents: List<CircuitComponent> = emptyList(),
@@ -152,6 +156,8 @@ object CircuitBugTesterBot {
     val startedAt = System.currentTimeMillis()
     val entries = mutableListOf<BugTestEntry>()
     var totalTicks = 0
+    var totalCombosTested = 0
+    val expectedCombos = ComponentType.entries.size * COMBOS_PER_COMPONENT
     val hasBoard = boardComponents.isNotEmpty()
     val totalTests = expectedTotalSuites(hasBoard)
 
@@ -172,6 +178,8 @@ object CircuitBugTesterBot {
           ticksSimulated = totalTicks,
           passedSoFar = entries.count { it.passed },
           failedSoFar = entries.count { !it.passed },
+          combosTestedSoFar = totalCombosTested,
+          totalConnectionCombos = expectedCombos,
         ),
       )
       yield()
@@ -209,7 +217,7 @@ object CircuitBugTesterBot {
     emitProgress(
       DebuggerCategory.BACKEND,
       "Backend: Codec",
-      "V1.0 - V1.7 JSON Compatibility",
+      "V1.0 - V1.75 JSON Compatibility",
       "Testing 4-decimal precision, Mux 4:1/6:1, Vector2 Distance/Normalize/Magnitude & Touchscreen variants",
     )
     run {
@@ -221,10 +229,10 @@ object CircuitBugTesterBot {
           id = "backend_codec_compat",
           category = DebuggerCategory.BACKEND,
           phase = "Backend: Codec",
-          title = "Save/Load Codec V1.0–V1.7 & Error Handling",
+          title = "Save/Load Codec V1.0–V1.75 & Error Handling",
           passed = allOk,
           summary =
-            if (allOk) "Verified V1.7 4-decimal Vector2/Touchscreen, Distance/Normalize/Magnitude, Mux 4:1/6:1, 64x screen, V1.0 legacy load, and corrupt JSON defense."
+            if (allOk) "Verified V1.75 4-decimal Vector2/Touchscreen, Distance/Normalize/Magnitude, Mux 4:1/6:1, 64x screen, V1.0 legacy load, and corrupt JSON defense."
             else "${traces.count { !it.passed }} codec check(s) failed.",
           durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
           traces = traces,
@@ -288,7 +296,35 @@ object CircuitBugTesterBot {
       )
     }
 
-    // 2. ALL COMPONENTS BY CATEGORY (Core + Reaction + Adaptability)
+    emitProgress(
+      DebuggerCategory.BACKEND,
+      "Backend: Deep Accuracy",
+      "200-Tick Precision & Rogue-Wire Stress",
+      "Verifying 4-decimal drift immunity, memory cycles & improper wire rejection",
+    )
+    run {
+      val tStart = System.currentTimeMillis()
+      val (traces, deepTicks) = playtestDeepPrecisionAndStress()
+      totalTicks += deepTicks
+      val allOk = traces.all { it.passed }
+      entries.add(
+        BugTestEntry(
+          id = "backend_deep_accuracy",
+          category = DebuggerCategory.BACKEND,
+          phase = "Backend: Deep Accuracy",
+          title = "Extended Precision & Rogue-Wire Isolation ($deepTicks ticks)",
+          passed = allOk,
+          summary =
+            if (allOk) "Verified zero drift over 120 pipeline ticks, 50 memory latches, and illegal-wire isolation."
+            else "Deep accuracy stress check detected failure(s).",
+          durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
+          traces = traces,
+          tags = listOf("Backend", "Accuracy"),
+        ),
+      )
+    }
+
+    // 2. ALL COMPONENTS BY CATEGORY (Core + Reaction + Adaptability + 10 Mixed Proper/Improper Connections)
     for (type in ComponentType.entries) {
       val dbgCategory = type.category.toDebuggerCategory()
       val phase = "Component: ${type.category.displayName}"
@@ -296,16 +332,43 @@ object CircuitBugTesterBot {
         dbgCategory,
         phase,
         type.displayName,
-        "Running Core, Reaction & Adaptability checks",
+        "Running Core checks + 10 Proper/Improper connections",
       )
       val tStart = System.currentTimeMillis()
-      val (traces, ticksUsed) = playtestSingleComponent(type)
+      val (coreTraces, ticksUsed) = playtestSingleComponent(type)
       totalTicks += ticksUsed
+
+      val (comboTraces, comboTicks) =
+        playtestTenConnectionCombinations(type) { doneInComp ->
+          totalCombosTested++
+          if (doneInComp % 3 == 0 || doneInComp == COMBOS_PER_COMPONENT) {
+            onProgress(
+              BugTestProgress(
+                completedTests = entries.size,
+                totalTests = totalTests,
+                currentCategory = dbgCategory,
+                currentPhase = phase,
+                currentTarget = type.displayName,
+                currentTaskDetail = "10-Combo Scan: $doneInComp/$COMBOS_PER_COMPONENT (Proper + Improper)",
+                ticksSimulated = totalTicks + doneInComp,
+                passedSoFar = entries.count { it.passed },
+                failedSoFar = entries.count { !it.passed },
+                combosTestedSoFar = totalCombosTested,
+                totalConnectionCombos = expectedCombos,
+              ),
+            )
+            yield()
+            if (stepDelayMs > 0L) delay((stepDelayMs / 2).coerceAtLeast(4L))
+          }
+        }
+      totalTicks += comboTicks
+      val traces = coreTraces + comboTraces
       val allOk = traces.all { it.passed }
-      val aspects = traces.map { it.taskAspect }.distinct().joinToString("/")
+      val properCount = comboTraces.count { it.taskAspect == "Proper" }
+      val improperCount = comboTraces.count { it.taskAspect == "Improper" }
       val summary =
         if (allOk) {
-          "Passed ${traces.size} checks ($aspects) across $ticksUsed tick(s)."
+          "Passed ${coreTraces.size} core + ${comboTraces.size} connection combos ($properCount Proper / $improperCount Improper) across ${ticksUsed + comboTicks} ticks."
         } else {
           "${traces.count { !it.passed }} of ${traces.size} check(s) failed!"
         }
@@ -320,7 +383,7 @@ object CircuitBugTesterBot {
           summary = summary,
           durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
           traces = traces,
-          tags = traces.map { it.taskAspect }.distinct(),
+          tags = (coreTraces.map { it.taskAspect } + listOf("Proper", "Improper")).distinct(),
         ),
       )
     }
@@ -401,6 +464,8 @@ object CircuitBugTesterBot {
             ticksSimulated = totalTicks + ticks,
             passedSoFar = entries.count { it.passed },
             failedSoFar = entries.count { !it.passed },
+            combosTestedSoFar = totalCombosTested,
+            totalConnectionCombos = expectedCombos,
           ),
         )
         yield()
@@ -491,10 +556,12 @@ object CircuitBugTesterBot {
         currentCategory = DebuggerCategory.SUBSYSTEMS,
         currentPhase = "Complete",
         currentTarget = "Debugger Finished",
-        currentTaskDetail = "${entries.size} suites verified",
+        currentTaskDetail = "${entries.size} suites • $totalCombosTested combos verified",
         ticksSimulated = totalTicks,
         passedSoFar = entries.count { it.passed },
         failedSoFar = entries.count { !it.passed },
+        combosTestedSoFar = totalCombosTested,
+        totalConnectionCombos = expectedCombos,
       ),
     )
 
@@ -1685,6 +1752,373 @@ object CircuitBugTesterBot {
         }
       }
     }
+
+    return traces to ticks
+  }
+
+  private suspend fun playtestTenConnectionCombinations(
+    type: ComponentType,
+    onComboDone: suspend (Int) -> Unit,
+  ): Pair<List<BugTestTickTrace>, Int> {
+    data class ComboCase(
+      val label: String,
+      val fromComp: CircuitComponent,
+      val fromPortId: String,
+      val toComp: CircuitComponent,
+      val toPortId: String,
+      val expectValid: Boolean,
+    )
+
+    val dut =
+      CircuitComponent(
+        id = "dut_conn",
+        type = type,
+        gridX = 4,
+        gridY = 4,
+        config =
+          ComponentConfig(
+            constantMode = ConstantMode.NUMBER,
+            constantNumber = 12.5,
+            constA = 3.0,
+            constB = 4.0,
+            constIn = 2.0,
+            constStrA = "PRE",
+            constStrB = "SUF",
+            constStrIn = "Circuitry",
+          ),
+        runtime = ComponentRuntime(touchX = 3.0, touchY = 4.0, buttonActive = true, dualActiveA = true),
+      )
+
+    // Source probe peers (OUTPUT ports)
+    val peerBoolOut = CircuitComponent(id = "p_bool_out", type = ComponentType.BUTTON, gridX = 0, gridY = 0, config = ComponentConfig(buttonToggleable = true), runtime = ComponentRuntime(buttonActive = true))
+    val peerNumOut = CircuitComponent(id = "p_num_out", type = ComponentType.ADD, gridX = 0, gridY = 2, config = ComponentConfig(constA = 5.0, constB = 2.25))
+    val peerStrOut = CircuitComponent(id = "p_str_out", type = ComponentType.STRING_CONCAT, gridX = 0, gridY = 4, config = ComponentConfig(constStrA = "AB", constStrB = "CD"))
+    val peerVecOut = CircuitComponent(id = "p_vec_out", type = ComponentType.TOUCHSCREEN_COMPONENT, gridX = 0, gridY = 6, runtime = ComponentRuntime(touchX = 3.0, touchY = 4.0))
+    val peerUniNumOut = CircuitComponent(id = "p_uni_num", type = ComponentType.CONSTANT, gridX = 0, gridY = 8, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 9.0))
+    val peerUniStrOut = CircuitComponent(id = "p_uni_str", type = ComponentType.CONSTANT, gridX = 0, gridY = 10, config = ComponentConfig(constantMode = ConstantMode.STRING, constantString = "UNI"))
+    val peerUniBoolOut = CircuitComponent(id = "p_uni_bool", type = ComponentType.CONSTANT, gridX = 0, gridY = 12, config = ComponentConfig(constantMode = ConstantMode.BOOL, constantBool = true))
+    val peerDualOut = CircuitComponent(id = "p_dual_out", type = ComponentType.DUAL_BUTTON, gridX = 0, gridY = 14)
+
+    // Target probe peers (INPUT ports)
+    val peerBoolIn = CircuitComponent(id = "p_bool_in", type = ComponentType.NOT, gridX = 8, gridY = 0)
+    val peerBoolAndIn = CircuitComponent(id = "p_and_in", type = ComponentType.AND, gridX = 8, gridY = 2)
+    val peerNumIn = CircuitComponent(id = "p_num_in", type = ComponentType.NEGATE, gridX = 8, gridY = 4)
+    val peerNumAddIn = CircuitComponent(id = "p_add_in", type = ComponentType.ADD, gridX = 8, gridY = 6)
+    val peerStrIn = CircuitComponent(id = "p_str_in", type = ComponentType.STRING_UPPERCASE, gridX = 8, gridY = 8)
+    val peerVecIn = CircuitComponent(id = "p_vec_in", type = ComponentType.VECTOR2_MAGNITUDE, gridX = 8, gridY = 10)
+    val peerUniIn = CircuitComponent(id = "p_uni_in", type = ComponentType.SCREEN, gridX = 8, gridY = 12)
+    val peerMuxBoolAct = CircuitComponent(id = "p_mux2_in", type = ComponentType.MUX, gridX = 8, gridY = 14)
+    val peerMuxNumAct = CircuitComponent(id = "p_mux4_in", type = ComponentType.MUX_4, gridX = 8, gridY = 16)
+    val peerMemIn = CircuitComponent(id = "p_mem_in", type = ComponentType.MEMORY_1BIT, gridX = 8, gridY = 18)
+
+    val allPeers =
+      listOf(
+        dut,
+        peerBoolOut,
+        peerNumOut,
+        peerStrOut,
+        peerVecOut,
+        peerUniNumOut,
+        peerUniStrOut,
+        peerUniBoolOut,
+        peerDualOut,
+        peerBoolIn,
+        peerBoolAndIn,
+        peerNumIn,
+        peerNumAddIn,
+        peerStrIn,
+        peerVecIn,
+        peerUniIn,
+        peerMuxBoolAct,
+        peerMuxNumAct,
+        peerMemIn,
+      )
+
+    val proper = mutableListOf<ComboCase>()
+    val improper = mutableListOf<ComboCase>()
+    val inPorts = type.ports.filter { it.direction == NodeDirection.INPUT }
+    val outPorts = type.ports.filter { it.direction == NodeDirection.OUTPUT }
+
+    // 1. Proper connections into DUT inputs
+    for (p in inPorts) {
+      when (p.signalType) {
+        SignalType.BOOL -> {
+          proper.add(ComboCase("Bool Out -> ${type.shortLabel}.${p.label}", peerBoolOut, "out", dut, p.id, true))
+          proper.add(ComboCase("Uni Out -> ${type.shortLabel}.${p.label}", peerUniBoolOut, "out", dut, p.id, true))
+        }
+        SignalType.NUMBER -> {
+          proper.add(ComboCase("Number Out -> ${type.shortLabel}.${p.label}", peerNumOut, "out", dut, p.id, true))
+          proper.add(ComboCase("Uni Out -> ${type.shortLabel}.${p.label}", peerUniNumOut, "out", dut, p.id, true))
+        }
+        SignalType.STRING -> {
+          proper.add(ComboCase("String Out -> ${type.shortLabel}.${p.label}", peerStrOut, "out", dut, p.id, true))
+          proper.add(ComboCase("Uni Out -> ${type.shortLabel}.${p.label}", peerUniStrOut, "out", dut, p.id, true))
+        }
+        SignalType.VECTOR2 -> {
+          proper.add(ComboCase("Vector2 Out -> ${type.shortLabel}.${p.label}", peerVecOut, "out", dut, p.id, true))
+          proper.add(ComboCase("Uni Out -> ${type.shortLabel}.${p.label}", peerUniNumOut, "out", dut, p.id, true))
+        }
+        SignalType.UNIVERSAL -> {
+          proper.add(ComboCase("Number Out -> ${type.shortLabel}.${p.label}(Uni)", peerNumOut, "out", dut, p.id, true))
+          proper.add(ComboCase("Bool Out -> ${type.shortLabel}.${p.label}(Uni)", peerBoolOut, "out", dut, p.id, true))
+          proper.add(ComboCase("String Out -> ${type.shortLabel}.${p.label}(Uni)", peerStrOut, "out", dut, p.id, true))
+          proper.add(ComboCase("Vector2 Out -> ${type.shortLabel}.${p.label}(Uni)", peerVecOut, "out", dut, p.id, true))
+          proper.add(ComboCase("Uni Out -> ${type.shortLabel}.${p.label}(Uni)", peerUniStrOut, "out", dut, p.id, true))
+        }
+      }
+    }
+
+    // 2. Proper connections out from DUT outputs
+    for (p in outPorts) {
+      when (p.signalType) {
+        SignalType.BOOL -> {
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Bool Gate", dut, p.id, peerBoolIn, "in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Mux Action", dut, p.id, peerMuxBoolAct, "action", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Uni Screen", dut, p.id, peerUniIn, "in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Mem Val(Uni)", dut, p.id, peerMemIn, "val", true))
+        }
+        SignalType.NUMBER -> {
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Number Op", dut, p.id, peerNumIn, "in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Mux4 Action", dut, p.id, peerMuxNumAct, "action", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Uni Screen", dut, p.id, peerUniIn, "in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Mem Val(Uni)", dut, p.id, peerMemIn, "val", true))
+        }
+        SignalType.STRING -> {
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> String Op", dut, p.id, peerStrIn, "in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Uni Screen", dut, p.id, peerUniIn, "in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Mem Val(Uni)", dut, p.id, peerMemIn, "val", true))
+        }
+        SignalType.VECTOR2 -> {
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Vec2 Op", dut, p.id, peerVecIn, "in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Uni Screen", dut, p.id, peerUniIn, "in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Mux2 Uni", dut, p.id, peerMuxBoolAct, "true_in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Mux4 Uni", dut, p.id, peerMuxNumAct, "in1", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Mem Val(Uni)", dut, p.id, peerMemIn, "val", true))
+        }
+        SignalType.UNIVERSAL -> {
+          proper.add(ComboCase("${type.shortLabel}.${p.label}(Uni) -> Screen", dut, p.id, peerUniIn, "in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label}(Uni) -> Number In", dut, p.id, peerNumIn, "in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label}(Uni) -> Bool In", dut, p.id, peerBoolIn, "in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label}(Uni) -> String In", dut, p.id, peerStrIn, "in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label}(Uni) -> Vec2 In", dut, p.id, peerVecIn, "in", true))
+        }
+      }
+    }
+
+    // 3. Improper connections targeting DUT inputs (type mismatch + Input->Input + self-loop + reversed)
+    for (p in inPorts) {
+      if (p.signalType != SignalType.UNIVERSAL) {
+        if (p.signalType != SignalType.BOOL) {
+          improper.add(ComboCase("Bool Out -> ${type.shortLabel}.${p.label} mismatch", peerBoolOut, "out", dut, p.id, false))
+        }
+        if (p.signalType != SignalType.NUMBER) {
+          improper.add(ComboCase("Number Out -> ${type.shortLabel}.${p.label} mismatch", peerNumOut, "out", dut, p.id, false))
+        }
+        if (p.signalType != SignalType.STRING) {
+          improper.add(ComboCase("String Out -> ${type.shortLabel}.${p.label} mismatch", peerStrOut, "out", dut, p.id, false))
+        }
+        if (p.signalType != SignalType.VECTOR2) {
+          improper.add(ComboCase("Vector2 Out -> ${type.shortLabel}.${p.label} mismatch", peerVecOut, "out", dut, p.id, false))
+        }
+      }
+      improper.add(ComboCase("Input->Input: And.A -> ${type.shortLabel}.${p.label}", peerBoolAndIn, "a", dut, p.id, false))
+      improper.add(ComboCase("Input->Input: Add.A -> ${type.shortLabel}.${p.label}", peerNumAddIn, "a", dut, p.id, false))
+      improper.add(ComboCase("Input->Input: Str.In -> ${type.shortLabel}.${p.label}", peerStrIn, "in", dut, p.id, false))
+      improper.add(ComboCase("Input->Input: Vec.In -> ${type.shortLabel}.${p.label}", peerVecIn, "in", dut, p.id, false))
+      improper.add(ComboCase("Self-port: ${type.shortLabel}.${p.label} -> itself", dut, p.id, dut, p.id, false))
+      improper.add(ComboCase("Input->Input: Mux4.Action -> ${type.shortLabel}.${p.label}", peerMuxNumAct, "action", dut, p.id, false))
+      val firstOut = outPorts.firstOrNull()
+      if (firstOut != null) {
+        improper.add(ComboCase("Self-loop: ${type.shortLabel}.${firstOut.label} -> .${p.label}", dut, firstOut.id, dut, p.id, false))
+      }
+    }
+
+    // 4. Improper connections from DUT outputs (type mismatch + Out->Out + Self)
+    for (p in outPorts) {
+      if (p.signalType != SignalType.UNIVERSAL) {
+        if (p.signalType != SignalType.BOOL) {
+          improper.add(ComboCase("${type.shortLabel}.${p.label} -> Bool Gate mismatch", dut, p.id, peerBoolIn, "in", false))
+          improper.add(ComboCase("${type.shortLabel}.${p.label} -> Mux2 Action(Bool) mismatch", dut, p.id, peerMuxBoolAct, "action", false))
+        }
+        if (p.signalType != SignalType.NUMBER) {
+          improper.add(ComboCase("${type.shortLabel}.${p.label} -> Number Op mismatch", dut, p.id, peerNumIn, "in", false))
+          improper.add(ComboCase("${type.shortLabel}.${p.label} -> Mux4 Action(Num) mismatch", dut, p.id, peerMuxNumAct, "action", false))
+        }
+        if (p.signalType != SignalType.STRING) {
+          improper.add(ComboCase("${type.shortLabel}.${p.label} -> String Op mismatch", dut, p.id, peerStrIn, "in", false))
+        }
+        if (p.signalType != SignalType.VECTOR2) {
+          improper.add(ComboCase("${type.shortLabel}.${p.label} -> Vec2 Op mismatch", dut, p.id, peerVecIn, "in", false))
+        }
+      }
+      improper.add(ComboCase("Out->Out: ${type.shortLabel}.${p.label} -> DualBtn.A", dut, p.id, peerDualOut, "a", false))
+      improper.add(ComboCase("Out->Out: ${type.shortLabel}.${p.label} -> DualBtn.B", dut, p.id, peerDualOut, "b", false))
+      improper.add(ComboCase("Out->Out: ${type.shortLabel}.${p.label} -> Num.Out", dut, p.id, peerNumOut, "out", false))
+      improper.add(ComboCase("Out->Out: ${type.shortLabel}.${p.label} -> Str.Out", dut, p.id, peerStrOut, "out", false))
+      improper.add(ComboCase("Out->Out: ${type.shortLabel}.${p.label} -> Vec.Out", dut, p.id, peerVecOut, "out", false))
+      improper.add(ComboCase("Self-port Out: ${type.shortLabel}.${p.label} -> itself", dut, p.id, dut, p.id, false))
+    }
+
+    val distinctProper = proper.distinctBy { "${it.fromComp.id}:${it.fromPortId}->${it.toComp.id}:${it.toPortId}" }
+    val distinctImproper = improper.distinctBy { "${it.fromComp.id}:${it.fromPortId}->${it.toComp.id}:${it.toPortId}" }
+
+    val targetProperCount = minOf(5, distinctProper.size)
+    val chosenProper = distinctProper.take(targetProperCount)
+    val chosenImproper = distinctImproper.take(COMBOS_PER_COMPONENT - chosenProper.size)
+
+    val mixedCombos = mutableListOf<ComboCase>()
+    val maxIdx = maxOf(chosenProper.size, chosenImproper.size)
+    for (i in 0 until maxIdx) {
+      if (i < chosenProper.size) mixedCombos.add(chosenProper[i])
+      if (i < chosenImproper.size) mixedCombos.add(chosenImproper[i])
+    }
+
+    val traces = mutableListOf<BugTestTickTrace>()
+    var ticks = 0
+    mixedCombos.take(COMBOS_PER_COMPONENT).forEachIndexed { idx, combo ->
+      val pFrom = combo.fromComp.type.ports.first { it.id == combo.fromPortId }
+      val pTo = combo.toComp.type.ports.first { it.id == combo.toPortId }
+      val validation = CircuitSimulator.validateWire(combo.fromComp, pFrom, combo.toComp, pTo)
+      val validBool = validation is WireValidationResult.Valid
+
+      val testWire = Wire("combo_${type.name}_$idx", combo.fromComp.id, combo.fromPortId, combo.toComp.id, combo.toPortId)
+      val stepped = CircuitSimulator.step(allPeers, listOf(testWire), (idx + 1) * 25L)
+      ticks++
+      val steppedDut = stepped.first { it.id == "dut_conn" }
+      val engineSafe = !steppedDut.runtime.divideByZero
+
+      val passed = (validBool == combo.expectValid) && engineSafe
+      val reasonText =
+        when (validation) {
+          is WireValidationResult.Valid -> "Valid"
+          is WireValidationResult.Invalid -> "Invalid(${validation.reason})"
+        }
+      val (inSnap, outSnap) = formatPortMap(steppedDut)
+      traces.add(
+        BugTestTickTrace(
+          stepLabel = "Combo ${idx + 1}/$COMBOS_PER_COMPONENT [${if (combo.expectValid) "PROPER" else "IMPROPER"}] ${combo.label}",
+          tickMs = (idx + 1) * 25L,
+          inputsSnapshot = "${pFrom.signalType.displayName}(${pFrom.direction.name}) -> ${pTo.signalType.displayName}(${pTo.direction.name}) | $inSnap",
+          outputsSnapshot = "Rule=$reasonText | $outSnap",
+          internalState = "comboIndex=${idx + 1}/$COMBOS_PER_COMPONENT, engineSafe=$engineSafe",
+          expected = if (combo.expectValid) "Accepted (Proper) & clean tick" else "Rejected (Improper) & engine isolated",
+          actual = "$reasonText, engineSafe=$engineSafe",
+          passed = passed,
+          taskAspect = if (combo.expectValid) "Proper" else "Improper",
+        ),
+      )
+      onComboDone(idx + 1)
+    }
+
+    return traces to ticks
+  }
+
+  private fun playtestDeepPrecisionAndStress(): Pair<List<BugTestTickTrace>, Int> {
+    val traces = mutableListOf<BugTestTickTrace>()
+    var ticks = 0
+
+    // 1. 120-tick chained precision check (Constant(1)/Constant(3) -> Divide -> Round(4))
+    val c1 = numConst("dc1", 1.0)
+    val c3 = numConst("dc3", 3.0)
+    val div = CircuitComponent(id = "ddiv", type = ComponentType.DIVIDE, gridX = 3, gridY = 0)
+    val rnd = CircuitComponent(id = "drnd", type = ComponentType.ROUND, gridX = 6, gridY = 0, config = ComponentConfig(roundDecimals = 4))
+    val deepWires =
+      listOf(
+        Wire("dw1", "dc1", "out", "ddiv", "a"),
+        Wire("dw2", "dc3", "out", "ddiv", "b"),
+        Wire("dw3", "ddiv", "out", "drnd", "in"),
+      )
+    var chainState = listOf(c1, c3, div, rnd)
+    repeat(120) { i ->
+      chainState = CircuitSimulator.step(chainState, deepWires, (i + 1) * 20L)
+      ticks++
+    }
+    val finalRounded = (chainState.first { it.id == "drnd" }.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+    traces.add(
+      BugTestTickTrace(
+        stepLabel = "120-tick 4-decimal stability loop (1 ÷ 3 -> Round 4)",
+        tickMs = 2400L,
+        inputsSnapshot = "A=1, B=3 across 120 continuous simulation ticks",
+        outputsSnapshot = "Out=${formatNumberClean(finalRounded)}",
+        internalState = "drift=${abs(finalRounded - 0.3333)}",
+        expected = "0.3333 exact after 120 ticks",
+        actual = formatNumberClean(finalRounded),
+        passed = approx(finalRounded, 0.3333),
+        taskAspect = "Accuracy",
+      ),
+    )
+
+    // 2. 50-cycle Memory Save/Release latch stress loop
+    val v = strConst("mv", "V175")
+    val sav = boolConst("ms", false)
+    val rel = boolConst("ml", false)
+    val rst = boolConst("mr", false)
+    val mem = CircuitComponent(id = "mmem", type = ComponentType.MEMORY_1BIT, gridX = 3, gridY = 0, config = ComponentConfig(memoryDefaultMode = ConstantMode.STRING, memoryDefaultString = "INIT"))
+    val memWires = listOf(Wire("mw1", "mv", "out", "mmem", "val"), Wire("mw2", "ms", "out", "mmem", "save"), Wire("mw3", "mr", "out", "mmem", "rst"), Wire("mw4", "ml", "out", "mmem", "rel"))
+    var memState = listOf(v, sav, rel, rst, mem)
+    var memLoopOk = true
+    repeat(50) { cycle ->
+      val expectedTag = "C_$cycle"
+      memState = memState.map {
+        when (it.id) {
+          "mv" -> it.copy(config = it.config.copy(constantString = expectedTag))
+          "ms" -> it.copy(config = it.config.copy(constantBool = true))
+          "ml" -> it.copy(config = it.config.copy(constantBool = true))
+          "mr" -> it.copy(config = it.config.copy(constantBool = false))
+          else -> it
+        }
+      }
+      memState = CircuitSimulator.step(memState, memWires, (cycle * 2 + 1) * 30L)
+      ticks++
+      val mOut = memState.first { it.id == "mmem" }.runtime.outputs["out"]
+      if (mOut != SignalValue.StringVal(expectedTag)) memLoopOk = false
+    }
+    traces.add(
+      BugTestTickTrace(
+        stepLabel = "50-cycle Memory 1-Bit rapid latch integrity",
+        tickMs = 3000L,
+        inputsSnapshot = "50 sequential Save+Release cycles",
+        outputsSnapshot = "finalOut=${memState.first { it.id == "mmem" }.runtime.outputs["out"]?.formatShort()}",
+        internalState = "all50Matched=$memLoopOk",
+        expected = "50/50 exact latch retention",
+        actual = if (memLoopOk) "50/50 passed" else "Mismatch in cycle",
+        passed = memLoopOk,
+        taskAspect = "Accuracy",
+      ),
+    )
+
+    // 3. Rogue/Improper wire isolation audit across all typed destinations
+    val rogueSrcBool = boolConst("rb", true)
+    val rogueSrcStr = strConst("rs", "BAD_NUM")
+    val rogueSrcVec = CircuitComponent(id = "rv", type = ComponentType.TOUCHSCREEN, gridX = 0, gridY = 0, runtime = ComponentRuntime(touchX = 9.0, touchY = 12.0))
+    val safeAdd = CircuitComponent(id = "sadd", type = ComponentType.ADD, gridX = 3, gridY = 0, config = ComponentConfig(constA = 4.0, constB = 6.0))
+    val safeNot = CircuitComponent(id = "snot", type = ComponentType.NOT, gridX = 3, gridY = 2)
+    val safeVec = CircuitComponent(id = "svec", type = ComponentType.VECTOR2_DIST_DIAGONAL, gridX = 3, gridY = 4, config = ComponentConfig(constA = 3.0, constB = 4.0))
+    val rogueWires =
+      listOf(
+        Wire("rw_str_to_num", "rs", "out", "sadd", "a"),
+        Wire("rw_vec_to_bool", "rv", "out", "snot", "in"),
+        Wire("rw_bool_to_vec", "rb", "out", "svec", "in"),
+      )
+    val isolated = CircuitSimulator.step(listOf(rogueSrcBool, rogueSrcStr, rogueSrcVec, safeAdd, safeNot, safeVec), rogueWires, 5000L).associateBy { it.id }
+    ticks++
+    val addVal = (isolated["sadd"]!!.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+    val notVal = (isolated["snot"]!!.runtime.outputs["out"] as? SignalValue.BoolVal)?.value
+    val vecVal = (isolated["svec"]!!.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: Double.NaN
+    val isolationOk = approx(addVal, 10.0) && notVal == true && approx(vecVal, 0.0)
+    traces.add(
+      BugTestTickTrace(
+        stepLabel = "Injected Improper Wires Runtime Fault Isolation",
+        tickMs = 5000L,
+        inputsSnapshot = "Str->Num, Vec->Bool, Bool->Vec injected bypassing UI lock",
+        outputsSnapshot = "Add=${formatNumberClean(addVal)}, Not=$notVal, Dist=${formatNumberClean(vecVal)}",
+        internalState = "noExceptions=true",
+        expected = "Add=10 (fallback), Not=TRUE (safe false), Dist=0",
+        actual = "Add=${formatNumberClean(addVal)}, Not=$notVal, Dist=${formatNumberClean(vecVal)}",
+        passed = isolationOk,
+        taskAspect = "Improper",
+      ),
+    )
 
     return traces to ticks
   }

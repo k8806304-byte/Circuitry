@@ -213,6 +213,13 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       onOpenManual = viewModel::openManual,
       onOpenSaves = viewModel::openSaves,
       onOpenBugTester = viewModel::openBugTester,
+      isBugTesterOpen = uiState.isBugTesterOpen,
+      isBugTesterRunning = uiState.isBugTesterRunning,
+      bugTestProgress = uiState.bugTestProgress,
+      hasUnreadBugReport = uiState.hasUnreadBugReport,
+      bugTestReportPassed = uiState.bugTestReport?.allPassed,
+      onStopBugTester = viewModel::cancelBugTester,
+      onDismissUnreadBugReport = viewModel::dismissUnreadBugReport,
       modifier = Modifier.align(Alignment.BottomCenter),
     )
 
@@ -308,6 +315,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         boardComponents = uiState.components,
         boardWires = uiState.wires,
         onRunPlaytest = viewModel::runBugTester,
+        onRunInBackground = viewModel::minimizeBugTester,
         onCancelPlaytest = viewModel::cancelBugTester,
         onCopyLog = { logText ->
           clipboardManager.setText(AnnotatedString(logText))
@@ -315,7 +323,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         },
         onExportLog = { logText ->
           pendingBugLogText = logText
-          createBugLogLauncher.launch("circuitry_v17_debugger_log.txt")
+          createBugLogLauncher.launch("circuitry_v175_debugger_log.txt")
         },
         onClose = viewModel::closeBugTester,
         onStepTick = viewModel::stepSimulationOnce,

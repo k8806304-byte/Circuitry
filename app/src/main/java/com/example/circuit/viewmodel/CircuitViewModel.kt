@@ -60,6 +60,7 @@ data class CircuitUiState(
   val isSavesOpen: Boolean = false,
   val isBugTesterOpen: Boolean = false,
   val isBugTesterRunning: Boolean = false,
+  val hasUnreadBugReport: Boolean = false,
   val bugTestProgress: BugTestProgress? = null,
   val bugTestReport: BugTestReport? = null,
   val saveSlots: List<SaveSlotInfo> = emptyList(),
@@ -133,14 +134,16 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun openBugTester() {
+    val state = _uiState.value
     _uiState.update {
       it.copy(
         isBugTesterOpen = true,
         isManualOpen = false,
         isSavesOpen = false,
+        hasUnreadBugReport = false,
       )
     }
-    if (!_uiState.value.isBugTesterRunning) {
+    if (!state.isBugTesterRunning && state.bugTestReport == null) {
       runBugTester()
     }
   }
@@ -152,17 +155,20 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       it.copy(
         isBugTesterOpen = true,
         isBugTesterRunning = true,
+        hasUnreadBugReport = false,
         bugTestProgress =
           BugTestProgress(
             completedTests = 0,
             totalTests = CircuitBugTesterBot.expectedTotalSuites(snapshot.components.isNotEmpty()),
             currentCategory = DebuggerCategory.BACKEND,
-            currentPhase = "Starting Debugger",
-            currentTarget = "Auditing backend & test benches...",
-            currentTaskDetail = "Initializing V1.7 verification",
+            currentPhase = "Starting V1.75 Debugger",
+            currentTarget = "Auditing backend & 530 wiring combos...",
+            currentTaskDetail = "Starting V1.75 deep scan + 10 combos/part",
             ticksSimulated = 0,
             passedSoFar = 0,
             failedSoFar = 0,
+            combosTestedSoFar = 0,
+            totalConnectionCombos = ComponentType.entries.size * CircuitBugTesterBot.COMBOS_PER_COMPONENT,
           ),
       )
     }
@@ -174,15 +180,28 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
               boardComponents = snapshot.components,
               boardWires = snapshot.wires,
               savesDir = savesDir,
-              stepDelayMs = 15L,
+              stepDelayMs = 24L,
             ) { progress ->
               _uiState.update { it.copy(bugTestProgress = progress) }
             }
-          _uiState.update {
-            it.copy(
+          _uiState.update { state ->
+            val finishedInBackground = !state.isBugTesterOpen
+            state.copy(
               isBugTesterRunning = false,
               bugTestReport = report,
               bugTestProgress = null,
+              hasUnreadBugReport = finishedInBackground,
+              statusHint =
+                if (finishedInBackground) {
+                  if (report.allPassed) {
+                    "Background Debugger finished: ALL ${report.entries.size} suites passed"
+                  } else {
+                    "Background Debugger finished: ${report.failedCount} issue(s) found"
+                  }
+                } else {
+                  state.statusHint
+                },
+              statusHintIsError = if (finishedInBackground) !report.allPassed else state.statusHintIsError,
             )
           }
         } catch (_: CancellationException) {
@@ -196,6 +215,25 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       }
   }
 
+  fun minimizeBugTester() {
+    _uiState.update { state ->
+      state.copy(
+        isBugTesterOpen = false,
+        statusHint =
+          if (state.isBugTesterRunning) {
+            "Debugger playtesting in background..."
+          } else {
+            state.statusHint
+          },
+        statusHintIsError = false,
+      )
+    }
+  }
+
+  fun dismissUnreadBugReport() {
+    _uiState.update { it.copy(hasUnreadBugReport = false) }
+  }
+
   fun cancelBugTester() {
     bugTesterJob?.cancel()
     bugTesterJob = null
@@ -203,22 +241,22 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       it.copy(
         isBugTesterRunning = false,
         bugTestProgress = null,
-        isBugTesterOpen = if (it.bugTestReport != null) true else false,
+        hasUnreadBugReport = false,
+        isBugTesterOpen = it.isBugTesterOpen && it.bugTestReport != null,
       )
     }
   }
 
   fun closeBugTester() {
     if (_uiState.value.isBugTesterRunning) {
-      bugTesterJob?.cancel()
-      bugTesterJob = null
-    }
-    _uiState.update {
-      it.copy(
-        isBugTesterOpen = false,
-        isBugTesterRunning = false,
-        bugTestProgress = null,
-      )
+      minimizeBugTester()
+    } else {
+      _uiState.update {
+        it.copy(
+          isBugTesterOpen = false,
+          hasUnreadBugReport = false,
+        )
+      }
     }
   }
 
