@@ -49,6 +49,11 @@ import com.example.circuit.model.ToolMode
 import com.example.circuit.model.Wire
 import com.example.circuit.model.formatNumberClean
 import com.example.circuit.model.formatShort
+import com.example.circuit.model.hexToComposeColor
+import com.example.circuit.model.normalizeHexColor
+import com.example.circuit.model.parseHexToRgb
+import com.example.circuit.model.resolveHexSignalColor
+import com.example.circuit.model.rgbToHex
 import com.example.circuit.model.rotateNormCoords
 import com.example.circuit.viewmodel.CircuitUiState
 import com.example.ui.theme.AccentCyan
@@ -63,8 +68,12 @@ import com.example.ui.theme.GridMinor
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeBoolOrangeDim
+import com.example.ui.theme.NodeHexOrange
+import com.example.ui.theme.NodeHexOrangeDim
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeNumberGreenDim
+import com.example.ui.theme.NodeRgbCyan
+import com.example.ui.theme.NodeRgbCyanDim
 import com.example.ui.theme.NodeStringViolet
 import com.example.ui.theme.NodeStringVioletDim
 import com.example.ui.theme.NodeUniversalDim
@@ -340,7 +349,7 @@ fun CircuitCanvas(
           compSize = compSize,
           isSelected = isSelected,
           isConfigMode = state.activeTool == ToolMode.CONFIGURE,
-          hasAnyInputWire = state.wires.any { it.toComponentId == comp.id },
+          hasScreenInWire = state.wires.any { it.toComponentId == comp.id && it.toPortId == "in" },
           textMeasurer = textMeasurer,
         )
       }
@@ -481,6 +490,13 @@ private fun DrawScope.drawWires(
           val vec = signal as? SignalValue.Vector2Val
           if (vec != null && (vec.x != 0.0 || vec.y != 0.0)) NodeVectorPurple else NodeVectorPurpleDim
         }
+        SignalType.RGB -> {
+          if (signal is SignalValue.RgbVal) NodeRgbCyan else NodeRgbCyanDim
+        }
+        SignalType.HEX_COLOR -> {
+          if (signal is SignalValue.HexColorVal) hexToComposeColor(signal.hex, NodeHexOrange)
+          else NodeHexOrangeDim
+        }
         SignalType.UNIVERSAL -> {
           if (signal == SignalValue.Unconnected) NodeUniversalDim else NodeUniversalWhite
         }
@@ -503,7 +519,9 @@ private fun DrawScope.drawWires(
       (signal as? SignalValue.BoolVal)?.value == true ||
         ((signal as? SignalValue.NumberVal)?.value ?: 0.0) != 0.0 ||
         !((signal as? SignalValue.StringVal)?.value.isNullOrEmpty()) ||
-        (signal is SignalValue.Vector2Val && (signal.x != 0.0 || signal.y != 0.0))
+        (signal is SignalValue.Vector2Val && (signal.x != 0.0 || signal.y != 0.0)) ||
+        signal is SignalValue.RgbVal ||
+        signal is SignalValue.HexColorVal
 
     if (isLive) {
       drawPath(
@@ -527,7 +545,7 @@ private fun DrawScope.drawCircuitComponent(
   compSize: Float,
   isSelected: Boolean,
   isConfigMode: Boolean,
-  hasAnyInputWire: Boolean,
+  hasScreenInWire: Boolean,
   textMeasurer: TextMeasurer,
 ) {
   val pad = compSize * 0.06f
@@ -564,38 +582,50 @@ private fun DrawScope.drawCircuitComponent(
       )
 
       val inSignal = comp.runtime.inputs["in"] ?: SignalValue.Unconnected
+      val hexColorOverride = resolveHexSignalColor(comp.runtime.inputs["color"])
       val displayText: String
-      val displayColor: Color
-      if (hasAnyInputWire) {
+      val baseColor: Color
+      if (hasScreenInWire) {
         when (inSignal) {
           is SignalValue.BoolVal -> {
             displayText = if (inSignal.value) "TRUE" else "FALSE"
-            displayColor = if (inSignal.value) NodeBoolOrange else TextSecondary
+            baseColor = if (inSignal.value) NodeBoolOrange else TextSecondary
           }
           is SignalValue.NumberVal -> {
             displayText = formatNumberClean(inSignal.value)
-            displayColor = NodeNumberGreen
+            baseColor = NodeNumberGreen
           }
           is SignalValue.StringVal -> {
             displayText = inSignal.value.ifEmpty { "\"\"" }.take(12)
-            displayColor = NodeStringViolet
+            baseColor = NodeStringViolet
           }
           is SignalValue.Vector2Val -> {
             displayText = "(${formatNumberClean(inSignal.x)}, ${formatNumberClean(inSignal.y)})"
-            displayColor = NodeVectorPurple
+            baseColor = NodeVectorPurple
+          }
+          is SignalValue.RgbVal -> {
+            val c = inSignal.clamped()
+            displayText = "${c.r},${c.g},${c.b}"
+            baseColor = NodeRgbCyan
+          }
+          is SignalValue.HexColorVal -> {
+            displayText = normalizeHexColor(inSignal.hex)
+            baseColor = hexToComposeColor(inSignal.hex, NodeHexOrange)
           }
           SignalValue.Unconnected -> {
             displayText = "--"
-            displayColor = TextMuted
+            baseColor = TextMuted
           }
         }
       } else if (comp.config.customDisplayText.isNotBlank()) {
         displayText = comp.config.customDisplayText.take(10)
-        displayColor = NodeUniversalWhite
+        baseColor = NodeUniversalWhite
       } else {
         displayText = "--"
-        displayColor = TextMuted
+        baseColor = TextMuted
       }
+      val displayColor =
+        if (hexColorOverride != null && displayText != "--") hexColorOverride else baseColor
 
       val fontScale = if (displayText.length > 9) 0.115f else 0.16f
       drawCenteredText(
@@ -632,7 +662,8 @@ private fun DrawScope.drawCircuitComponent(
       val gridH = (rectSize.height - innerPad * 2f).coerceAtLeast(8f)
       val pixelW = gridW / res.toFloat()
       val pixelH = gridH / res.toFloat()
-      val pixelColor = Color(comp.config.screen8x8ColorArgb)
+      val pixelColor =
+        resolveHexSignalColor(comp.runtime.inputs["color"]) ?: Color(comp.config.screen8x8ColorArgb)
 
       for ((px, py) in comp.runtime.litPixels) {
         if (px in 0 until res && py in 0 until res) {
@@ -676,6 +707,71 @@ private fun DrawScope.drawCircuitComponent(
         size = rectSize,
         cornerRadius = CornerRadius(compSize * 0.03f),
         style = Stroke(width = if (isSelected) 1.8f else 0.9f),
+      )
+    }
+
+    ComponentType.LAMP -> {
+      val isOn = (comp.runtime.inputs["in"] as? SignalValue.BoolVal)?.value == true
+      val fallbackHex = normalizeHexColor(comp.config.lampDefaultHex)
+      val lampColor =
+        resolveHexSignalColor(comp.runtime.inputs["color"])
+          ?: hexToComposeColor(fallbackHex, NodeHexOrange)
+      val resolvedHexText =
+        (comp.runtime.inputs["color"] as? SignalValue.HexColorVal)?.let { normalizeHexColor(it.hex) }
+          ?: fallbackHex
+
+      drawRoundRect(
+        color = AmoledBlack,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color = if (isSelected) AccentCyan else if (isOn) lampColor else BorderSubtle,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected || isOn) 2.2f else 1.4f),
+      )
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      val bulbCenter = Offset(center.x, center.y - rectSize.height * 0.08f)
+      val bulbR = rectSize.width * 0.24f
+      if (isOn) {
+        drawCircle(
+          color = lampColor.copy(alpha = 0.28f),
+          radius = bulbR * 1.45f,
+          center = bulbCenter,
+        )
+        drawCircle(
+          color = lampColor,
+          radius = bulbR,
+          center = bulbCenter,
+        )
+      } else {
+        drawCircle(
+          color = Color(0xFF161A22),
+          radius = bulbR,
+          center = bulbCenter,
+        )
+      }
+      drawCircle(
+        color = if (isOn) NodeUniversalWhite else lampColor.copy(alpha = 0.7f),
+        radius = bulbR,
+        center = bulbCenter,
+        style = Stroke(width = 1.8f),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = if (isOn) resolvedHexText else "OFF",
+        center = Offset(center.x, center.y + rectSize.height * 0.29f),
+        maxWidth = rectSize.width * 0.88f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.115f).coerceIn(7f, 13f).sp / density,
+            color = if (isOn) lampColor else TextMuted,
+          ),
       )
     }
 
@@ -949,6 +1045,13 @@ private fun DrawScope.drawCircuitComponent(
             "\"${comp.config.constantString.take(6)}\"" to NodeStringViolet
           ConstantMode.BOOL ->
             (if (comp.config.constantBool) "TRUE" else "FALSE") to NodeBoolOrange
+          ConstantMode.VECTOR2 ->
+            "(${formatNumberClean(comp.config.constantVecX)},${formatNumberClean(comp.config.constantVecY)})" to
+              NodeVectorPurple
+          ConstantMode.HEX_COLOR -> {
+            val hex = normalizeHexColor(comp.config.constantHexColor)
+            hex to hexToComposeColor(hex, NodeHexOrange)
+          }
         }
       drawRoundRect(
         color = SurfacePanel,
@@ -1070,6 +1173,8 @@ private fun DrawScope.drawCircuitComponent(
           is SignalValue.NumberVal -> NodeNumberGreen
           is SignalValue.StringVal -> NodeStringViolet
           is SignalValue.Vector2Val -> NodeVectorPurple
+          is SignalValue.RgbVal -> NodeRgbCyan
+          is SignalValue.HexColorVal -> hexToComposeColor(saved.hex, NodeHexOrange)
           SignalValue.Unconnected -> TextMuted
         }
 
@@ -1121,6 +1226,161 @@ private fun DrawScope.drawCircuitComponent(
       )
     }
 
+    ComponentType.MEMORY_8BIT -> {
+      val rawAddr =
+        (comp.runtime.inputs["addr"] as? SignalValue.NumberVal)?.value
+          ?: comp.config.memory8Address.toDouble()
+      val activeSlot = round(rawAddr).toInt().coerceIn(1, 8)
+      val outSig = comp.runtime.outputs["out"] ?: SignalValue.Unconnected
+      val hasValue = outSig != SignalValue.Unconnected
+      val usedCount = comp.runtime.memory8Slots.size
+      val outColor =
+        when (outSig) {
+          is SignalValue.BoolVal -> NodeBoolOrange
+          is SignalValue.NumberVal -> NodeNumberGreen
+          is SignalValue.StringVal -> NodeStringViolet
+          is SignalValue.Vector2Val -> NodeVectorPurple
+          is SignalValue.RgbVal -> NodeRgbCyan
+          is SignalValue.HexColorVal -> hexToComposeColor(outSig.hex, NodeHexOrange)
+          SignalValue.Unconnected -> TextMuted
+        }
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color =
+          when {
+            isSelected -> AccentCyan
+            hasValue -> AccentMemoryTeal.copy(alpha = 0.9f)
+            usedCount > 0 -> AccentMemoryTeal.copy(alpha = 0.55f)
+            else -> BorderSubtle
+          },
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected || hasValue) 2.2f else 1.4f),
+      )
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = "8M#$activeSlot ($usedCount/8)",
+        center = Offset(center.x, center.y - rectSize.height * 0.17f),
+        maxWidth = rectSize.width * 0.88f,
+        style =
+          TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.115f).coerceIn(8f, 13f).sp / density,
+            color = AccentMemoryTeal,
+          ),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = if (hasValue) outSig.formatShort().take(9) else "EMPTY",
+        center = Offset(center.x, center.y + rectSize.height * 0.17f),
+        maxWidth = rectSize.width * 0.88f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.135f).coerceIn(8f, 15f).sp / density,
+            color = outColor,
+          ),
+      )
+    }
+
+    ComponentType.RGB_SOURCE -> {
+      val outRgb = comp.runtime.outputs["out"] as? SignalValue.RgbVal
+      val (r, g, b) =
+        if (outRgb != null) {
+          Triple(outRgb.r, outRgb.g, outRgb.b)
+        } else {
+          parseHexToRgb(comp.config.rgbSourceHex) ?: Triple(56, 189, 248)
+        }
+      val swatchColor = Color(r / 255f, g / 255f, b / 255f, 1f)
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color = if (isSelected) AccentCyan else NodeRgbCyan.copy(alpha = 0.82f),
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected) 2.2f else 1.5f),
+      )
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      val wheelCenter = Offset(center.x, center.y - rectSize.height * 0.11f)
+      val wheelR = rectSize.width * 0.21f
+      drawCircle(color = swatchColor, radius = wheelR, center = wheelCenter)
+      drawCircle(
+        color = NodeRgbCyan,
+        radius = wheelR,
+        center = wheelCenter,
+        style = Stroke(width = 1.6f),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = "$r,$g,$b",
+        center = Offset(center.x, center.y + rectSize.height * 0.26f),
+        maxWidth = rectSize.width * 0.9f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.11f).coerceIn(7f, 13f).sp / density,
+            color = NodeRgbCyan,
+          ),
+      )
+    }
+
+    ComponentType.HEX_ENCODER -> {
+      val fallbackHex = rgbToHex(comp.config.hexEncoderR, comp.config.hexEncoderG, comp.config.hexEncoderB)
+      val hexOut =
+        (comp.runtime.outputs["out"] as? SignalValue.HexColorVal)?.let { normalizeHexColor(it.hex) }
+          ?: fallbackHex
+      val swatchColor = hexToComposeColor(hexOut, NodeHexOrange)
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color = if (isSelected) AccentCyan else NodeHexOrange.copy(alpha = 0.85f),
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected) 2.2f else 1.5f),
+      )
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      val swatchSize = Size(rectSize.width * 0.42f, rectSize.height * 0.16f)
+      drawRoundRect(
+        color = swatchColor,
+        topLeft = Offset(center.x - swatchSize.width / 2f, center.y - rectSize.height * 0.24f),
+        size = swatchSize,
+        cornerRadius = CornerRadius(compSize * 0.04f),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = hexOut,
+        center = Offset(center.x, center.y + rectSize.height * 0.16f),
+        maxWidth = rectSize.width * 0.9f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.125f).coerceIn(8f, 14f).sp / density,
+            color = swatchColor,
+          ),
+      )
+    }
+
     ComponentType.MUX,
     ComponentType.MUX_4,
     ComponentType.MUX_6 -> {
@@ -1131,6 +1391,8 @@ private fun DrawScope.drawCircuitComponent(
           is SignalValue.NumberVal -> NodeNumberGreen
           is SignalValue.StringVal -> NodeStringViolet
           is SignalValue.Vector2Val -> NodeVectorPurple
+          is SignalValue.RgbVal -> NodeRgbCyan
+          is SignalValue.HexColorVal -> hexToComposeColor(outSig.hex, NodeHexOrange)
           SignalValue.Unconnected -> TextMuted
         }
       val (headerText, actionActive) =

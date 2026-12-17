@@ -12,9 +12,12 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +47,8 @@ import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Explore
@@ -53,6 +58,7 @@ import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Monitor
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
@@ -70,12 +76,13 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.ui.graphics.StrokeCap
-import com.example.circuit.engine.BugTestProgress
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,16 +90,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.circuit.engine.BugTestProgress
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentCategory
 import com.example.circuit.model.ComponentType
@@ -104,6 +119,15 @@ import com.example.circuit.model.ToolMode
 import com.example.circuit.model.Wire
 import com.example.circuit.model.formatNumberClean
 import com.example.circuit.model.formatShort
+import com.example.circuit.model.hexToComposeColor
+import com.example.circuit.model.hexToHsv
+import com.example.circuit.model.hsvToHex
+import com.example.circuit.model.isValidHexColor
+import com.example.circuit.model.normalizeHexColor
+import com.example.circuit.model.parseClipboardToHex
+import com.example.circuit.model.parseHexToRgb
+import com.example.circuit.model.resolveHexSignalColor
+import com.example.circuit.model.rgbToHex
 import com.example.circuit.model.roundMax4Decimals
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.AccentMemoryTeal
@@ -116,7 +140,9 @@ import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NodeBoolOrange
+import com.example.ui.theme.NodeHexOrange
 import com.example.ui.theme.NodeNumberGreen
+import com.example.ui.theme.NodeRgbCyan
 import com.example.ui.theme.NodeStringViolet
 import com.example.ui.theme.NodeUniversalWhite
 import com.example.ui.theme.NodeVectorPurple
@@ -126,7 +152,12 @@ import com.example.ui.theme.SurfacePanel
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.round
+import kotlin.math.sin
 
 @Composable
 fun RightBuildControls(
@@ -232,8 +263,15 @@ fun BottomCircuitDock(
   onResetCounter: (String) -> Unit,
   onResetMemory: (String) -> Unit,
   onUpdateMemoryStoredValue: (String, SignalValue) -> Unit,
-  onUpdateMemoryDefaultConfig: (String, ConstantMode?, Double?, String?, Boolean?) -> Unit,
-  onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?) -> Unit,
+  onUpdateMemoryDefaultConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
+  onUpdateMemory8Address: (String, Int) -> Unit,
+  onUpdateMemory8SlotValue: (String, Int, SignalValue) -> Unit,
+  onClearMemory8Slot: (String, Int) -> Unit,
+  onResetAllMemory8Slots: (String) -> Unit,
+  onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
+  onUpdateRgbSourceHex: (String, String) -> Unit,
+  onUpdateHexEncoderRgb: (String, Int, Int, Int) -> Unit,
+  onUpdateLampDefaultHex: (String, String) -> Unit,
   onUpdateButtonToggleable: (String, Boolean) -> Unit,
   onUpdateDualButtonToggleable: (String, Boolean, Boolean) -> Unit,
   onUpdateScreenCustomText: (String, String) -> Unit,
@@ -343,7 +381,14 @@ fun BottomCircuitDock(
         onResetMemory = onResetMemory,
         onUpdateMemoryStoredValue = onUpdateMemoryStoredValue,
         onUpdateMemoryDefaultConfig = onUpdateMemoryDefaultConfig,
+        onUpdateMemory8Address = onUpdateMemory8Address,
+        onUpdateMemory8SlotValue = onUpdateMemory8SlotValue,
+        onClearMemory8Slot = onClearMemory8Slot,
+        onResetAllMemory8Slots = onResetAllMemory8Slots,
         onUpdateConstantConfig = onUpdateConstantConfig,
+        onUpdateRgbSourceHex = onUpdateRgbSourceHex,
+        onUpdateHexEncoderRgb = onUpdateHexEncoderRgb,
+        onUpdateLampDefaultHex = onUpdateLampDefaultHex,
         onUpdateButtonToggleable = onUpdateButtonToggleable,
         onUpdateDualButtonToggleable = onUpdateDualButtonToggleable,
         onUpdateScreenCustomText = onUpdateScreenCustomText,
@@ -357,6 +402,7 @@ fun BottomCircuitDock(
         onUpdateConstStrIn = onUpdateConstStrIn,
         onUpdateTouchscreenCoords = onUpdateTouchscreenCoords,
         onClear8x8Pixels = onClear8x8Pixels,
+        onShowHint = { /* optional inline feedback */ },
       )
     }
 
@@ -704,6 +750,7 @@ private fun BuildPanelWithConnectedCategories(
             ComponentCategory.CONTROL -> Icons.Rounded.TouchApp
             ComponentCategory.STRING -> Icons.Rounded.TextFields
             ComponentCategory.MEMORY -> Icons.Rounded.SdCard
+            ComponentCategory.COLOR -> Icons.Rounded.Palette
             ComponentCategory.VECTOR2 -> Icons.Rounded.Explore
             ComponentCategory.SENSORS -> Icons.Rounded.Sensors
           }
@@ -928,6 +975,7 @@ private fun categoryAccentColor(category: ComponentCategory): Color {
     ComponentCategory.CONTROL -> AccentCyan
     ComponentCategory.STRING -> NodeStringViolet
     ComponentCategory.MEMORY -> AccentMemoryTeal
+    ComponentCategory.COLOR -> NodeHexOrange
     ComponentCategory.VECTOR2 -> NodeVectorPurple
     ComponentCategory.SENSORS -> ActionConfirmGreen
   }
@@ -1001,8 +1049,15 @@ private fun ConfigurationPartialPanel(
   onResetCounter: (String) -> Unit,
   onResetMemory: (String) -> Unit,
   onUpdateMemoryStoredValue: (String, SignalValue) -> Unit,
-  onUpdateMemoryDefaultConfig: (String, ConstantMode?, Double?, String?, Boolean?) -> Unit,
-  onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?) -> Unit,
+  onUpdateMemoryDefaultConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
+  onUpdateMemory8Address: (String, Int) -> Unit,
+  onUpdateMemory8SlotValue: (String, Int, SignalValue) -> Unit,
+  onClearMemory8Slot: (String, Int) -> Unit,
+  onResetAllMemory8Slots: (String) -> Unit,
+  onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
+  onUpdateRgbSourceHex: (String, String) -> Unit,
+  onUpdateHexEncoderRgb: (String, Int, Int, Int) -> Unit,
+  onUpdateLampDefaultHex: (String, String) -> Unit,
   onUpdateButtonToggleable: (String, Boolean) -> Unit,
   onUpdateDualButtonToggleable: (String, Boolean, Boolean) -> Unit,
   onUpdateScreenCustomText: (String, String) -> Unit,
@@ -1016,6 +1071,7 @@ private fun ConfigurationPartialPanel(
   onUpdateConstStrIn: (String, String) -> Unit,
   onUpdateTouchscreenCoords: (String, Double, Double) -> Unit,
   onClear8x8Pixels: (String) -> Unit,
+  onShowHint: (String) -> Unit,
 ) {
   Box(
     modifier =
@@ -1112,8 +1168,8 @@ private fun ConfigurationPartialPanel(
           ComponentType.CONSTANT -> {
             ConstantConfigSection(
               comp = comp,
-              onUpdateConstantConfig = { mode, numVal, strVal, boolVal ->
-                onUpdateConstantConfig(comp.id, mode, numVal, strVal, boolVal)
+              onUpdateConstantConfig = { mode, numVal, strVal, boolVal, vecXVal, vecYVal, hexVal ->
+                onUpdateConstantConfig(comp.id, mode, numVal, strVal, boolVal, vecXVal, vecYVal, hexVal)
               },
             )
           }
@@ -1122,9 +1178,42 @@ private fun ConfigurationPartialPanel(
               comp = comp,
               onResetMemory = { onResetMemory(comp.id) },
               onUpdateStoredValue = { onUpdateMemoryStoredValue(comp.id, it) },
-              onUpdateDefaultConfig = { mode, numVal, strVal, boolVal ->
-                onUpdateMemoryDefaultConfig(comp.id, mode, numVal, strVal, boolVal)
+              onUpdateDefaultConfig = { mode, numVal, strVal, boolVal, vecXVal, vecYVal, hexVal ->
+                onUpdateMemoryDefaultConfig(comp.id, mode, numVal, strVal, boolVal, vecXVal, vecYVal, hexVal)
               },
+            )
+          }
+          ComponentType.MEMORY_8BIT -> {
+            val wiredAddr = wires.any { it.toComponentId == comp.id && it.toPortId == "addr" }
+            Memory8BitConfigSection(
+              comp = comp,
+              isAddrWired = wiredAddr,
+              onSelectAddress = { onUpdateMemory8Address(comp.id, it) },
+              onUpdateSlotValue = { slot, sig -> onUpdateMemory8SlotValue(comp.id, slot, sig) },
+              onClearSlot = { onClearMemory8Slot(comp.id, it) },
+              onResetAll = { onResetAllMemory8Slots(comp.id) },
+            )
+          }
+          ComponentType.LAMP -> {
+            val wiredColor = wires.any { it.toComponentId == comp.id && it.toPortId == "color" }
+            LampConfigSection(
+              comp = comp,
+              isColorWired = wiredColor,
+              onUpdateDefaultHex = { onUpdateLampDefaultHex(comp.id, it) },
+            )
+          }
+          ComponentType.RGB_SOURCE -> {
+            RgbSourceConfigSection(
+              comp = comp,
+              onUpdateHex = { onUpdateRgbSourceHex(comp.id, it) },
+            )
+          }
+          ComponentType.HEX_ENCODER -> {
+            val wiredRgb = wires.any { it.toComponentId == comp.id && it.toPortId == "in" }
+            HexEncoderConfigSection(
+              comp = comp,
+              isRgbWired = wiredRgb,
+              onUpdateFallbackRgb = { r, g, b -> onUpdateHexEncoderRgb(comp.id, r, g, b) },
             )
           }
           ComponentType.STRING_CONCAT,
@@ -1435,6 +1524,7 @@ private fun ConfigurationPartialPanel(
               when (comp.type.category) {
                 ComponentCategory.STRING -> NodeStringViolet
                 ComponentCategory.MEMORY -> AccentMemoryTeal
+                ComponentCategory.COLOR -> NodeHexOrange
                 ComponentCategory.MATH -> NodeNumberGreen
                 ComponentCategory.VECTOR2,
                 ComponentCategory.SENSORS -> NodeVectorPurple
@@ -1559,6 +1649,7 @@ private fun OverviewBackendPanel(
               when (comp.type) {
                 ComponentType.SCREEN_8X8 -> "Pixel Matrix"
                 ComponentType.SCREEN -> "View Display"
+                ComponentType.LAMP -> "View Lamp"
                 ComponentType.VECTOR2_DIST_DIAGONAL,
                 ComponentType.VECTOR2_DIST_STRAIGHT -> "Vector2 Plane"
                 else -> null
@@ -1608,10 +1699,10 @@ private fun OverviewBackendPanel(
                   ) {
                     Icon(
                       imageVector =
-                        if (comp.type == ComponentType.SCREEN_8X8 || comp.type == ComponentType.SCREEN) {
-                          Icons.Rounded.GridOn
-                        } else {
-                          Icons.Rounded.Explore
+                        when (comp.type) {
+                          ComponentType.SCREEN_8X8, ComponentType.SCREEN -> Icons.Rounded.GridOn
+                          ComponentType.LAMP -> Icons.Rounded.Lightbulb
+                          else -> Icons.Rounded.Explore
                         },
                       contentDescription = inspectLabel,
                       tint = NodeVectorPurple,
@@ -1881,206 +1972,26 @@ private fun CounterConfigSection(
 @Composable
 private fun ConstantConfigSection(
   comp: CircuitComponent,
-  onUpdateConstantConfig: (ConstantMode?, Double?, String?, Boolean?) -> Unit,
+  onUpdateConstantConfig: (ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
 ) {
-  var numText by remember(comp.id, comp.config.constantNumber) {
-    mutableStateOf(formatNumberClean(comp.config.constantNumber))
-  }
-
-  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    // Mode selector: Undefined / Number / String / Bool
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      val modes =
-        listOf(
-          Triple(ConstantMode.UNDEFINED, "Undef", TextSecondary),
-          Triple(ConstantMode.NUMBER, "Number", NodeNumberGreen),
-          Triple(ConstantMode.STRING, "String", NodeStringViolet),
-          Triple(ConstantMode.BOOL, "Bool", NodeBoolOrange),
-        )
-      modes.forEach { (mode, label, accent) ->
-        val selected = comp.config.constantMode == mode
-        Box(
-          modifier =
-            Modifier
-              .weight(1f)
-              .heightIn(min = 40.dp)
-              .clip(RoundedCornerShape(10.dp))
-              .background(if (selected) accent.copy(alpha = 0.18f) else SurfaceCard)
-              .border(
-                width = 1.dp,
-                color = if (selected) accent else BorderSubtle,
-                shape = RoundedCornerShape(10.dp),
-              )
-              .clickable { onUpdateConstantConfig(mode, null, null, null) }
-              .testTag("constant_mode_${mode.name.lowercase()}"),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (selected) accent else TextSecondary,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-          )
-        }
-      }
-    }
-
-    when (comp.config.constantMode) {
-      ConstantMode.UNDEFINED -> {
-        Box(
-          modifier =
-            Modifier
-              .fillMaxWidth()
-              .clip(RoundedCornerShape(10.dp))
-              .background(SurfaceCard)
-              .padding(horizontal = 12.dp, vertical = 10.dp),
-        ) {
-          Text(
-            text = "Undefined placeholder — outputs no active signal until set.",
-            style = MaterialTheme.typography.labelMedium,
-            color = TextMuted,
-          )
-        }
-      }
-
-      ConstantMode.NUMBER -> {
-        Row(
-          modifier =
-            Modifier
-              .fillMaxWidth()
-              .clip(RoundedCornerShape(12.dp))
-              .background(SurfaceCard)
-              .padding(horizontal = 12.dp, vertical = 8.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text("Value", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            IconButton(
-              onClick = {
-                onUpdateConstantConfig(null, comp.config.constantNumber - 1.0, null, null)
-              },
-              modifier =
-                Modifier
-                  .size(40.dp)
-                  .clip(RoundedCornerShape(8.dp))
-                  .background(SurfaceElevated)
-                  .testTag("constant_number_minus"),
-            ) {
-              Icon(Icons.Rounded.Remove, contentDescription = "Decrease value", tint = TextPrimary)
-            }
-            OutlinedTextField(
-              value = numText,
-              onValueChange = { raw ->
-                numText = raw
-                raw.toDoubleOrNull()?.let { parsed ->
-                  onUpdateConstantConfig(null, parsed, null, null)
-                }
-              },
-              singleLine = true,
-              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-              textStyle =
-                MaterialTheme.typography.bodyMedium.copy(
-                  fontFamily = JetBrainsMonoFontFamily,
-                  color = NodeNumberGreen,
-                ),
-              colors =
-                OutlinedTextFieldDefaults.colors(
-                  focusedBorderColor = NodeNumberGreen,
-                  unfocusedBorderColor = BorderSubtle,
-                  focusedContainerColor = AmoledBlack,
-                  unfocusedContainerColor = AmoledBlack,
-                ),
-              modifier = Modifier.width(84.dp).testTag("constant_number_input"),
-            )
-            IconButton(
-              onClick = {
-                onUpdateConstantConfig(null, comp.config.constantNumber + 1.0, null, null)
-              },
-              modifier =
-                Modifier
-                  .size(40.dp)
-                  .clip(RoundedCornerShape(8.dp))
-                  .background(SurfaceElevated)
-                  .testTag("constant_number_plus"),
-            ) {
-              Icon(Icons.Rounded.Add, contentDescription = "Increase value", tint = TextPrimary)
-            }
-          }
-        }
-      }
-
-      ConstantMode.STRING -> {
-        OutlinedTextField(
-          value = comp.config.constantString,
-          onValueChange = { onUpdateConstantConfig(null, null, it.take(64), null) },
-          label = { Text("String Text") },
-          placeholder = { Text("e.g. Hello") },
-          singleLine = true,
-          textStyle =
-            MaterialTheme.typography.bodyLarge.copy(
-              fontFamily = JetBrainsMonoFontFamily,
-              color = NodeStringViolet,
-            ),
-          colors =
-            OutlinedTextFieldDefaults.colors(
-              focusedBorderColor = NodeStringViolet,
-              unfocusedBorderColor = BorderSubtle,
-              focusedContainerColor = AmoledBlack,
-              unfocusedContainerColor = AmoledBlack,
-              focusedLabelColor = NodeStringViolet,
-              unfocusedLabelColor = TextSecondary,
-            ),
-          modifier = Modifier.fillMaxWidth().testTag("constant_string_input"),
-        )
-      }
-
-      ConstantMode.BOOL -> {
-        Row(
-          modifier =
-            Modifier
-              .fillMaxWidth()
-              .clip(RoundedCornerShape(12.dp))
-              .background(SurfaceCard)
-              .padding(horizontal = 12.dp, vertical = 10.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column {
-            Text(
-              text = if (comp.config.constantBool) "TRUE" else "FALSE",
-              style = MaterialTheme.typography.titleSmall,
-              fontFamily = JetBrainsMonoFontFamily,
-              color = if (comp.config.constantBool) NodeBoolOrange else TextSecondary,
-            )
-            Text(
-              text = "Universal Bool output",
-              style = MaterialTheme.typography.labelSmall,
-              color = TextMuted,
-            )
-          }
-          Switch(
-            checked = comp.config.constantBool,
-            onCheckedChange = { onUpdateConstantConfig(null, null, null, it) },
-            colors =
-              SwitchDefaults.colors(
-                checkedThumbColor = AmoledBlack,
-                checkedTrackColor = NodeBoolOrange,
-                uncheckedThumbColor = TextSecondary,
-                uncheckedTrackColor = SurfaceElevated,
-              ),
-            modifier = Modifier.testTag("constant_bool_switch"),
-          )
-        }
-      }
-    }
-  }
+  UniversalModeValueEditor(
+    idKey = "${comp.id}_constant",
+    mode = comp.config.constantMode,
+    numberVal = comp.config.constantNumber,
+    stringVal = comp.config.constantString,
+    boolVal = comp.config.constantBool,
+    vecXVal = comp.config.constantVecX,
+    vecYVal = comp.config.constantVecY,
+    hexVal = comp.config.constantHexColor,
+    undefinedHint = "Undefined placeholder — outputs no active signal until set.",
+    tagPrefix = "constant",
+    onModeSelected = { onUpdateConstantConfig(it, null, null, null, null, null, null) },
+    onNumberChanged = { onUpdateConstantConfig(null, it, null, null, null, null, null) },
+    onStringChanged = { onUpdateConstantConfig(null, null, it, null, null, null, null) },
+    onBoolChanged = { onUpdateConstantConfig(null, null, null, it, null, null, null) },
+    onVecChanged = { vx, vy -> onUpdateConstantConfig(null, null, null, null, vx, vy, null) },
+    onHexChanged = { onUpdateConstantConfig(null, null, null, null, null, null, it) },
+  )
 }
 
 @Composable
@@ -2088,7 +1999,7 @@ private fun MemoryConfigSection(
   comp: CircuitComponent,
   onResetMemory: () -> Unit,
   onUpdateStoredValue: (SignalValue) -> Unit,
-  onUpdateDefaultConfig: (ConstantMode?, Double?, String?, Boolean?) -> Unit,
+  onUpdateDefaultConfig: (ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
 ) {
   val saved = comp.runtime.savedMemoryValue
   val released = comp.runtime.releasedMemoryValue
@@ -2097,7 +2008,9 @@ private fun MemoryConfigSection(
       is SignalValue.BoolVal -> ConstantMode.BOOL
       is SignalValue.NumberVal -> ConstantMode.NUMBER
       is SignalValue.StringVal -> ConstantMode.STRING
-      is SignalValue.Vector2Val,
+      is SignalValue.Vector2Val -> ConstantMode.VECTOR2
+      is SignalValue.HexColorVal -> ConstantMode.HEX_COLOR
+      is SignalValue.RgbVal,
       SignalValue.Unconnected -> ConstantMode.UNDEFINED
     }
   var savedNum by remember(comp.id) {
@@ -2109,9 +2022,23 @@ private fun MemoryConfigSection(
   var savedBool by remember(comp.id) {
     mutableStateOf((saved as? SignalValue.BoolVal)?.value ?: false)
   }
+  var savedVecX by remember(comp.id) {
+    mutableStateOf((saved as? SignalValue.Vector2Val)?.x ?: 0.0)
+  }
+  var savedVecY by remember(comp.id) {
+    mutableStateOf((saved as? SignalValue.Vector2Val)?.y ?: 0.0)
+  }
+  var savedHex by remember(comp.id) {
+    mutableStateOf((saved as? SignalValue.HexColorVal)?.hex ?: "#FF9100")
+  }
   if (saved is SignalValue.NumberVal) savedNum = saved.value
   if (saved is SignalValue.StringVal) savedStr = saved.value
   if (saved is SignalValue.BoolVal) savedBool = saved.value
+  if (saved is SignalValue.Vector2Val) {
+    savedVecX = saved.x
+    savedVecY = saved.y
+  }
+  if (saved is SignalValue.HexColorVal) savedHex = saved.hex
 
   val savedColor =
     when (saved) {
@@ -2119,6 +2046,8 @@ private fun MemoryConfigSection(
       is SignalValue.NumberVal -> NodeNumberGreen
       is SignalValue.StringVal -> NodeStringViolet
       is SignalValue.Vector2Val -> NodeVectorPurple
+      is SignalValue.RgbVal -> NodeRgbCyan
+      is SignalValue.HexColorVal -> hexToComposeColor(saved.hex, NodeHexOrange)
       SignalValue.Unconnected -> TextMuted
     }
 
@@ -2177,6 +2106,9 @@ private fun MemoryConfigSection(
         numberVal = savedNum,
         stringVal = savedStr,
         boolVal = savedBool,
+        vecXVal = savedVecX,
+        vecYVal = savedVecY,
+        hexVal = savedHex,
         undefinedHint = "Stored value is empty (--).",
         tagPrefix = "memory_stored",
         onModeSelected = { nextMode ->
@@ -2185,6 +2117,8 @@ private fun MemoryConfigSection(
             ConstantMode.NUMBER -> onUpdateStoredValue(SignalValue.NumberVal(savedNum))
             ConstantMode.STRING -> onUpdateStoredValue(SignalValue.StringVal(savedStr))
             ConstantMode.BOOL -> onUpdateStoredValue(SignalValue.BoolVal(savedBool))
+            ConstantMode.VECTOR2 -> onUpdateStoredValue(SignalValue.Vector2Val(savedVecX, savedVecY))
+            ConstantMode.HEX_COLOR -> onUpdateStoredValue(SignalValue.HexColorVal(normalizeHexColor(savedHex)))
           }
         },
         onNumberChanged = { n ->
@@ -2198,6 +2132,15 @@ private fun MemoryConfigSection(
         onBoolChanged = { b ->
           savedBool = b
           onUpdateStoredValue(SignalValue.BoolVal(b))
+        },
+        onVecChanged = { vx, vy ->
+          savedVecX = vx
+          savedVecY = vy
+          onUpdateStoredValue(SignalValue.Vector2Val(vx, vy))
+        },
+        onHexChanged = { hx ->
+          savedHex = hx
+          onUpdateStoredValue(SignalValue.HexColorVal(normalizeHexColor(hx)))
         },
       )
     }
@@ -2215,13 +2158,732 @@ private fun MemoryConfigSection(
         numberVal = comp.config.memoryDefaultNumber,
         stringVal = comp.config.memoryDefaultString,
         boolVal = comp.config.memoryDefaultBool,
+        vecXVal = comp.config.memoryDefaultVecX,
+        vecYVal = comp.config.memoryDefaultVecY,
+        hexVal = comp.config.memoryDefaultHexColor,
         undefinedHint = "Default on Reset is Undefined (--).",
         tagPrefix = "memory_default",
-        onModeSelected = { onUpdateDefaultConfig(it, null, null, null) },
-        onNumberChanged = { onUpdateDefaultConfig(null, it, null, null) },
-        onStringChanged = { onUpdateDefaultConfig(null, null, it, null) },
-        onBoolChanged = { onUpdateDefaultConfig(null, null, null, it) },
+        onModeSelected = { onUpdateDefaultConfig(it, null, null, null, null, null, null) },
+        onNumberChanged = { onUpdateDefaultConfig(null, it, null, null, null, null, null) },
+        onStringChanged = { onUpdateDefaultConfig(null, null, it, null, null, null, null) },
+        onBoolChanged = { onUpdateDefaultConfig(null, null, null, it, null, null, null) },
+        onVecChanged = { vx, vy -> onUpdateDefaultConfig(null, null, null, null, vx, vy, null) },
+        onHexChanged = { onUpdateDefaultConfig(null, null, null, null, null, null, it) },
       )
+    }
+  }
+}
+
+@Composable
+private fun Memory8BitConfigSection(
+  comp: CircuitComponent,
+  isAddrWired: Boolean,
+  onSelectAddress: (Int) -> Unit,
+  onUpdateSlotValue: (Int, SignalValue) -> Unit,
+  onClearSlot: (Int) -> Unit,
+  onResetAll: () -> Unit,
+) {
+  val activeSlot =
+    if (isAddrWired) {
+      val raw = (comp.runtime.inputs["addr"] as? SignalValue.NumberVal)?.value ?: comp.config.memory8Address.toDouble()
+      round(raw).toInt().coerceIn(1, 8)
+    } else {
+      comp.config.memory8Address.coerceIn(1, 8)
+    }
+  val slotSig = comp.runtime.memory8Slots[activeSlot] ?: SignalValue.Unconnected
+  val slotMode =
+    when (slotSig) {
+      is SignalValue.BoolVal -> ConstantMode.BOOL
+      is SignalValue.NumberVal -> ConstantMode.NUMBER
+      is SignalValue.StringVal -> ConstantMode.STRING
+      is SignalValue.Vector2Val -> ConstantMode.VECTOR2
+      is SignalValue.HexColorVal -> ConstantMode.HEX_COLOR
+      is SignalValue.RgbVal,
+      SignalValue.Unconnected -> ConstantMode.UNDEFINED
+    }
+  var slotNum by remember(comp.id, activeSlot) {
+    mutableStateOf((slotSig as? SignalValue.NumberVal)?.value ?: 0.0)
+  }
+  var slotStr by remember(comp.id, activeSlot) {
+    mutableStateOf((slotSig as? SignalValue.StringVal)?.value ?: "")
+  }
+  var slotBool by remember(comp.id, activeSlot) {
+    mutableStateOf((slotSig as? SignalValue.BoolVal)?.value ?: false)
+  }
+  var slotVecX by remember(comp.id, activeSlot) {
+    mutableStateOf((slotSig as? SignalValue.Vector2Val)?.x ?: 0.0)
+  }
+  var slotVecY by remember(comp.id, activeSlot) {
+    mutableStateOf((slotSig as? SignalValue.Vector2Val)?.y ?: 0.0)
+  }
+  var slotHex by remember(comp.id, activeSlot) {
+    mutableStateOf((slotSig as? SignalValue.HexColorVal)?.hex ?: "#FF9100")
+  }
+  if (slotSig is SignalValue.NumberVal) slotNum = slotSig.value
+  if (slotSig is SignalValue.StringVal) slotStr = slotSig.value
+  if (slotSig is SignalValue.BoolVal) slotBool = slotSig.value
+  if (slotSig is SignalValue.Vector2Val) {
+    slotVecX = slotSig.x
+    slotVecY = slotSig.y
+  }
+  if (slotSig is SignalValue.HexColorVal) slotHex = slotSig.hex
+
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "Address Slots (1–8)",
+          style = MaterialTheme.typography.titleSmall,
+          color = TextPrimary,
+        )
+        Text(
+          text =
+            if (isAddrWired) {
+              "Addr wired to #$activeSlot • ${comp.runtime.memory8Slots.size}/8 stored"
+            } else {
+              "Tap slot #1..8 (${comp.runtime.memory8Slots.size}/8 stored permanently)"
+            },
+          style = MaterialTheme.typography.labelSmall,
+          color = AccentMemoryTeal,
+        )
+      }
+      Button(
+        onClick = onResetAll,
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = SurfaceElevated,
+            contentColor = ErrorRed,
+          ),
+        modifier = Modifier.heightIn(min = 38.dp).testTag("memory8_reset_all_button"),
+      ) {
+        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp))
+        Text("Reset All", fontSize = 12.sp)
+      }
+    }
+
+    // 8 Slot Picker Grid
+    Row(
+      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      (1..8).forEach { slot ->
+        val selected = slot == activeSlot
+        val hasData = comp.runtime.memory8Slots.containsKey(slot)
+        Box(
+          modifier =
+            Modifier
+              .size(width = 44.dp, height = 40.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .background(
+                when {
+                  selected -> AccentMemoryTeal.copy(alpha = 0.24f)
+                  hasData -> SurfaceElevated
+                  else -> SurfaceCard
+                },
+              )
+              .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) AccentMemoryTeal else if (hasData) AccentMemoryTeal.copy(alpha = 0.45f) else BorderSubtle,
+                shape = RoundedCornerShape(10.dp),
+              )
+              .clickable(enabled = !isAddrWired) { onSelectAddress(slot) }
+              .testTag("memory8_slot_$slot"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = if (hasData) "#$slot*" else "#$slot",
+            style = MaterialTheme.typography.labelMedium,
+            fontFamily = JetBrainsMonoFontFamily,
+            color = if (selected) AccentMemoryTeal else if (hasData) TextPrimary else TextMuted,
+            fontWeight = if (selected || hasData) FontWeight.Bold else FontWeight.Medium,
+          )
+        }
+      }
+    }
+
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(10.dp))
+          .background(SurfaceCard)
+          .padding(horizontal = 12.dp, vertical = 8.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "Slot #$activeSlot: ${if (slotSig == SignalValue.Unconnected) "EMPTY" else slotSig.formatShort()}",
+        style = MaterialTheme.typography.labelMedium,
+        fontFamily = JetBrainsMonoFontFamily,
+        color = if (slotSig != SignalValue.Unconnected) AccentMemoryTeal else TextMuted,
+      )
+      if (slotSig != SignalValue.Unconnected) {
+        Button(
+          onClick = { onClearSlot(activeSlot) },
+          colors =
+            ButtonDefaults.buttonColors(
+              containerColor = SurfaceElevated,
+              contentColor = NodeBoolOrange,
+            ),
+          modifier = Modifier.heightIn(min = 36.dp).testTag("memory8_clear_slot_button"),
+        ) {
+          Text("Clear #$activeSlot", fontSize = 11.sp)
+        }
+      }
+    }
+
+    UniversalModeValueEditor(
+      idKey = "${comp.id}_slot_$activeSlot",
+      mode = slotMode,
+      numberVal = slotNum,
+      stringVal = slotStr,
+      boolVal = slotBool,
+      vecXVal = slotVecX,
+      vecYVal = slotVecY,
+      hexVal = slotHex,
+      undefinedHint = "Slot #$activeSlot is empty until Set triggers or edited here.",
+      tagPrefix = "memory8_slot_val",
+      onModeSelected = { nextMode ->
+        when (nextMode) {
+          ConstantMode.UNDEFINED -> onUpdateSlotValue(activeSlot, SignalValue.Unconnected)
+          ConstantMode.NUMBER -> onUpdateSlotValue(activeSlot, SignalValue.NumberVal(slotNum))
+          ConstantMode.STRING -> onUpdateSlotValue(activeSlot, SignalValue.StringVal(slotStr))
+          ConstantMode.BOOL -> onUpdateSlotValue(activeSlot, SignalValue.BoolVal(slotBool))
+          ConstantMode.VECTOR2 -> onUpdateSlotValue(activeSlot, SignalValue.Vector2Val(slotVecX, slotVecY))
+          ConstantMode.HEX_COLOR -> onUpdateSlotValue(activeSlot, SignalValue.HexColorVal(normalizeHexColor(slotHex)))
+        }
+      },
+      onNumberChanged = { n ->
+        slotNum = n
+        onUpdateSlotValue(activeSlot, SignalValue.NumberVal(n))
+      },
+      onStringChanged = { s ->
+        slotStr = s
+        onUpdateSlotValue(activeSlot, SignalValue.StringVal(s))
+      },
+      onBoolChanged = { b ->
+        slotBool = b
+        onUpdateSlotValue(activeSlot, SignalValue.BoolVal(b))
+      },
+      onVecChanged = { vx, vy ->
+        slotVecX = vx
+        slotVecY = vy
+        onUpdateSlotValue(activeSlot, SignalValue.Vector2Val(vx, vy))
+      },
+      onHexChanged = { hx ->
+        slotHex = hx
+        onUpdateSlotValue(activeSlot, SignalValue.HexColorVal(normalizeHexColor(hx)))
+      },
+    )
+  }
+}
+
+@Composable
+private fun RgbSourceConfigSection(
+  comp: CircuitComponent,
+  onUpdateHex: (String) -> Unit,
+) {
+  val clipboardManager = LocalClipboardManager.current
+  val currentHex = normalizeHexColor(comp.config.rgbSourceHex)
+  val (hueInit, satInit, valInit) = remember(currentHex) { hexToHsv(currentHex) }
+  var hue by remember(comp.id) { mutableStateOf(hueInit) }
+  var sat by remember(comp.id) { mutableStateOf(satInit) }
+  var brightness by remember(comp.id) { mutableStateOf(valInit.coerceAtLeast(0.15f)) }
+  var hexText by remember(comp.id, currentHex) { mutableStateOf(currentHex) }
+  var pasteFeedback by remember { mutableStateOf<String?>(null) }
+
+  LaunchedEffect(currentHex) {
+    val (h, s, v) = hexToHsv(currentHex)
+    hue = h
+    sat = s
+    if (v > 0.02f) brightness = v
+  }
+
+  val rgb = parseHexToRgb(currentHex) ?: Triple(56, 189, 248)
+  val previewColor = hexToComposeColor(currentHex, NodeRgbCyan)
+
+  fun applyWheelTouch(offset: Offset, sidePx: Float) {
+    val center = sidePx / 2f
+    val maxR = (sidePx / 2f - 8f).coerceAtLeast(12f)
+    val dx = offset.x - center
+    val dy = offset.y - center
+    val dist = hypot(dx, dy)
+    val nextSat = (dist / maxR).coerceIn(0f, 1f)
+    val angleRad = atan2(dy.toDouble(), dx.toDouble())
+    val angleDeg = ((angleRad * 180.0 / PI).toFloat() + 360f) % 360f
+    hue = angleDeg
+    sat = nextSat
+    val nextHex = hsvToHex(angleDeg, nextSat, brightness)
+    hexText = nextHex
+    pasteFeedback = null
+    onUpdateHex(nextHex)
+  }
+
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      // Circular Color Wheel
+      Box(
+        modifier =
+          Modifier
+            .size(124.dp)
+            .clip(CircleShape)
+            .background(AmoledBlack)
+            .testTag("rgb_source_color_wheel"),
+        contentAlignment = Alignment.Center,
+      ) {
+        val wheelColors =
+          listOf(
+            Color(0xFFFF0000),
+            Color(0xFFFFFF00),
+            Color(0xFF00FF00),
+            Color(0xFF00FFFF),
+            Color(0xFF0000FF),
+            Color(0xFFFF00FF),
+            Color(0xFFFF0000),
+          )
+        Canvas(
+          modifier =
+            Modifier
+              .size(124.dp)
+              .pointerInput(brightness) {
+                detectTapGestures { pos ->
+                  applyWheelTouch(pos, size.width.toFloat())
+                }
+              }
+              .pointerInput(brightness) {
+                detectDragGestures { change, _ ->
+                  change.consume()
+                  applyWheelTouch(change.position, size.width.toFloat())
+                }
+              },
+        ) {
+          val r = (size.minDimension / 2f - 6f).coerceAtLeast(10f)
+          val center = Offset(size.width / 2f, size.height / 2f)
+          drawCircle(
+            brush = Brush.sweepGradient(colors = wheelColors, center = center),
+            radius = r,
+            center = center,
+          )
+          drawCircle(
+            brush =
+              Brush.radialGradient(
+                colors = listOf(Color.White, Color.White.copy(alpha = 0f)),
+                center = center,
+                radius = r,
+              ),
+            radius = r,
+            center = center,
+          )
+          if (brightness < 0.99f) {
+            drawCircle(
+              color = Color.Black.copy(alpha = (1f - brightness).coerceIn(0f, 0.85f)),
+              radius = r,
+              center = center,
+            )
+          }
+          drawCircle(
+            color = BorderActive,
+            radius = r,
+            center = center,
+            style = Stroke(width = 1.6f),
+          )
+          val rad = (hue * PI / 180.0).toFloat()
+          val knobPos =
+            Offset(
+              x = center.x + cos(rad) * sat * r,
+              y = center.y + sin(rad) * sat * r,
+            )
+          drawCircle(color = previewColor, radius = 8f, center = knobPos)
+          drawCircle(
+            color = Color.White,
+            radius = 8f,
+            center = knobPos,
+            style = Stroke(width = 2.2f),
+          )
+        }
+      }
+
+      // Live Hex <-> RGB Readout & Brightness Slider
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Row(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(10.dp))
+              .background(SurfaceCard)
+              .border(1.dp, previewColor.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+              .padding(horizontal = 10.dp, vertical = 8.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Box(
+            modifier =
+              Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(previewColor)
+                .border(1.5.dp, Color.White.copy(alpha = 0.7f), CircleShape),
+          )
+          Column {
+            Text(
+              text = currentHex,
+              style = MaterialTheme.typography.titleSmall,
+              fontFamily = JetBrainsMonoFontFamily,
+              color = previewColor,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = "RGB(${rgb.first}, ${rgb.second}, ${rgb.third})",
+              style = MaterialTheme.typography.labelSmall,
+              fontFamily = JetBrainsMonoFontFamily,
+              color = NodeRgbCyan,
+            )
+          }
+        }
+
+        Text(
+          text = "Brightness ${(brightness * 100).toInt()}%",
+          style = MaterialTheme.typography.labelSmall,
+          color = TextSecondary,
+        )
+        Slider(
+          value = brightness,
+          onValueChange = { v ->
+            brightness = v
+            val nextHex = hsvToHex(hue, sat, v)
+            hexText = nextHex
+            onUpdateHex(nextHex)
+          },
+          valueRange = 0.05f..1f,
+          colors =
+            SliderDefaults.colors(
+              thumbColor = previewColor,
+              activeTrackColor = previewColor,
+              inactiveTrackColor = SurfaceElevated,
+            ),
+          modifier = Modifier.testTag("rgb_source_brightness_slider"),
+        )
+      }
+    }
+
+    // Direct Hex Input + Copy & Paste below the Circular Color Wheel
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      OutlinedTextField(
+        value = hexText,
+        onValueChange = { raw ->
+          hexText = raw.take(7)
+          if (isValidHexColor(raw)) {
+            onUpdateHex(normalizeHexColor(raw))
+          }
+        },
+        label = { Text("Hex") },
+        singleLine = true,
+        textStyle =
+          MaterialTheme.typography.bodyMedium.copy(
+            fontFamily = JetBrainsMonoFontFamily,
+            color = previewColor,
+          ),
+        colors =
+          OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = previewColor,
+            unfocusedBorderColor = BorderSubtle,
+            focusedContainerColor = AmoledBlack,
+            unfocusedContainerColor = AmoledBlack,
+          ),
+        modifier = Modifier.weight(1.1f).testTag("rgb_source_hex_input"),
+      )
+
+      Button(
+        onClick = {
+          clipboardManager.setText(AnnotatedString(currentHex))
+          pasteFeedback = "Copied $currentHex"
+        },
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = SurfaceElevated,
+            contentColor = NodeRgbCyan,
+          ),
+        modifier = Modifier.heightIn(min = 48.dp).testTag("rgb_source_copy_button"),
+      ) {
+        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy Hex", modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp))
+        Text("Copy", fontSize = 12.sp)
+      }
+
+      Button(
+        onClick = {
+          val clip = clipboardManager.getText()?.text.orEmpty()
+          val parsed = parseClipboardToHex(clip)
+          if (parsed != null) {
+            hexText = parsed
+            onUpdateHex(parsed)
+            pasteFeedback = "Pasted $parsed"
+          } else {
+            pasteFeedback = "Clipboard needs #RRGGBB or R,G,B"
+          }
+        },
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = SurfaceElevated,
+            contentColor = NodeHexOrange,
+          ),
+        modifier = Modifier.heightIn(min = 48.dp).testTag("rgb_source_paste_button"),
+      ) {
+        Icon(Icons.Rounded.ContentPaste, contentDescription = "Paste Color", modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp))
+        Text("Paste", fontSize = 12.sp)
+      }
+    }
+
+    pasteFeedback?.let { msg ->
+      Text(
+        text = msg,
+        style = MaterialTheme.typography.labelSmall,
+        color = if (msg.startsWith("Clipboard")) NodeBoolOrange else ActionConfirmGreen,
+      )
+    }
+  }
+}
+
+@Composable
+private fun HexEncoderConfigSection(
+  comp: CircuitComponent,
+  isRgbWired: Boolean,
+  onUpdateFallbackRgb: (Int, Int, Int) -> Unit,
+) {
+  val outHex =
+    (comp.runtime.outputs["out"] as? SignalValue.HexColorVal)?.let { normalizeHexColor(it.hex) }
+      ?: rgbToHex(comp.config.hexEncoderR, comp.config.hexEncoderG, comp.config.hexEncoderB)
+  val swatchColor = hexToComposeColor(outHex, NodeHexOrange)
+  var rText by remember(comp.id, comp.config.hexEncoderR) { mutableStateOf(comp.config.hexEncoderR.toString()) }
+  var gText by remember(comp.id, comp.config.hexEncoderG) { mutableStateOf(comp.config.hexEncoderG.toString()) }
+  var bText by remember(comp.id, comp.config.hexEncoderB) { mutableStateOf(comp.config.hexEncoderB.toString()) }
+
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(12.dp))
+          .background(SurfaceCard)
+          .border(1.dp, swatchColor.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+          .padding(horizontal = 12.dp, vertical = 10.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Box(
+          modifier =
+            Modifier
+              .size(26.dp)
+              .clip(CircleShape)
+              .background(swatchColor)
+              .border(1.5.dp, Color.White.copy(alpha = 0.6f), CircleShape),
+        )
+        Column {
+          Text("Encoded Hex Output", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+          Text(
+            text = outHex,
+            style = MaterialTheme.typography.titleMedium,
+            fontFamily = JetBrainsMonoFontFamily,
+            color = swatchColor,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+      Text(
+        text = if (isRgbWired) "RGB Wired" else "Fallback RGB",
+        style = MaterialTheme.typography.labelSmall,
+        color = if (isRgbWired) NodeRgbCyan else TextMuted,
+      )
+    }
+
+    if (!isRgbWired) {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+          value = rText,
+          onValueChange = { raw ->
+            rText = raw
+            raw.toIntOrNull()?.let { r ->
+              onUpdateFallbackRgb(r, comp.config.hexEncoderG, comp.config.hexEncoderB)
+            }
+          },
+          label = { Text("R (0-255)") },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = ErrorRed,
+            unfocusedBorderColor = BorderSubtle,
+            focusedContainerColor = AmoledBlack,
+            unfocusedContainerColor = AmoledBlack,
+          ),
+          modifier = Modifier.weight(1f).testTag("hex_encoder_r_input"),
+        )
+        OutlinedTextField(
+          value = gText,
+          onValueChange = { raw ->
+            gText = raw
+            raw.toIntOrNull()?.let { g ->
+              onUpdateFallbackRgb(comp.config.hexEncoderR, g, comp.config.hexEncoderB)
+            }
+          },
+          label = { Text("G (0-255)") },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = NodeNumberGreen,
+            unfocusedBorderColor = BorderSubtle,
+            focusedContainerColor = AmoledBlack,
+            unfocusedContainerColor = AmoledBlack,
+          ),
+          modifier = Modifier.weight(1f).testTag("hex_encoder_g_input"),
+        )
+        OutlinedTextField(
+          value = bText,
+          onValueChange = { raw ->
+            bText = raw
+            raw.toIntOrNull()?.let { b ->
+              onUpdateFallbackRgb(comp.config.hexEncoderR, comp.config.hexEncoderG, b)
+            }
+          },
+          label = { Text("B (0-255)") },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = NodeRgbCyan,
+            unfocusedBorderColor = BorderSubtle,
+            focusedContainerColor = AmoledBlack,
+            unfocusedContainerColor = AmoledBlack,
+          ),
+          modifier = Modifier.weight(1f).testTag("hex_encoder_b_input"),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun LampConfigSection(
+  comp: CircuitComponent,
+  isColorWired: Boolean,
+  onUpdateDefaultHex: (String) -> Unit,
+) {
+  val isOn = (comp.runtime.inputs["in"] as? SignalValue.BoolVal)?.value == true
+  val resolvedHex =
+    (comp.runtime.inputs["color"] as? SignalValue.HexColorVal)?.let { normalizeHexColor(it.hex) }
+      ?: normalizeHexColor(comp.config.lampDefaultHex)
+  val lampColor = resolveHexSignalColor(comp.runtime.inputs["color"]) ?: hexToComposeColor(resolvedHex, NodeHexOrange)
+  var hexText by remember(comp.id, comp.config.lampDefaultHex) { mutableStateOf(normalizeHexColor(comp.config.lampDefaultHex)) }
+  val presets = listOf("#FF9100", "#00E676", "#38BDF8", "#FF4D6D", "#A855F7", "#FFFFFF")
+
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(12.dp))
+          .background(SurfaceCard)
+          .border(1.dp, if (isOn) lampColor else BorderSubtle, RoundedCornerShape(12.dp))
+          .padding(horizontal = 12.dp, vertical = 10.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Box(
+          modifier =
+            Modifier
+              .size(24.dp)
+              .clip(CircleShape)
+              .background(if (isOn) lampColor else Color(0xFF1A202C))
+              .border(1.5.dp, lampColor, CircleShape),
+        )
+        Text(
+          text = if (isOn) "LAMP ON ($resolvedHex)" else "LAMP OFF ($resolvedHex)",
+          style = MaterialTheme.typography.titleSmall,
+          fontFamily = JetBrainsMonoFontFamily,
+          color = if (isOn) lampColor else TextSecondary,
+        )
+      }
+      Text(
+        text = if (isColorWired) "Hex Wired" else "Fallback",
+        style = MaterialTheme.typography.labelSmall,
+        color = if (isColorWired) NodeHexOrange else TextMuted,
+      )
+    }
+
+    if (!isColorWired) {
+      OutlinedTextField(
+        value = hexText,
+        onValueChange = { raw ->
+          hexText = raw.take(7)
+          if (isValidHexColor(raw)) {
+            onUpdateDefaultHex(normalizeHexColor(raw))
+          }
+        },
+        label = { Text("Default Lamp Hex (#RRGGBB)") },
+        singleLine = true,
+        textStyle =
+          MaterialTheme.typography.bodyMedium.copy(
+            fontFamily = JetBrainsMonoFontFamily,
+            color = lampColor,
+          ),
+        colors = OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = lampColor,
+          unfocusedBorderColor = BorderSubtle,
+          focusedContainerColor = AmoledBlack,
+          unfocusedContainerColor = AmoledBlack,
+        ),
+        modifier = Modifier.fillMaxWidth().testTag("lamp_default_hex_input"),
+      )
+
+      Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        presets.forEach { preset ->
+          val c = hexToComposeColor(preset, NodeHexOrange)
+          val selected = normalizeHexColor(comp.config.lampDefaultHex) == preset
+          Box(
+            modifier =
+              Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(c)
+                .border(
+                  width = if (selected) 2.5.dp else 1.dp,
+                  color = if (selected) AccentCyan else BorderActive,
+                  shape = CircleShape,
+                )
+                .clickable {
+                  hexText = preset
+                  onUpdateDefaultHex(preset)
+                }
+                .testTag("lamp_preset_${preset.removePrefix("#").lowercase()}"),
+          )
+        }
+      }
     }
   }
 }
@@ -2233,20 +2895,34 @@ private fun UniversalModeValueEditor(
   numberVal: Double,
   stringVal: String,
   boolVal: Boolean,
+  vecXVal: Double,
+  vecYVal: Double,
+  hexVal: String,
   undefinedHint: String,
   tagPrefix: String,
   onModeSelected: (ConstantMode) -> Unit,
   onNumberChanged: (Double) -> Unit,
   onStringChanged: (String) -> Unit,
   onBoolChanged: (Boolean) -> Unit,
+  onVecChanged: (Double, Double) -> Unit,
+  onHexChanged: (String) -> Unit,
 ) {
   var numText by remember(idKey, numberVal) {
     mutableStateOf(formatNumberClean(numberVal))
   }
+  var vxText by remember(idKey, vecXVal) {
+    mutableStateOf(formatNumberClean(vecXVal))
+  }
+  var vyText by remember(idKey, vecYVal) {
+    mutableStateOf(formatNumberClean(vecYVal))
+  }
+  var hexText by remember(idKey, hexVal) {
+    mutableStateOf(normalizeHexColor(hexVal))
+  }
 
   Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
     Row(
-      modifier = Modifier.fillMaxWidth(),
+      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
       horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       val modes =
@@ -2255,13 +2931,14 @@ private fun UniversalModeValueEditor(
           Triple(ConstantMode.NUMBER, "Number", NodeNumberGreen),
           Triple(ConstantMode.STRING, "String", NodeStringViolet),
           Triple(ConstantMode.BOOL, "Bool", NodeBoolOrange),
+          Triple(ConstantMode.VECTOR2, "Vector2", NodeVectorPurple),
+          Triple(ConstantMode.HEX_COLOR, "Hex", NodeHexOrange),
         )
       modes.forEach { (m, label, accent) ->
         val selected = mode == m
         Box(
           modifier =
             Modifier
-              .weight(1f)
               .heightIn(min = 38.dp)
               .clip(RoundedCornerShape(10.dp))
               .background(if (selected) accent.copy(alpha = 0.18f) else SurfaceCard)
@@ -2271,6 +2948,7 @@ private fun UniversalModeValueEditor(
                 shape = RoundedCornerShape(10.dp),
               )
               .clickable { onModeSelected(m) }
+              .padding(horizontal = 10.dp, vertical = 8.dp)
               .testTag("${tagPrefix}_mode_${m.name.lowercase()}"),
           contentAlignment = Alignment.Center,
         ) {
@@ -2420,6 +3098,130 @@ private fun UniversalModeValueEditor(
               ),
             modifier = Modifier.testTag("${tagPrefix}_bool_switch"),
           )
+        }
+      }
+
+      ConstantMode.VECTOR2 -> {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          OutlinedTextField(
+            value = vxText,
+            onValueChange = { raw ->
+              vxText = raw
+              raw.toDoubleOrNull()?.let { parsed -> onVecChanged(parsed, vecYVal) }
+            },
+            label = { Text("X") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            textStyle =
+              MaterialTheme.typography.bodyMedium.copy(
+                fontFamily = JetBrainsMonoFontFamily,
+                color = NodeVectorPurple,
+              ),
+            colors =
+              OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = NodeVectorPurple,
+                unfocusedBorderColor = BorderSubtle,
+                focusedContainerColor = AmoledBlack,
+                unfocusedContainerColor = AmoledBlack,
+              ),
+            modifier = Modifier.weight(1f).testTag("${tagPrefix}_vec_x_input"),
+          )
+          OutlinedTextField(
+            value = vyText,
+            onValueChange = { raw ->
+              vyText = raw
+              raw.toDoubleOrNull()?.let { parsed -> onVecChanged(vecXVal, parsed) }
+            },
+            label = { Text("Y") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            textStyle =
+              MaterialTheme.typography.bodyMedium.copy(
+                fontFamily = JetBrainsMonoFontFamily,
+                color = NodeVectorPurple,
+              ),
+            colors =
+              OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = NodeVectorPurple,
+                unfocusedBorderColor = BorderSubtle,
+                focusedContainerColor = AmoledBlack,
+                unfocusedContainerColor = AmoledBlack,
+              ),
+            modifier = Modifier.weight(1f).testTag("${tagPrefix}_vec_y_input"),
+          )
+        }
+      }
+
+      ConstantMode.HEX_COLOR -> {
+        val hexPreview = hexToComposeColor(hexVal, NodeHexOrange)
+        val hexPresets = listOf("#FF9100", "#00E676", "#38BDF8", "#FF4D6D", "#A855F7", "#FFFFFF")
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Box(
+              modifier =
+                Modifier
+                  .size(36.dp)
+                  .clip(CircleShape)
+                  .background(hexPreview)
+                  .border(1.5.dp, Color.White.copy(alpha = 0.7f), CircleShape),
+            )
+            OutlinedTextField(
+              value = hexText,
+              onValueChange = { raw ->
+                hexText = raw.take(7)
+                if (isValidHexColor(raw)) {
+                  onHexChanged(normalizeHexColor(raw))
+                }
+              },
+              label = { Text("Hex Color (#RRGGBB)") },
+              singleLine = true,
+              textStyle =
+                MaterialTheme.typography.bodyMedium.copy(
+                  fontFamily = JetBrainsMonoFontFamily,
+                  color = hexPreview,
+                ),
+              colors =
+                OutlinedTextFieldDefaults.colors(
+                  focusedBorderColor = hexPreview,
+                  unfocusedBorderColor = BorderSubtle,
+                  focusedContainerColor = AmoledBlack,
+                  unfocusedContainerColor = AmoledBlack,
+                ),
+              modifier = Modifier.weight(1f).testTag("${tagPrefix}_hex_input"),
+            )
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            hexPresets.forEach { preset ->
+              val pc = hexToComposeColor(preset, NodeHexOrange)
+              val sel = normalizeHexColor(hexVal) == preset
+              Box(
+                modifier =
+                  Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(pc)
+                    .border(
+                      width = if (sel) 2.5.dp else 1.dp,
+                      color = if (sel) AccentCyan else BorderActive,
+                      shape = CircleShape,
+                    )
+                    .clickable {
+                      hexText = preset
+                      onHexChanged(preset)
+                    },
+              )
+            }
+          }
         }
       }
     }

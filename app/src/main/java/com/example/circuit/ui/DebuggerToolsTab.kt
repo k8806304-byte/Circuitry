@@ -68,7 +68,10 @@ import com.example.circuit.model.SignalValue
 import com.example.circuit.model.Wire
 import com.example.circuit.model.formatNumberClean
 import com.example.circuit.model.formatShort
+import com.example.circuit.model.normalizeHexColor
+import com.example.circuit.model.parseHexToRgb
 import com.example.ui.theme.AccentCyan
+import com.example.ui.theme.AccentMemoryTeal
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.ActionRotateBlue
 import com.example.ui.theme.AmoledBlack
@@ -77,7 +80,9 @@ import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NodeBoolOrange
+import com.example.ui.theme.NodeHexOrange
 import com.example.ui.theme.NodeNumberGreen
+import com.example.ui.theme.NodeRgbCyan
 import com.example.ui.theme.NodeStringViolet
 import com.example.ui.theme.NodeVectorPurple
 import com.example.ui.theme.SurfaceCard
@@ -99,8 +104,14 @@ fun DebuggerPropertiesToolTab(
   onUpdateCounterDefault: (String, Double) -> Unit,
   onResetCounter: (String) -> Unit,
   onResetMemory: (String) -> Unit,
-  onUpdateMemoryDefaultConfig: (String, ConstantMode?, Double?, String?, Boolean?) -> Unit,
-  onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?) -> Unit,
+  onUpdateMemoryDefaultConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
+  onUpdateMemory8Address: (String, Int) -> Unit,
+  onClearMemory8Slot: (String, Int) -> Unit,
+  onResetAllMemory8Slots: (String) -> Unit,
+  onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
+  onUpdateRgbSourceHex: (String, String) -> Unit,
+  onUpdateHexEncoderRgb: (String, Int, Int, Int) -> Unit,
+  onUpdateLampDefaultHex: (String, String) -> Unit,
   onUpdateButtonToggleable: (String, Boolean) -> Unit,
   onUpdateScreenCustomText: (String, String) -> Unit,
   onUpdate8x8Config: (String, Long?, Boolean?, Int?) -> Unit,
@@ -182,8 +193,18 @@ fun DebuggerPropertiesToolTab(
             onUpdateCounterDefault = { onUpdateCounterDefault(comp.id, it) },
             onResetCounter = { onResetCounter(comp.id) },
             onResetMemory = { onResetMemory(comp.id) },
-            onUpdateMemoryDefaultConfig = { m, n, s, b -> onUpdateMemoryDefaultConfig(comp.id, m, n, s, b) },
-            onUpdateConstantConfig = { m, n, s, b -> onUpdateConstantConfig(comp.id, m, n, s, b) },
+            onUpdateMemoryDefaultConfig = { m, n, s, b, vx, vy, hx ->
+              onUpdateMemoryDefaultConfig(comp.id, m, n, s, b, vx, vy, hx)
+            },
+            onUpdateMemory8Address = { onUpdateMemory8Address(comp.id, it) },
+            onClearMemory8Slot = { onClearMemory8Slot(comp.id, it) },
+            onResetAllMemory8Slots = { onResetAllMemory8Slots(comp.id) },
+            onUpdateConstantConfig = { m, n, s, b, vx, vy, hx ->
+              onUpdateConstantConfig(comp.id, m, n, s, b, vx, vy, hx)
+            },
+            onUpdateRgbSourceHex = { onUpdateRgbSourceHex(comp.id, it) },
+            onUpdateHexEncoderRgb = { r, g, b -> onUpdateHexEncoderRgb(comp.id, r, g, b) },
+            onUpdateLampDefaultHex = { onUpdateLampDefaultHex(comp.id, it) },
             onUpdateButtonToggleable = { onUpdateButtonToggleable(comp.id, it) },
             onUpdateScreenCustomText = { onUpdateScreenCustomText(comp.id, it) },
             onUpdate8x8Config = { c, t, r -> onUpdate8x8Config(comp.id, c, t, r) },
@@ -218,8 +239,14 @@ private fun LiveComponentPropertyCard(
   onUpdateCounterDefault: (Double) -> Unit,
   onResetCounter: () -> Unit,
   onResetMemory: () -> Unit,
-  onUpdateMemoryDefaultConfig: (ConstantMode?, Double?, String?, Boolean?) -> Unit,
-  onUpdateConstantConfig: (ConstantMode?, Double?, String?, Boolean?) -> Unit,
+  onUpdateMemoryDefaultConfig: (ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
+  onUpdateMemory8Address: (Int) -> Unit,
+  onClearMemory8Slot: (Int) -> Unit,
+  onResetAllMemory8Slots: () -> Unit,
+  onUpdateConstantConfig: (ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
+  onUpdateRgbSourceHex: (String) -> Unit,
+  onUpdateHexEncoderRgb: (Int, Int, Int) -> Unit,
+  onUpdateLampDefaultHex: (String) -> Unit,
   onUpdateButtonToggleable: (Boolean) -> Unit,
   onUpdateScreenCustomText: (String) -> Unit,
   onUpdate8x8Config: (Long?, Boolean?, Int?) -> Unit,
@@ -357,6 +384,13 @@ private fun LiveComponentPropertyCard(
               accent = NodeBoolOrange,
               onClick = onResetMemory,
             )
+          } else if (comp.type == ComponentType.MEMORY_8BIT) {
+            SmallDebuggerPillButton(
+              label = "Reset All 8",
+              icon = Icons.Rounded.Refresh,
+              accent = NodeBoolOrange,
+              onClick = onResetAllMemory8Slots,
+            )
           } else if (comp.type == ComponentType.SCREEN_8X8) {
             SmallDebuggerPillButton(
               label = "Clear Pixels",
@@ -467,50 +501,201 @@ private fun LiveComponentPropertyCard(
             }
           }
 
-          ComponentType.CONSTANT -> {
+          ComponentType.LAMP -> {
+            DbgTextField(
+              label = if (isPortWired.contains("color")) "Default Hex (Color Wired)" else "Default Lamp Hex",
+              value = comp.config.lampDefaultHex,
+              enabled = !isPortWired.contains("color"),
+              onApply = { raw ->
+                if (raw.trim().removePrefix("#").length in listOf(3, 6)) {
+                  onUpdateLampDefaultHex(normalizeHexColor(raw, comp.config.lampDefaultHex))
+                }
+              },
+            )
+          }
+
+          ComponentType.RGB_SOURCE -> {
+            val rgb = parseHexToRgb(comp.config.rgbSourceHex) ?: Triple(56, 189, 248)
+            Text(
+              text = "Hex: ${normalizeHexColor(comp.config.rgbSourceHex)} -> RGB(${rgb.first}, ${rgb.second}, ${rgb.third})",
+              style = MaterialTheme.typography.labelSmall,
+              fontFamily = JetBrainsMonoFontFamily,
+              color = NodeRgbCyan,
+            )
+            DbgTextField(
+              label = "Wheel Hex (#RRGGBB)",
+              value = comp.config.rgbSourceHex,
+              onApply = { raw ->
+                if (raw.trim().removePrefix("#").length in listOf(3, 6)) {
+                  onUpdateRgbSourceHex(normalizeHexColor(raw, comp.config.rgbSourceHex))
+                }
+              },
+            )
+          }
+
+          ComponentType.HEX_ENCODER -> {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              DbgNumberField(
+                label = if (isPortWired.contains("in")) "R (Wired)" else "Const R",
+                value = comp.config.hexEncoderR.toDouble(),
+                enabled = !isPortWired.contains("in"),
+                onApply = { r -> onUpdateHexEncoderRgb(r.toInt(), comp.config.hexEncoderG, comp.config.hexEncoderB) },
+                modifier = Modifier.weight(1f),
+              )
+              DbgNumberField(
+                label = if (isPortWired.contains("in")) "G (Wired)" else "Const G",
+                value = comp.config.hexEncoderG.toDouble(),
+                enabled = !isPortWired.contains("in"),
+                onApply = { g -> onUpdateHexEncoderRgb(comp.config.hexEncoderR, g.toInt(), comp.config.hexEncoderB) },
+                modifier = Modifier.weight(1f),
+              )
+              DbgNumberField(
+                label = if (isPortWired.contains("in")) "B (Wired)" else "Const B",
+                value = comp.config.hexEncoderB.toDouble(),
+                enabled = !isPortWired.contains("in"),
+                onApply = { b -> onUpdateHexEncoderRgb(comp.config.hexEncoderR, comp.config.hexEncoderG, b.toInt()) },
+                modifier = Modifier.weight(1f),
+              )
+            }
+          }
+
+          ComponentType.CONSTANT -> {
+            Row(
+              modifier = Modifier.horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
               ConstantMode.entries.forEach { mode ->
                 SmallChoiceChip(
                   label = mode.displayName,
                   selected = comp.config.constantMode == mode,
                   accent = AccentCyan,
-                  onClick = { onUpdateConstantConfig(mode, null, null, null) },
+                  onClick = { onUpdateConstantConfig(mode, null, null, null, null, null, null) },
                 )
               }
             }
             when (comp.config.constantMode) {
               ConstantMode.NUMBER ->
-                DbgNumberField("Number Output", comp.config.constantNumber, { onUpdateConstantConfig(null, it, null, null) })
+                DbgNumberField("Number Output", comp.config.constantNumber, {
+                  onUpdateConstantConfig(null, it, null, null, null, null, null)
+                })
               ConstantMode.STRING ->
-                DbgTextField("String Output", comp.config.constantString, { onUpdateConstantConfig(null, null, it, null) })
+                DbgTextField("String Output", comp.config.constantString, {
+                  onUpdateConstantConfig(null, null, it, null, null, null, null)
+                })
               ConstantMode.BOOL ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                   SmallChoiceChip("TRUE", comp.config.constantBool, NodeBoolOrange) {
-                    onUpdateConstantConfig(null, null, null, true)
+                    onUpdateConstantConfig(null, null, null, true, null, null, null)
                   }
                   SmallChoiceChip("FALSE", !comp.config.constantBool, NodeBoolOrange) {
-                    onUpdateConstantConfig(null, null, null, false)
+                    onUpdateConstantConfig(null, null, null, false, null, null, null)
                   }
                 }
+              ConstantMode.VECTOR2 ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  DbgNumberField("Vec X", comp.config.constantVecX, {
+                    onUpdateConstantConfig(null, null, null, null, it, null, null)
+                  }, modifier = Modifier.weight(1f))
+                  DbgNumberField("Vec Y", comp.config.constantVecY, {
+                    onUpdateConstantConfig(null, null, null, null, null, it, null)
+                  }, modifier = Modifier.weight(1f))
+                }
+              ConstantMode.HEX_COLOR ->
+                DbgTextField("Hex Output", comp.config.constantHexColor, { raw ->
+                  if (raw.trim().removePrefix("#").length in listOf(3, 6)) {
+                    onUpdateConstantConfig(null, null, null, null, null, null, normalizeHexColor(raw, comp.config.constantHexColor))
+                  }
+                })
               ConstantMode.UNDEFINED -> Unit
             }
           }
 
           ComponentType.MEMORY_1BIT -> {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+              modifier = Modifier.horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
               ConstantMode.entries.forEach { mode ->
                 SmallChoiceChip(
                   label = "Def:${mode.displayName}",
                   selected = comp.config.memoryDefaultMode == mode,
                   accent = AccentCyan,
-                  onClick = { onUpdateMemoryDefaultConfig(mode, null, null, null) },
+                  onClick = { onUpdateMemoryDefaultConfig(mode, null, null, null, null, null, null) },
                 )
               }
             }
-            if (comp.config.memoryDefaultMode == ConstantMode.NUMBER) {
-              DbgNumberField("Default Number", comp.config.memoryDefaultNumber, { onUpdateMemoryDefaultConfig(null, it, null, null) })
-            } else if (comp.config.memoryDefaultMode == ConstantMode.STRING) {
-              DbgTextField("Default String", comp.config.memoryDefaultString, { onUpdateMemoryDefaultConfig(null, null, it, null) })
+            when (comp.config.memoryDefaultMode) {
+              ConstantMode.NUMBER ->
+                DbgNumberField("Default Number", comp.config.memoryDefaultNumber, {
+                  onUpdateMemoryDefaultConfig(null, it, null, null, null, null, null)
+                })
+              ConstantMode.STRING ->
+                DbgTextField("Default String", comp.config.memoryDefaultString, {
+                  onUpdateMemoryDefaultConfig(null, null, it, null, null, null, null)
+                })
+              ConstantMode.BOOL ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  SmallChoiceChip("TRUE", comp.config.memoryDefaultBool, NodeBoolOrange) {
+                    onUpdateMemoryDefaultConfig(null, null, null, true, null, null, null)
+                  }
+                  SmallChoiceChip("FALSE", !comp.config.memoryDefaultBool, NodeBoolOrange) {
+                    onUpdateMemoryDefaultConfig(null, null, null, false, null, null, null)
+                  }
+                }
+              ConstantMode.VECTOR2 ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  DbgNumberField("Default X", comp.config.memoryDefaultVecX, {
+                    onUpdateMemoryDefaultConfig(null, null, null, null, it, null, null)
+                  }, modifier = Modifier.weight(1f))
+                  DbgNumberField("Default Y", comp.config.memoryDefaultVecY, {
+                    onUpdateMemoryDefaultConfig(null, null, null, null, null, it, null)
+                  }, modifier = Modifier.weight(1f))
+                }
+              ConstantMode.HEX_COLOR ->
+                DbgTextField("Default Hex", comp.config.memoryDefaultHexColor, { raw ->
+                  if (raw.trim().removePrefix("#").length in listOf(3, 6)) {
+                    onUpdateMemoryDefaultConfig(null, null, null, null, null, null, normalizeHexColor(raw, comp.config.memoryDefaultHexColor))
+                  }
+                })
+              ConstantMode.UNDEFINED -> Unit
+            }
+          }
+
+          ComponentType.MEMORY_8BIT -> {
+            Row(
+              modifier = Modifier.horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+              (1..8).forEach { slot ->
+                val active = comp.config.memory8Address == slot
+                val hasData = comp.runtime.memory8Slots.containsKey(slot)
+                SmallChoiceChip(
+                  label = if (hasData) "#$slot*" else "#$slot",
+                  selected = active,
+                  accent = AccentMemoryTeal,
+                  onClick = { onUpdateMemory8Address(slot) },
+                )
+              }
+            }
+            val activeSlot = comp.config.memory8Address.coerceIn(1, 8)
+            val slotVal = comp.runtime.memory8Slots[activeSlot] ?: SignalValue.Unconnected
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "Slot #$activeSlot = ${slotVal.formatShort()}",
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = JetBrainsMonoFontFamily,
+                color = AccentMemoryTeal,
+              )
+              SmallDebuggerPillButton(
+                label = "Clear #$activeSlot",
+                icon = Icons.Rounded.Delete,
+                accent = NodeHexOrange,
+                onClick = { onClearMemory8Slot(activeSlot) },
+              )
             }
           }
 

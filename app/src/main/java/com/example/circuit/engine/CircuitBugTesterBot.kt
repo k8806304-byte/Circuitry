@@ -16,6 +16,12 @@ import com.example.circuit.model.SignalValue
 import com.example.circuit.model.Wire
 import com.example.circuit.model.formatNumberClean
 import com.example.circuit.model.formatShort
+import com.example.circuit.model.hexToHsv
+import com.example.circuit.model.hsvToHex
+import com.example.circuit.model.normalizeHexColor
+import com.example.circuit.model.parseClipboardToHex
+import com.example.circuit.model.parseHexToRgb
+import com.example.circuit.model.rgbToHex
 import java.io.File
 import java.nio.file.Files
 import kotlin.math.abs
@@ -30,6 +36,7 @@ enum class DebuggerCategory(val label: String, val accentHex: Long) {
   CONTROL("Control", 0xFFFFAB40L),
   STRING("String", 0xFFC084FCL),
   MEMORY("Memory", 0xFF22D3EEL),
+  COLOR("Color", 0xFFFF5E14L),
   VECTOR2("Vector2", 0xFFA855F7L),
   SENSORS("Sensors", 0xFF4ADE80L),
   SUBSYSTEMS("Subsystems & Tools", 0xFF4ADE80L),
@@ -43,6 +50,7 @@ fun ComponentCategory.toDebuggerCategory(): DebuggerCategory =
     ComponentCategory.CONTROL -> DebuggerCategory.CONTROL
     ComponentCategory.STRING -> DebuggerCategory.STRING
     ComponentCategory.MEMORY -> DebuggerCategory.MEMORY
+    ComponentCategory.COLOR -> DebuggerCategory.COLOR
     ComponentCategory.VECTOR2 -> DebuggerCategory.VECTOR2
     ComponentCategory.SENSORS -> DebuggerCategory.SENSORS
   }
@@ -83,7 +91,7 @@ data class BugTestProgress(
   val passedSoFar: Int,
   val failedSoFar: Int,
   val combosTestedSoFar: Int = 0,
-  val totalConnectionCombos: Int = ComponentType.entries.size * 10,
+  val totalConnectionCombos: Int = CircuitBugTesterBot.totalConnectionCombinations(),
 ) {
   val fraction: Float
     get() = if (totalTests <= 0) 0f else (completedTests.toFloat() / totalTests.toFloat()).coerceIn(0f, 1f)
@@ -142,6 +150,12 @@ data class BugTestReport(
 object CircuitBugTesterBot {
 
   const val COMBOS_PER_COMPONENT = 10
+  const val CROSS_MULTIPLIER = 4
+
+  fun totalCrossCombosPerComponent(): Int = ComponentType.entries.size * CROSS_MULTIPLIER
+
+  fun totalConnectionCombinations(): Int =
+    ComponentType.entries.size * (COMBOS_PER_COMPONENT + totalCrossCombosPerComponent())
 
   fun expectedTotalSuites(hasBoard: Boolean): Int =
     5 + ComponentType.entries.size + 4 + if (hasBoard) 1 else 0
@@ -157,7 +171,7 @@ object CircuitBugTesterBot {
     val entries = mutableListOf<BugTestEntry>()
     var totalTicks = 0
     var totalCombosTested = 0
-    val expectedCombos = ComponentType.entries.size * COMBOS_PER_COMPONENT
+    val expectedCombos = totalConnectionCombinations()
     val hasBoard = boardComponents.isNotEmpty()
     val totalTests = expectedTotalSuites(hasBoard)
 
@@ -217,8 +231,8 @@ object CircuitBugTesterBot {
     emitProgress(
       DebuggerCategory.BACKEND,
       "Backend: Codec",
-      "V1.0 - V1.75 JSON Compatibility",
-      "Testing 4-decimal precision, Mux 4:1/6:1, Vector2 Distance/Normalize/Magnitude & Touchscreen variants",
+      "V1.0 - V1.8 JSON Compatibility",
+      "Testing Color RGB/Hex, 8-Bit Memory slots, Lamp, Constant Vec2/Hex & legacy load",
     )
     run {
       val tStart = System.currentTimeMillis()
@@ -229,10 +243,10 @@ object CircuitBugTesterBot {
           id = "backend_codec_compat",
           category = DebuggerCategory.BACKEND,
           phase = "Backend: Codec",
-          title = "Save/Load Codec V1.0–V1.75 & Error Handling",
+          title = "Save/Load Codec V1.0–V1.8 & Error Handling",
           passed = allOk,
           summary =
-            if (allOk) "Verified V1.75 4-decimal Vector2/Touchscreen, Distance/Normalize/Magnitude, Mux 4:1/6:1, 64x screen, V1.0 legacy load, and corrupt JSON defense."
+            if (allOk) "Verified V1.8 Color RGB/Hex, 8-Bit Memory, Lamp, Constant Vec2/Hex, 4-decimal Vector2, 64x screen, V1.0 legacy load, and corrupt JSON defense."
             else "${traces.count { !it.passed }} codec check(s) failed.",
           durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
           traces = traces,
@@ -324,7 +338,8 @@ object CircuitBugTesterBot {
       )
     }
 
-    // 2. ALL COMPONENTS BY CATEGORY (Core + Reaction + Adaptability + 10 Mixed Proper/Improper Connections)
+    // 2. ALL COMPONENTS BY CATEGORY (Core + Reaction + Adaptability + 10 Base Combos + 1×N×4 Cross-Component Matrix)
+    val crossPerComp = totalCrossCombosPerComponent()
     for (type in ComponentType.entries) {
       val dbgCategory = type.category.toDebuggerCategory()
       val phase = "Component: ${type.category.displayName}"
@@ -332,7 +347,7 @@ object CircuitBugTesterBot {
         dbgCategory,
         phase,
         type.displayName,
-        "Running Core checks + 10 Proper/Improper connections",
+        "Running Core + 10 Base + $crossPerComp Cross-Component Proper/Improper checks",
       )
       val tStart = System.currentTimeMillis()
       val (coreTraces, ticksUsed) = playtestSingleComponent(type)
@@ -341,7 +356,7 @@ object CircuitBugTesterBot {
       val (comboTraces, comboTicks) =
         playtestTenConnectionCombinations(type) { doneInComp ->
           totalCombosTested++
-          if (doneInComp % 3 == 0 || doneInComp == COMBOS_PER_COMPONENT) {
+          if (doneInComp % 5 == 0 || doneInComp == COMBOS_PER_COMPONENT) {
             onProgress(
               BugTestProgress(
                 completedTests = entries.size,
@@ -349,7 +364,7 @@ object CircuitBugTesterBot {
                 currentCategory = dbgCategory,
                 currentPhase = phase,
                 currentTarget = type.displayName,
-                currentTaskDetail = "10-Combo Scan: $doneInComp/$COMBOS_PER_COMPONENT (Proper + Improper)",
+                currentTaskDetail = "Base Combos: $doneInComp/$COMBOS_PER_COMPONENT • Cross-Matrix: 0/$crossPerComp",
                 ticksSimulated = totalTicks + doneInComp,
                 passedSoFar = entries.count { it.passed },
                 failedSoFar = entries.count { !it.passed },
@@ -358,19 +373,46 @@ object CircuitBugTesterBot {
               ),
             )
             yield()
-            if (stepDelayMs > 0L) delay((stepDelayMs / 2).coerceAtLeast(4L))
+            if (stepDelayMs > 0L) delay((stepDelayMs / 4).coerceAtLeast(2L))
           }
         }
       totalTicks += comboTicks
-      val traces = coreTraces + comboTraces
+
+      val (crossTraces, crossTicks, crossProperCount, crossImproperCount) =
+        playtestCrossComponentCombinations(type) { doneCross, peerLabel ->
+          totalCombosTested++
+          if (doneCross % 38 == 0 || doneCross == crossPerComp) {
+            onProgress(
+              BugTestProgress(
+                completedTests = entries.size,
+                totalTests = totalTests,
+                currentCategory = dbgCategory,
+                currentPhase = phase,
+                currentTarget = type.displayName,
+                currentTaskDetail = "Cross-Matrix: $doneCross/$crossPerComp ($peerLabel)",
+                ticksSimulated = totalTicks + doneCross,
+                passedSoFar = entries.count { it.passed },
+                failedSoFar = entries.count { !it.passed },
+                combosTestedSoFar = totalCombosTested,
+                totalConnectionCombos = expectedCombos,
+              ),
+            )
+            yield()
+            if (stepDelayMs > 0L) delay(2L)
+          }
+        }
+      totalTicks += crossTicks
+
+      val traces = coreTraces + comboTraces + crossTraces
       val allOk = traces.all { it.passed }
-      val properCount = comboTraces.count { it.taskAspect == "Proper" }
-      val improperCount = comboTraces.count { it.taskAspect == "Improper" }
+      val properCount = comboTraces.count { it.taskAspect == "Proper" } + crossProperCount
+      val improperCount = comboTraces.count { it.taskAspect == "Improper" } + crossImproperCount
+      val totalCompCombos = COMBOS_PER_COMPONENT + crossPerComp
       val summary =
         if (allOk) {
-          "Passed ${coreTraces.size} core + ${comboTraces.size} connection combos ($properCount Proper / $improperCount Improper) across ${ticksUsed + comboTicks} ticks."
+          "Passed ${coreTraces.size} core + $totalCompCombos connection combos ($properCount Proper / $improperCount Improper across ${ComponentType.entries.size} peers) in ${ticksUsed + comboTicks + crossTicks} ticks."
         } else {
-          "${traces.count { !it.passed }} of ${traces.size} check(s) failed!"
+          "${traces.count { !it.passed }} of ${traces.size} trace(s) failed!"
         }
       entries.add(
         BugTestEntry(
@@ -383,7 +425,7 @@ object CircuitBugTesterBot {
           summary = summary,
           durationMs = (System.currentTimeMillis() - tStart).coerceAtLeast(1L),
           traces = traces,
-          tags = (coreTraces.map { it.taskAspect } + listOf("Proper", "Improper")).distinct(),
+          tags = (coreTraces.map { it.taskAspect } + listOf("Proper", "Improper", "CrossMatrix")).distinct(),
         ),
       )
     }
@@ -784,12 +826,27 @@ object CircuitBugTesterBot {
     }
 
     val glossary = ManualRepository.shortenedIoGlossary
-    val requiredTokens = listOf("Str", "Num", "A / B", "Bool", "Uni", "Srcstr", "Ind", "Vec2")
+    val requiredTokens = listOf("Str", "Num", "A / B", "Bool", "Uni", "Srcstr", "Ind", "Vec2", "RGB", "Hex")
     val missingTokens = requiredTokens.filter { tok -> glossary.none { it.symbol == tok && it.meaning.isNotBlank() } }
     val categoriesActiveOk =
       ComponentCategory.entries.all { cat ->
         !cat.isUpcoming && ComponentType.entries.any { it.category == cat }
       }
+
+    // V1.8 Color helper & HSV/RGB translation audit
+    val rgbTuple = parseHexToRgb("#38BDF8")
+    val hexBack = rgbTuple?.let { rgbToHex(it.first, it.second, it.third) }
+    val hsvTri = hexToHsv("#FF9100")
+    val hexFromHsv = hsvToHex(hsvTri.first, hsvTri.second, hsvTri.third)
+    val clipHex = parseClipboardToHex("RGB(56, 189, 248)")
+    val clipHexShort = parseClipboardToHex("#3bf")
+    val colorEngineOk =
+      rgbTuple == Triple(56, 189, 248) &&
+        hexBack == "#38BDF8" &&
+        hexFromHsv == "#FF9100" &&
+        normalizeHexColor("22d3ee") == "#22D3EE" &&
+        clipHex == "#38BDF8" &&
+        clipHexShort == "#33BBFF"
 
     return listOf(
       BugTestTickTrace(
@@ -797,7 +854,7 @@ object CircuitBugTesterBot {
         tickMs = 0L,
         inputsSnapshot = "count=${ComponentType.entries.size}, categories=${ComponentCategory.entries.size}",
         outputsSnapshot = "invalidPorts=$invalidPorts, dupNames=$duplicateNames",
-        internalState = "VEC2/SENS active=$categoriesActiveOk, MUX=${ComponentType.entries.contains(ComponentType.MUX)}",
+        internalState = "COLOR/VEC2/SENS active=$categoriesActiveOk, 8MEM=${ComponentType.entries.contains(ComponentType.MEMORY_8BIT)}",
         expected = "0 invalid ports, 0 duplicate names, all categories active",
         actual = if (invalidPorts.isEmpty() && duplicateNames.isEmpty() && categoriesActiveOk) "All valid" else "Errors found",
         passed = invalidPorts.isEmpty() && duplicateNames.isEmpty() && categoriesActiveOk,
@@ -817,6 +874,17 @@ object CircuitBugTesterBot {
             "Missing manuals=$missingManuals tokens=$missingTokens"
           },
         passed = missingManuals.isEmpty() && missingTokens.isEmpty(),
+        taskAspect = "Backend",
+      ),
+      BugTestTickTrace(
+        stepLabel = "V1.8 Color Engine (RGB <-> Hex, HSV Wheel, Clipboard Parser)",
+        tickMs = 0L,
+        inputsSnapshot = "#38BDF8, HSV(#FF9100), clip=\"RGB(56, 189, 248)\", clip=\"#3bf\"",
+        outputsSnapshot = "hexBack=$hexBack, hsvBack=$hexFromHsv, clipHex=$clipHex",
+        internalState = "rgbTuple=$rgbTuple, clipShort=$clipHexShort",
+        expected = "All Hex/RGB/HSV/Clipboard conversions exact",
+        actual = if (colorEngineOk) "Exact match" else "Color conversion mismatch",
+        passed = colorEngineOk,
         taskAspect = "Backend",
       ),
     )
@@ -904,6 +972,14 @@ object CircuitBugTesterBot {
             "val=${formatNumberClean(target.runtime.counterValue)}, step=${formatNumberClean(target.config.counterStep)}, def=${formatNumberClean(target.config.counterDefault)}"
           ComponentType.MEMORY_1BIT ->
             "saved=${target.runtime.savedMemoryValue.formatShort()}, released=${target.runtime.releasedMemoryValue.formatShort()}, def=${target.config.memoryDefaultSignal().formatShort()}"
+          ComponentType.MEMORY_8BIT ->
+            "addr=${target.config.memory8Address}, slots=${target.runtime.memory8Slots.size}"
+          ComponentType.RGB_SOURCE ->
+            "hex=${target.config.rgbSourceHex}"
+          ComponentType.HEX_ENCODER ->
+            "fallbackRgb=(${target.config.hexEncoderR},${target.config.hexEncoderG},${target.config.hexEncoderB})"
+          ComponentType.LAMP ->
+            "in=${(target.runtime.inputs["in"] ?: SignalValue.Unconnected).formatShort()}, lampDef=${target.config.lampDefaultHex}"
           ComponentType.SCREEN_8X8 ->
             "res=${target.config.screen8x8Resolution}x, trail=${target.config.screen8x8KeepTrail}, lit=${target.runtime.litPixels.size}"
           ComponentType.SIGNAL_EDGE ->
@@ -942,6 +1018,14 @@ object CircuitBugTesterBot {
       ComponentType.SCREEN -> {
         val strSrc = strConst("src", "OK")
         val numSrc = numConst("num", 98.6)
+        val hexSrc =
+          CircuitComponent(
+            id = "hsrc",
+            type = ComponentType.CONSTANT,
+            gridX = 0,
+            gridY = 2,
+            config = ComponentConfig(constantMode = ConstantMode.HEX_COLOR, constantHexColor = "#22D3EE"),
+          )
         val scr = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(customDisplayText = "IDLE"))
         runSim("Unwired custom placeholder text", 100L, listOf(scr), emptyList(), "dut", "custom=\"IDLE\"", "Core") {
           (it.config.customDisplayText == "IDLE" && it.runtime.inputs["in"] == SignalValue.Unconnected) to
@@ -955,11 +1039,25 @@ object CircuitBugTesterBot {
           val sig = it.runtime.inputs["in"]
           (sig == SignalValue.NumberVal(98.6)) to "In=${(sig ?: SignalValue.Unconnected).formatShort()}"
         }
+        runSim("Hex Color only leaves In=Unconnected & sets Hex=#22D3EE", 400L, listOf(hexSrc, scr), listOf(Wire("w3", "hsrc", "out", "dut", "color")), "dut", "In=--, Color=#22D3EE", "Flexibility") {
+          val sigIn = it.runtime.inputs["in"]
+          val sigCol = it.runtime.inputs["color"]
+          (sigIn == SignalValue.Unconnected && sigCol == SignalValue.HexColorVal("#22D3EE")) to
+            "In=${(sigIn ?: SignalValue.Unconnected).formatShort()}, Color=${(sigCol ?: SignalValue.Unconnected).formatShort()}"
+        }
       }
 
       ComponentType.SCREEN_8X8 -> {
         val cx = numConst("cx", 2.0)
         val cy = numConst("cy", 5.0)
+        val hexSrc =
+          CircuitComponent(
+            id = "hsrc",
+            type = ComponentType.CONSTANT,
+            gridX = 0,
+            gridY = 4,
+            config = ComponentConfig(constantMode = ConstantMode.HEX_COLOR, constantHexColor = "#00E676"),
+          )
         val px = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
         val wires = listOf(Wire("w1", "cx", "out", "dut", "x"), Wire("w2", "cy", "out", "dut", "y"))
         val s1 = runSim("Plot (2, 5) at 8x", 100L, listOf(cx, cy, px), wires, "dut", "(2,5) lit", "Core") {
@@ -985,8 +1083,45 @@ object CircuitBugTesterBot {
             else -> it
           }
         }
-        runSim("React to keepTrail=false (single pixel mode)", 300L, singleMode, wires, "dut", "only {(1,1)} lit", "Reaction") {
+        val s3 = runSim("React to keepTrail=false (single pixel mode)", 300L, singleMode, wires, "dut", "only {(1,1)} lit", "Reaction") {
           (it.runtime.litPixels == setOf(1 to 1)) to "lit=${it.runtime.litPixels}"
+        }
+        val colorWires = wires + Wire("wc", "hsrc", "out", "dut", "color")
+        runSim("Hex pixel color override (#00E676)", 400L, s3 + hexSrc, colorWires, "dut", "Color=#00E676, (1,1) lit", "Flexibility") {
+          val cSig = it.runtime.inputs["color"]
+          (cSig == SignalValue.HexColorVal("#00E676") && it.runtime.litPixels.contains(1 to 1)) to
+            "Color=${(cSig ?: SignalValue.Unconnected).formatShort()}, lit=${it.runtime.litPixels}"
+        }
+      }
+
+      ComponentType.LAMP -> {
+        val boolSrc = boolConst("b", false)
+        val hexSrc =
+          CircuitComponent(
+            id = "hsrc",
+            type = ComponentType.CONSTANT,
+            gridX = 0,
+            gridY = 2,
+            config = ComponentConfig(constantMode = ConstantMode.HEX_COLOR, constantHexColor = "#22D3EE"),
+          )
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(lampDefaultHex = "#FF9100"))
+        runSim("Unwired Lamp stays OFF with fallback #FF9100", 100L, listOf(dut), emptyList(), "dut", "In=--, Color=--, Def=#FF9100", "Core") {
+          val inSig = it.runtime.inputs["in"]
+          (inSig == SignalValue.Unconnected && it.config.lampDefaultHex == "#FF9100") to
+            "In=${(inSig ?: SignalValue.Unconnected).formatShort()}, Def=${it.config.lampDefaultHex}"
+        }
+        val bOn = boolSrc.copy(config = boolSrc.config.copy(constantBool = true))
+        runSim("Bool=TRUE activates Lamp with fallback color", 200L, listOf(bOn, dut), listOf(Wire("wb", "b", "out", "dut", "in")), "dut", "In=TRUE", "Reaction") {
+          (it.runtime.inputs["in"] == SignalValue.BoolVal(true)) to "In=${it.runtime.inputs["in"]?.formatShort()}"
+        }
+        runSim("Bool=TRUE + Hex=#22D3EE drives colored Lamp", 300L, listOf(bOn, hexSrc, dut), listOf(Wire("wb", "b", "out", "dut", "in"), Wire("wc", "hsrc", "out", "dut", "color")), "dut", "In=TRUE, Color=#22D3EE", "Adaptability") {
+          (it.runtime.inputs["in"] == SignalValue.BoolVal(true) && it.runtime.inputs["color"] == SignalValue.HexColorVal("#22D3EE")) to
+            "In=${it.runtime.inputs["in"]?.formatShort()}, Color=${it.runtime.inputs["color"]?.formatShort()}"
+        }
+        val bOff = boolSrc.copy(config = boolSrc.config.copy(constantBool = false))
+        runSim("Bool=FALSE extinguishes Lamp while preserving Hex", 400L, listOf(bOff, hexSrc, dut), listOf(Wire("wb", "b", "out", "dut", "in"), Wire("wc", "hsrc", "out", "dut", "color")), "dut", "In=FALSE, Color=#22D3EE", "Reaction") {
+          (it.runtime.inputs["in"] == SignalValue.BoolVal(false) && it.runtime.inputs["color"] == SignalValue.HexColorVal("#22D3EE")) to
+            "In=${it.runtime.inputs["in"]?.formatShort()}, Color=${it.runtime.inputs["color"]?.formatShort()}"
         }
       }
 
@@ -1451,6 +1586,14 @@ object CircuitBugTesterBot {
         runSim("Mode=BOOL(TRUE)", 400L, listOf(cBool), emptyList(), "dut", "Out=TRUE", "Adaptability") {
           (it.runtime.outputs["out"] == SignalValue.BoolVal(true)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
+        val cVec = cUndef.copy(config = ComponentConfig(constantMode = ConstantMode.VECTOR2, constantVecX = 2.5, constantVecY = -3.25))
+        runSim("Mode=VECTOR2(2.5, -3.25)", 500L, listOf(cVec), emptyList(), "dut", "Out=(2.5, -3.25)", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.Vector2Val(2.5, -3.25)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val cHex = cUndef.copy(config = ComponentConfig(constantMode = ConstantMode.HEX_COLOR, constantHexColor = "#22d3ee"))
+        runSim("Mode=HEX_COLOR(#22D3EE)", 600L, listOf(cHex), emptyList(), "dut", "Out=#22D3EE", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.HexColorVal("#22D3EE")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
       }
 
       ComponentType.STRING_CONCAT -> {
@@ -1619,6 +1762,84 @@ object CircuitBugTesterBot {
         val relOff = s2.map { if (it.id == "rel") it.copy(config = it.config.copy(constantBool = false)) else it }
         runSim("Rel=FALSE stays latched!", 300L, relOff, wires, "dut", "Out=\"PIN42\" (sticky)", "Adaptability") {
           (it.runtime.outputs["out"] == SignalValue.StringVal("PIN42")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+      }
+
+      ComponentType.MEMORY_8BIT -> {
+        val addr = numConst("addr", 1.0)
+        val clr = boolConst("clr", false)
+        val setVal = strConst("setv", "SLOT_1")
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
+        val wires =
+          listOf(
+            Wire("w1", "addr", "out", "dut", "addr"),
+            Wire("w2", "clr", "out", "dut", "clr"),
+            Wire("w3", "setv", "out", "dut", "set"),
+          )
+        val s1 = runSim("Addr=1 Set=\"SLOT_1\" stores & outputs", 100L, listOf(addr, clr, setVal, dut), wires, "dut", "Out=\"SLOT_1\"", "Core") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("SLOT_1") && it.runtime.memory8Slots[1] == SignalValue.StringVal("SLOT_1")) to
+            "Out=${it.runtime.outputs["out"]?.formatShort()}, slots=${it.runtime.memory8Slots.keys}"
+        }
+        val switchTo3 =
+          s1.filterNot { it.id == "setv" }.map { c ->
+            if (c.id == "addr") c.copy(config = c.config.copy(constantNumber = 3.0)) else c
+          } + numConst("setv", 333.0)
+        val s2 = runSim("Addr=3 Set=333 leaves Slot 1 intact", 200L, switchTo3, wires, "dut", "Out=333, slots={1,3}", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.NumberVal(333.0) &&
+            it.runtime.memory8Slots[1] == SignalValue.StringVal("SLOT_1") &&
+            it.runtime.memory8Slots[3] == SignalValue.NumberVal(333.0)) to
+            "Out=${it.runtime.outputs["out"]?.formatShort()}, slots=${it.runtime.memory8Slots}"
+        }
+        val readSlot1 =
+          s2.map { c ->
+            if (c.id == "addr") c.copy(config = c.config.copy(constantNumber = 1.0)) else c
+          }
+        val s3 = runSim("Addr=1 recalls \"SLOT_1\" permanently", 300L, readSlot1, wires.filterNot { it.id == "w3" }, "dut", "Out=\"SLOT_1\"", "Reaction") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("SLOT_1")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val clrSlot1 = s3.map { if (it.id == "clr") it.copy(config = it.config.copy(constantBool = true)) else it }
+        val s4 = runSim("Clr=TRUE clears ONLY Addr=1", 400L, clrSlot1, wires.filterNot { it.id == "w3" }, "dut", "Out=--, slot 3 intact", "Reaction") {
+          (it.runtime.outputs["out"] == SignalValue.Unconnected &&
+            !it.runtime.memory8Slots.containsKey(1) &&
+            it.runtime.memory8Slots[3] == SignalValue.NumberVal(333.0)) to
+            "Out=${it.runtime.outputs["out"]?.formatShort()}, slots=${it.runtime.memory8Slots}"
+        }
+        val verifySlot3 =
+          s4.map {
+            when (it.id) {
+              "addr" -> it.copy(config = it.config.copy(constantNumber = 3.0))
+              "clr" -> it.copy(config = it.config.copy(constantBool = false))
+              else -> it
+            }
+          }
+        runSim("Addr=3 still retains 333 after Slot 1 clear", 500L, verifySlot3, wires.filterNot { it.id == "w3" }, "dut", "Out=333", "Flexibility") {
+          (it.runtime.outputs["out"] == SignalValue.NumberVal(333.0)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+      }
+
+      ComponentType.RGB_SOURCE -> {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 0, gridY = 0, config = ComponentConfig(rgbSourceHex = "#38BDF8"))
+        val s1 = runSim("Wheel Hex #38BDF8 -> RGB(56, 189, 248)", 100L, listOf(dut), emptyList(), "dut", "RGB(56,189,248)", "Core") {
+          (it.runtime.outputs["out"] == SignalValue.RgbVal(56, 189, 248)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val updated = s1.map { it.copy(config = it.config.copy(rgbSourceHex = "#FF5E14")) }
+        runSim("Adapt wheel Hex to #FF5E14 -> RGB(255, 94, 20)", 200L, updated, emptyList(), "dut", "RGB(255,94,20)", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.RgbVal(255, 94, 20)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+      }
+
+      ComponentType.HEX_ENCODER -> {
+        val rgbSrc = CircuitComponent(id = "rgb", type = ComponentType.RGB_SOURCE, gridX = 0, gridY = 0, config = ComponentConfig(rgbSourceHex = "#38BDF8"))
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(hexEncoderR = 255, hexEncoderG = 145, hexEncoderB = 0))
+        runSim("Unwired fallback RGB(255,145,0) -> #FF9100", 100L, listOf(dut), emptyList(), "dut", "#FF9100", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.HexColorVal("#FF9100")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val s2 = runSim("Wired RGB_SOURCE(#38BDF8) -> #38BDF8", 200L, listOf(rgbSrc, dut), listOf(Wire("w1", "rgb", "out", "dut", "in")), "dut", "#38BDF8", "Core") {
+          (it.runtime.outputs["out"] == SignalValue.HexColorVal("#38BDF8")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val reactive = s2.map { if (it.id == "rgb") it.copy(config = it.config.copy(rgbSourceHex = "#00E676")) else it }
+        runSim("Reactive RGB change -> #00E676", 300L, reactive, listOf(Wire("w1", "rgb", "out", "dut", "in")), "dut", "#00E676", "Reaction") {
+          (it.runtime.outputs["out"] == SignalValue.HexColorVal("#00E676")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
       }
 
@@ -1794,6 +2015,8 @@ object CircuitBugTesterBot {
     val peerNumOut = CircuitComponent(id = "p_num_out", type = ComponentType.ADD, gridX = 0, gridY = 2, config = ComponentConfig(constA = 5.0, constB = 2.25))
     val peerStrOut = CircuitComponent(id = "p_str_out", type = ComponentType.STRING_CONCAT, gridX = 0, gridY = 4, config = ComponentConfig(constStrA = "AB", constStrB = "CD"))
     val peerVecOut = CircuitComponent(id = "p_vec_out", type = ComponentType.TOUCHSCREEN_COMPONENT, gridX = 0, gridY = 6, runtime = ComponentRuntime(touchX = 3.0, touchY = 4.0))
+    val peerRgbOut = CircuitComponent(id = "p_rgb_out", type = ComponentType.RGB_SOURCE, gridX = 0, gridY = 16, config = ComponentConfig(rgbSourceHex = "#38BDF8"))
+    val peerHexOut = CircuitComponent(id = "p_hex_out", type = ComponentType.HEX_ENCODER, gridX = 0, gridY = 18, config = ComponentConfig(hexEncoderR = 255, hexEncoderG = 145, hexEncoderB = 0))
     val peerUniNumOut = CircuitComponent(id = "p_uni_num", type = ComponentType.CONSTANT, gridX = 0, gridY = 8, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 9.0))
     val peerUniStrOut = CircuitComponent(id = "p_uni_str", type = ComponentType.CONSTANT, gridX = 0, gridY = 10, config = ComponentConfig(constantMode = ConstantMode.STRING, constantString = "UNI"))
     val peerUniBoolOut = CircuitComponent(id = "p_uni_bool", type = ComponentType.CONSTANT, gridX = 0, gridY = 12, config = ComponentConfig(constantMode = ConstantMode.BOOL, constantBool = true))
@@ -1806,6 +2029,8 @@ object CircuitBugTesterBot {
     val peerNumAddIn = CircuitComponent(id = "p_add_in", type = ComponentType.ADD, gridX = 8, gridY = 6)
     val peerStrIn = CircuitComponent(id = "p_str_in", type = ComponentType.STRING_UPPERCASE, gridX = 8, gridY = 8)
     val peerVecIn = CircuitComponent(id = "p_vec_in", type = ComponentType.VECTOR2_MAGNITUDE, gridX = 8, gridY = 10)
+    val peerRgbIn = CircuitComponent(id = "p_rgb_in", type = ComponentType.HEX_ENCODER, gridX = 8, gridY = 20)
+    val peerHexIn = CircuitComponent(id = "p_hex_in", type = ComponentType.LAMP, gridX = 8, gridY = 22)
     val peerUniIn = CircuitComponent(id = "p_uni_in", type = ComponentType.SCREEN, gridX = 8, gridY = 12)
     val peerMuxBoolAct = CircuitComponent(id = "p_mux2_in", type = ComponentType.MUX, gridX = 8, gridY = 14)
     val peerMuxNumAct = CircuitComponent(id = "p_mux4_in", type = ComponentType.MUX_4, gridX = 8, gridY = 16)
@@ -1818,6 +2043,8 @@ object CircuitBugTesterBot {
         peerNumOut,
         peerStrOut,
         peerVecOut,
+        peerRgbOut,
+        peerHexOut,
         peerUniNumOut,
         peerUniStrOut,
         peerUniBoolOut,
@@ -1828,6 +2055,8 @@ object CircuitBugTesterBot {
         peerNumAddIn,
         peerStrIn,
         peerVecIn,
+        peerRgbIn,
+        peerHexIn,
         peerUniIn,
         peerMuxBoolAct,
         peerMuxNumAct,
@@ -1858,12 +2087,21 @@ object CircuitBugTesterBot {
           proper.add(ComboCase("Vector2 Out -> ${type.shortLabel}.${p.label}", peerVecOut, "out", dut, p.id, true))
           proper.add(ComboCase("Uni Out -> ${type.shortLabel}.${p.label}", peerUniNumOut, "out", dut, p.id, true))
         }
+        SignalType.RGB -> {
+          proper.add(ComboCase("RGB Out -> ${type.shortLabel}.${p.label}", peerRgbOut, "out", dut, p.id, true))
+          proper.add(ComboCase("Uni Out -> ${type.shortLabel}.${p.label}", peerUniNumOut, "out", dut, p.id, true))
+        }
+        SignalType.HEX_COLOR -> {
+          proper.add(ComboCase("Hex Out -> ${type.shortLabel}.${p.label}", peerHexOut, "out", dut, p.id, true))
+          proper.add(ComboCase("Uni Out -> ${type.shortLabel}.${p.label}", peerUniStrOut, "out", dut, p.id, true))
+        }
         SignalType.UNIVERSAL -> {
           proper.add(ComboCase("Number Out -> ${type.shortLabel}.${p.label}(Uni)", peerNumOut, "out", dut, p.id, true))
           proper.add(ComboCase("Bool Out -> ${type.shortLabel}.${p.label}(Uni)", peerBoolOut, "out", dut, p.id, true))
           proper.add(ComboCase("String Out -> ${type.shortLabel}.${p.label}(Uni)", peerStrOut, "out", dut, p.id, true))
           proper.add(ComboCase("Vector2 Out -> ${type.shortLabel}.${p.label}(Uni)", peerVecOut, "out", dut, p.id, true))
-          proper.add(ComboCase("Uni Out -> ${type.shortLabel}.${p.label}(Uni)", peerUniStrOut, "out", dut, p.id, true))
+          proper.add(ComboCase("RGB Out -> ${type.shortLabel}.${p.label}(Uni)", peerRgbOut, "out", dut, p.id, true))
+          proper.add(ComboCase("Hex Out -> ${type.shortLabel}.${p.label}(Uni)", peerHexOut, "out", dut, p.id, true))
         }
       }
     }
@@ -1895,12 +2133,24 @@ object CircuitBugTesterBot {
           proper.add(ComboCase("${type.shortLabel}.${p.label} -> Mux4 Uni", dut, p.id, peerMuxNumAct, "in1", true))
           proper.add(ComboCase("${type.shortLabel}.${p.label} -> Mem Val(Uni)", dut, p.id, peerMemIn, "val", true))
         }
+        SignalType.RGB -> {
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> HEX Encoder", dut, p.id, peerRgbIn, "in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Uni Screen", dut, p.id, peerUniIn, "in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Mux2 Uni", dut, p.id, peerMuxBoolAct, "true_in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Mem Val(Uni)", dut, p.id, peerMemIn, "val", true))
+        }
+        SignalType.HEX_COLOR -> {
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Lamp Hex", dut, p.id, peerHexIn, "color", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Screen Hex", dut, p.id, peerUniIn, "color", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Uni Screen", dut, p.id, peerUniIn, "in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label} -> Mem Val(Uni)", dut, p.id, peerMemIn, "val", true))
+        }
         SignalType.UNIVERSAL -> {
           proper.add(ComboCase("${type.shortLabel}.${p.label}(Uni) -> Screen", dut, p.id, peerUniIn, "in", true))
           proper.add(ComboCase("${type.shortLabel}.${p.label}(Uni) -> Number In", dut, p.id, peerNumIn, "in", true))
           proper.add(ComboCase("${type.shortLabel}.${p.label}(Uni) -> Bool In", dut, p.id, peerBoolIn, "in", true))
           proper.add(ComboCase("${type.shortLabel}.${p.label}(Uni) -> String In", dut, p.id, peerStrIn, "in", true))
-          proper.add(ComboCase("${type.shortLabel}.${p.label}(Uni) -> Vec2 In", dut, p.id, peerVecIn, "in", true))
+          proper.add(ComboCase("${type.shortLabel}.${p.label}(Uni) -> Hex In", dut, p.id, peerHexIn, "color", true))
         }
       }
     }
@@ -1919,6 +2169,12 @@ object CircuitBugTesterBot {
         }
         if (p.signalType != SignalType.VECTOR2) {
           improper.add(ComboCase("Vector2 Out -> ${type.shortLabel}.${p.label} mismatch", peerVecOut, "out", dut, p.id, false))
+        }
+        if (p.signalType != SignalType.RGB) {
+          improper.add(ComboCase("RGB Out -> ${type.shortLabel}.${p.label} mismatch", peerRgbOut, "out", dut, p.id, false))
+        }
+        if (p.signalType != SignalType.HEX_COLOR) {
+          improper.add(ComboCase("Hex Out -> ${type.shortLabel}.${p.label} mismatch", peerHexOut, "out", dut, p.id, false))
         }
       }
       improper.add(ComboCase("Input->Input: And.A -> ${type.shortLabel}.${p.label}", peerBoolAndIn, "a", dut, p.id, false))
@@ -1949,6 +2205,12 @@ object CircuitBugTesterBot {
         }
         if (p.signalType != SignalType.VECTOR2) {
           improper.add(ComboCase("${type.shortLabel}.${p.label} -> Vec2 Op mismatch", dut, p.id, peerVecIn, "in", false))
+        }
+        if (p.signalType != SignalType.RGB) {
+          improper.add(ComboCase("${type.shortLabel}.${p.label} -> RGB In mismatch", dut, p.id, peerRgbIn, "in", false))
+        }
+        if (p.signalType != SignalType.HEX_COLOR) {
+          improper.add(ComboCase("${type.shortLabel}.${p.label} -> Hex Color mismatch", dut, p.id, peerHexIn, "color", false))
         }
       }
       improper.add(ComboCase("Out->Out: ${type.shortLabel}.${p.label} -> DualBtn.A", dut, p.id, peerDualOut, "a", false))
@@ -2011,6 +2273,265 @@ object CircuitBugTesterBot {
     }
 
     return traces to ticks
+  }
+
+  private data class CrossMatrixResult(
+    val traces: List<BugTestTickTrace>,
+    val ticks: Int,
+    val properCount: Int,
+    val improperCount: Int,
+  )
+
+  private fun buildProbeComponent(
+    id: String,
+    type: ComponentType,
+    gridX: Int,
+    gridY: Int,
+  ): CircuitComponent =
+    CircuitComponent(
+      id = id,
+      type = type,
+      gridX = gridX,
+      gridY = gridY,
+      config =
+        ComponentConfig(
+          constantMode = ConstantMode.NUMBER,
+          constantNumber = 3.0,
+          counterDefault = 2.0,
+          constA = 5.0,
+          constB = 2.0,
+          constIn = 2.0,
+          constStrA = "AB",
+          constStrB = "CD",
+          constStrIn = "Circuit",
+          rgbSourceHex = "#38BDF8",
+          hexEncoderR = 255,
+          hexEncoderG = 145,
+          hexEncoderB = 0,
+          lampDefaultHex = "#FF9100",
+          memory8Address = 1,
+          buttonToggleable = true,
+          dualButtonAToggleable = true,
+        ),
+      runtime =
+        ComponentRuntime(
+          counterValue = 2.0,
+          touchX = 3.0,
+          touchY = 4.0,
+          buttonActive = true,
+          dualActiveA = true,
+        ),
+    )
+
+  private suspend fun playtestCrossComponentCombinations(
+    dutType: ComponentType,
+    onCrossDone: suspend (Int, String) -> Unit,
+  ): CrossMatrixResult {
+    data class MatrixProbe(
+      val label: String,
+      val fromComp: CircuitComponent,
+      val fromPortId: String,
+      val toComp: CircuitComponent,
+      val toPortId: String,
+      val expectValid: Boolean,
+      val extraNodes: List<CircuitComponent> = emptyList(),
+    )
+
+    val dut = buildProbeComponent("dut_mx", dutType, 0, 0)
+    val bridgeConst =
+      CircuitComponent(
+        id = "br_const",
+        type = ComponentType.CONSTANT,
+        gridX = 8,
+        gridY = 0,
+        config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 2.0),
+      )
+    val bridgeScreen = CircuitComponent(id = "br_scr", type = ComponentType.SCREEN, gridX = 8, gridY = 4)
+
+    fun isCompat(outType: SignalType, inType: SignalType): Boolean =
+      outType == inType || outType == SignalType.UNIVERSAL || inType == SignalType.UNIVERSAL
+
+    var doneCount = 0
+    var ticks = 0
+    var totalProper = 0
+    var totalImproper = 0
+    val failureTraces = mutableListOf<BugTestTickTrace>()
+    val catStats = mutableMapOf<ComponentCategory, IntArray>() // [properOk, improperOk, total]
+
+    for (peerType in ComponentType.entries) {
+      val peer = buildProbeComponent("peer_${peerType.name.lowercase()}", peerType, 4, 0)
+      val dutIns = dutType.ports.filter { it.direction == NodeDirection.INPUT }
+      val dutOuts = dutType.ports.filter { it.direction == NodeDirection.OUTPUT }
+      val peerIns = peerType.ports.filter { it.direction == NodeDirection.INPUT }
+      val peerOuts = peerType.ports.filter { it.direction == NodeDirection.OUTPUT }
+
+      val properPool = mutableListOf<MatrixProbe>()
+      for (po in dutOuts) {
+        for (pi in peerIns) {
+          if (isCompat(po.signalType, pi.signalType)) {
+            properPool.add(MatrixProbe("${dutType.shortLabel}.${po.label} -> ${peerType.shortLabel}.${pi.label}", dut, po.id, peer, pi.id, true))
+          }
+        }
+      }
+      for (po in peerOuts) {
+        for (pi in dutIns) {
+          if (isCompat(po.signalType, pi.signalType)) {
+            properPool.add(MatrixProbe("${peerType.shortLabel}.${po.label} -> ${dutType.shortLabel}.${pi.label}", peer, po.id, dut, pi.id, true))
+          }
+        }
+      }
+      if (properPool.size < 2) {
+        for (pi in peerIns) {
+          properPool.add(MatrixProbe("BridgeConst -> ${peerType.shortLabel}.${pi.label}", bridgeConst, "out", peer, pi.id, true, listOf(bridgeConst)))
+        }
+        for (pi in dutIns) {
+          properPool.add(MatrixProbe("BridgeConst -> ${dutType.shortLabel}.${pi.label}", bridgeConst, "out", dut, pi.id, true, listOf(bridgeConst)))
+        }
+        for (po in dutOuts) {
+          properPool.add(MatrixProbe("${dutType.shortLabel}.${po.label} -> BridgeScreen", dut, po.id, bridgeScreen, "in", true, listOf(bridgeScreen)))
+        }
+        for (po in peerOuts) {
+          properPool.add(MatrixProbe("${peerType.shortLabel}.${po.label} -> BridgeScreen", peer, po.id, bridgeScreen, "in", true, listOf(bridgeScreen)))
+        }
+      }
+
+      val improperPool = mutableListOf<MatrixProbe>()
+      // 1. Type-mismatched Output -> Input between DUT and Peer
+      for (po in dutOuts) {
+        for (pi in peerIns) {
+          if (!isCompat(po.signalType, pi.signalType)) {
+            improperPool.add(MatrixProbe("Mismatch ${dutType.shortLabel}.${po.label} -> ${peerType.shortLabel}.${pi.label}", dut, po.id, peer, pi.id, false))
+          }
+        }
+      }
+      for (po in peerOuts) {
+        for (pi in dutIns) {
+          if (!isCompat(po.signalType, pi.signalType)) {
+            improperPool.add(MatrixProbe("Mismatch ${peerType.shortLabel}.${po.label} -> ${dutType.shortLabel}.${pi.label}", peer, po.id, dut, pi.id, false))
+          }
+        }
+      }
+      // 2. Output -> Output direction violations between DUT and Peer
+      for (poA in dutOuts) {
+        for (poB in peerOuts) {
+          improperPool.add(MatrixProbe("Out->Out ${dutType.shortLabel}.${poA.label} -> ${peerType.shortLabel}.${poB.label}", dut, poA.id, peer, poB.id, false))
+          improperPool.add(MatrixProbe("Out->Out ${peerType.shortLabel}.${poB.label} -> ${dutType.shortLabel}.${poA.label}", peer, poB.id, dut, poA.id, false))
+        }
+      }
+      // 3. Input -> Input direction violations between DUT and Peer
+      for (piA in dutIns) {
+        for (piB in peerIns) {
+          improperPool.add(MatrixProbe("In->In ${dutType.shortLabel}.${piA.label} -> ${peerType.shortLabel}.${piB.label}", dut, piA.id, peer, piB.id, false))
+          improperPool.add(MatrixProbe("In->In ${peerType.shortLabel}.${piB.label} -> ${dutType.shortLabel}.${piA.label}", peer, piB.id, dut, piA.id, false))
+        }
+      }
+      // 4. Self-wire fallback when DUT only has Inputs and Peer only has Outputs (e.g. SCREEN + CONSTANT)
+      for (pA in dutType.ports) {
+        for (pB in dutType.ports) {
+          improperPool.add(MatrixProbe("Self ${dutType.shortLabel}.${pA.label} -> ${dutType.shortLabel}.${pB.label}", dut, pA.id, dut, pB.id, false))
+        }
+      }
+      for (pA in peerType.ports) {
+        for (pB in peerType.ports) {
+          improperPool.add(MatrixProbe("Self ${peerType.shortLabel}.${pA.label} -> ${peerType.shortLabel}.${pB.label}", peer, pA.id, peer, pB.id, false))
+        }
+      }
+
+      val distinctProper = properPool.distinctBy { "${it.fromComp.id}:${it.fromPortId}->${it.toComp.id}:${it.toPortId}" }
+      val distinctImproper = improperPool.distinctBy { "${it.fromComp.id}:${it.fromPortId}->${it.toComp.id}:${it.toPortId}" }
+
+      val p1 = distinctProper[0]
+      val p2 = distinctProper.getOrElse(1) { distinctProper[0] }
+      val i1 = distinctImproper[0]
+      val i2 = distinctImproper.getOrElse(1) { distinctImproper[0] }
+      val fourProbes = listOf(p1, i1, p2, i2)
+
+      val stats = catStats.getOrPut(peerType.category) { IntArray(3) }
+      for ((idxInPeer, probe) in fourProbes.withIndex()) {
+        val pFrom = probe.fromComp.type.ports.first { it.id == probe.fromPortId }
+        val pTo = probe.toComp.type.ports.first { it.id == probe.toPortId }
+        val validation = CircuitSimulator.validateWire(probe.fromComp, pFrom, probe.toComp, pTo)
+        val validBool = validation is WireValidationResult.Valid
+
+        val activeNodes = (listOf(dut, peer) + probe.extraNodes).distinctBy { it.id }
+        val testWire = Wire("mx_${dutType.name}_${peerType.name}_$idxInPeer", probe.fromComp.id, probe.fromPortId, probe.toComp.id, probe.toPortId)
+        val stepped = CircuitSimulator.step(activeNodes, listOf(testWire), (doneCount + 1) * 10L)
+        ticks++
+
+        val steppedDut = stepped.first { it.id == dut.id }
+        val hasNaN =
+          stepped.any { c ->
+            c.runtime.outputs.values.any { v -> v is SignalValue.NumberVal && (v.value.isNaN() || v.value.isInfinite()) }
+          }
+        val engineSafe =
+          if (probe.expectValid) {
+            !steppedDut.runtime.divideByZero && !hasNaN
+          } else {
+            !hasNaN
+          }
+
+        val ok = (validBool == probe.expectValid) && engineSafe
+        stats[2]++
+        if (probe.expectValid) {
+          totalProper++
+          if (ok) stats[0]++
+        } else {
+          totalImproper++
+          if (ok) stats[1]++
+        }
+
+        if (!ok && failureTraces.size < 16) {
+          val reasonText =
+            when (validation) {
+              is WireValidationResult.Valid -> "Valid"
+              is WireValidationResult.Invalid -> "Invalid(${validation.reason})"
+            }
+          failureTraces.add(
+            BugTestTickTrace(
+              stepLabel = "Cross-Matrix FAIL vs ${peerType.displayName}: ${probe.label}",
+              tickMs = (doneCount + 1) * 10L,
+              inputsSnapshot = "${pFrom.signalType.displayName} -> ${pTo.signalType.displayName}",
+              outputsSnapshot = "Rule=$reasonText, hasNaN=$hasNaN, div0=${steppedDut.runtime.divideByZero}",
+              internalState = "peer=${peerType.name}, expectValid=${probe.expectValid}",
+              expected = if (probe.expectValid) "Valid & clean step" else "Invalid & isolated step",
+              actual = "$reasonText, engineSafe=$engineSafe",
+              passed = false,
+              taskAspect = if (probe.expectValid) "Proper" else "Improper",
+            ),
+          )
+        }
+
+        doneCount++
+        onCrossDone(doneCount, peerType.shortLabel)
+      }
+    }
+
+    val categoryTraces =
+      ComponentCategory.entries.mapNotNull { cat ->
+        val stats = catStats[cat] ?: return@mapNotNull null
+        val peerCount = ComponentType.entries.count { it.category == cat }
+        val expectedCat = peerCount * CROSS_MULTIPLIER
+        val passedCat = stats[0] + stats[1]
+        val catOk = passedCat == stats[2] && stats[2] == expectedCat
+        BugTestTickTrace(
+          stepLabel = "Cross-Matrix [${cat.displayName}] $passedCat/${stats[2]} (${peerCount}×$CROSS_MULTIPLIER Proper/Improper)",
+          tickMs = ticks * 10L,
+          inputsSnapshot = "$peerCount ${cat.displayName} peer component(s) × $CROSS_MULTIPLIER probes each",
+          outputsSnapshot = "ProperOK=${stats[0]}, ImproperOK=${stats[1]}",
+          internalState = "DUT=${dutType.shortLabel}, expected=$expectedCat, scanned=${stats[2]}",
+          expected = "$expectedCat/$expectedCat Proper+Improper cross checks clean",
+          actual = "$passedCat/${stats[2]} passed",
+          passed = catOk,
+          taskAspect = "Flexibility",
+        )
+      }
+
+    return CrossMatrixResult(
+      traces = categoryTraces + failureTraces,
+      ticks = ticks,
+      properCount = totalProper,
+      improperCount = totalImproper,
+    )
   }
 
   private fun playtestDeepPrecisionAndStress(): Pair<List<BugTestTickTrace>, Int> {
@@ -2120,6 +2641,44 @@ object CircuitBugTesterBot {
       ),
     )
 
+    // 4. V1.8 End-to-End Color Pipeline: RGB_SOURCE -> HEX_ENCODER -> SCREEN.color & LAMP.color
+    val rgbS = CircuitComponent(id = "c_rgb", type = ComponentType.RGB_SOURCE, gridX = 0, gridY = 0, config = ComponentConfig(rgbSourceHex = "#A855F7"))
+    val hexE = CircuitComponent(id = "c_hex", type = ComponentType.HEX_ENCODER, gridX = 3, gridY = 0)
+    val bOn = boolConst("c_btn", true)
+    val lampC = CircuitComponent(id = "c_lamp", type = ComponentType.LAMP, gridX = 6, gridY = 0)
+    val scrC = CircuitComponent(id = "c_scr", type = ComponentType.SCREEN, gridX = 6, gridY = 3, config = ComponentConfig(customDisplayText = "RGB"))
+    val colWires =
+      listOf(
+        Wire("cw1", "c_rgb", "out", "c_hex", "in"),
+        Wire("cw2", "c_hex", "out", "c_lamp", "color"),
+        Wire("cw3", "c_btn", "out", "c_lamp", "in"),
+        Wire("cw4", "c_hex", "out", "c_scr", "color"),
+      )
+    val colStepped = CircuitSimulator.step(listOf(rgbS, hexE, bOn, lampC, scrC), colWires, 5100L).associateBy { it.id }
+    ticks++
+    val hexOut = colStepped["c_hex"]!!.runtime.outputs["out"]
+    val lampColor = colStepped["c_lamp"]!!.runtime.inputs["color"]
+    val scrColor = colStepped["c_scr"]!!.runtime.inputs["color"]
+    val scrIn = colStepped["c_scr"]!!.runtime.inputs["in"]
+    val colorPipeOk =
+      hexOut == SignalValue.HexColorVal("#A855F7") &&
+        lampColor == SignalValue.HexColorVal("#A855F7") &&
+        scrColor == SignalValue.HexColorVal("#A855F7") &&
+        scrIn == SignalValue.Unconnected
+    traces.add(
+      BugTestTickTrace(
+        stepLabel = "V1.8 Color Pipeline (RGB_SOURCE -> HEX_ENCODER -> LAMP + SCREEN.color)",
+        tickMs = 5100L,
+        inputsSnapshot = "RGB_SOURCE=#A855F7 -> HEX_ENCODER -> LAMP & SCREEN.color",
+        outputsSnapshot = "HexOut=${hexOut?.formatShort()}, LampHex=${lampColor?.formatShort()}, ScrIn=${scrIn?.formatShort()}",
+        internalState = "screenPrimaryUnwired=${scrIn == SignalValue.Unconnected}",
+        expected = "#A855F7 propagated cleanly without overwriting Screen In",
+        actual = "HexOut=${hexOut?.formatShort()}, ScrIn=${scrIn?.formatShort()}",
+        passed = colorPipeOk,
+        taskAspect = "Accuracy",
+      ),
+    )
+
     return traces to ticks
   }
 
@@ -2170,6 +2729,10 @@ object CircuitBugTesterBot {
 
     val v2d = CircuitComponent(id = "v2d", type = ComponentType.VECTOR2_DIST_DIAGONAL, gridX = 9, gridY = 6)
     val mux4 = CircuitComponent(id = "mux4", type = ComponentType.MUX_4, gridX = 12, gridY = 6)
+    val rgbSrc = CircuitComponent(id = "rgbs", type = ComponentType.RGB_SOURCE, gridX = 0, gridY = 9)
+    val hexEnc = CircuitComponent(id = "hexe", type = ComponentType.HEX_ENCODER, gridX = 3, gridY = 9)
+    val lamp = CircuitComponent(id = "lamp", type = ComponentType.LAMP, gridX = 6, gridY = 9)
+    val mem8 = CircuitComponent(id = "mem8", type = ComponentType.MEMORY_8BIT, gridX = 9, gridY = 9)
 
     checkRule("Bool Out -> Bool In", btn, "out", andGate, "a", true)
     checkRule("Number Out -> Universal In", add, "out", scr, "in", true)
@@ -2181,6 +2744,13 @@ object CircuitBugTesterBot {
     checkRule("Vector2 Out -> Universal Screen", touch, "out", scr, "in", true)
     checkRule("Vector2 Out -> Universal Mem", touch, "out", mem, "val", true)
     checkRule("Universal Out -> Vector2 In", cst, "out", v2s, "in", true)
+    checkRule("RGB Out -> HEX Encoder In", rgbSrc, "out", hexEnc, "in", true)
+    checkRule("HEX Out -> Lamp Hex In", hexEnc, "out", lamp, "color", true)
+    checkRule("HEX Out -> Screen Hex In", hexEnc, "out", scr, "color", true)
+    checkRule("Bool Out -> Lamp Bool In", btn, "out", lamp, "in", true)
+    checkRule("Universal Out -> 8-Bit Mem Set", cst, "out", mem8, "set", true)
+    checkRule("RGB Out -> Lamp Hex In mismatch rejected", rgbSrc, "out", lamp, "color", false)
+    checkRule("HEX Out -> Lamp Bool In mismatch rejected", hexEnc, "out", lamp, "in", false)
     checkRule("String Out -> Mux Universal True In", strCat, "out", mux, "true_in", true)
     checkRule("Bool Out -> Mux Action Selector", btn, "out", mux, "action", true)
     checkRule("Number Out -> Mux 4:1 Action Selector", add, "out", mux4, "action", true)
@@ -2631,6 +3201,63 @@ object CircuitBugTesterBot {
         gridY = 4,
         config = ComponentConfig(constA = 3.0, constB = 4.0),
       )
+    val rgbComp =
+      CircuitComponent(
+        id = "rgb1",
+        type = ComponentType.RGB_SOURCE,
+        gridX = 0,
+        gridY = 8,
+        config = ComponentConfig(rgbSourceHex = "#A855F7"),
+      )
+    val hexComp =
+      CircuitComponent(
+        id = "hex1",
+        type = ComponentType.HEX_ENCODER,
+        gridX = 3,
+        gridY = 8,
+        config = ComponentConfig(hexEncoderR = 12, hexEncoderG = 34, hexEncoderB = 56),
+      )
+    val lampComp =
+      CircuitComponent(
+        id = "lamp1",
+        type = ComponentType.LAMP,
+        gridX = 6,
+        gridY = 8,
+        config = ComponentConfig(lampDefaultHex = "#22D3EE"),
+      )
+    val mem8Comp =
+      CircuitComponent(
+        id = "mem8_1",
+        type = ComponentType.MEMORY_8BIT,
+        gridX = 9,
+        gridY = 8,
+        config = ComponentConfig(memory8Address = 4),
+        runtime =
+          ComponentRuntime(
+            memory8Slots =
+              mapOf(
+                1 to SignalValue.HexColorVal("#FF9100"),
+                4 to SignalValue.Vector2Val(2.5, -3.5),
+                8 to SignalValue.RgbVal(10, 20, 30),
+              ),
+          ),
+      )
+    val constVecComp =
+      CircuitComponent(
+        id = "cvec1",
+        type = ComponentType.CONSTANT,
+        gridX = 12,
+        gridY = 8,
+        config = ComponentConfig(constantMode = ConstantMode.VECTOR2, constantVecX = 7.25, constantVecY = -1.5),
+      )
+    val constHexComp =
+      CircuitComponent(
+        id = "chex1",
+        type = ComponentType.CONSTANT,
+        gridX = 15,
+        gridY = 8,
+        config = ComponentConfig(constantMode = ConstantMode.HEX_COLOR, constantHexColor = "#00E676"),
+      )
     val snap =
       SavedCircuitSnapshot(
         appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
@@ -2649,6 +3276,12 @@ object CircuitBugTesterBot {
             touchComp2,
             mux4Comp,
             distComp,
+            rgbComp,
+            hexComp,
+            lampComp,
+            mem8Comp,
+            constVecComp,
+            constHexComp,
           ),
         wires = emptyList(),
       )
@@ -2666,6 +3299,12 @@ object CircuitBugTesterBot {
     val decTpad = decoded?.components?.find { it.id == "tpad1" }
     val decMux4 = decoded?.components?.find { it.id == "mux4" }
     val decV2d = decoded?.components?.find { it.id == "v2d1" }
+    val decRgb = decoded?.components?.find { it.id == "rgb1" }
+    val decHex = decoded?.components?.find { it.id == "hex1" }
+    val decLamp = decoded?.components?.find { it.id == "lamp1" }
+    val decMem8 = decoded?.components?.find { it.id == "mem8_1" }
+    val decCvec = decoded?.components?.find { it.id == "cvec1" }
+    val decChex = decoded?.components?.find { it.id == "chex1" }
 
     val pxOk =
       decPx != null &&
@@ -2702,6 +3341,21 @@ object CircuitBugTesterBot {
         decV2d?.type == ComponentType.VECTOR2_DIST_DIAGONAL &&
         approx(decV2d.config.constA, 3.0) &&
         approx(decV2d.config.constB, 4.0)
+    val v18Ok =
+      decRgb?.config?.rgbSourceHex == "#A855F7" &&
+        decHex?.config?.hexEncoderR == 12 &&
+        decHex.config.hexEncoderG == 34 &&
+        decHex.config.hexEncoderB == 56 &&
+        decLamp?.config?.lampDefaultHex == "#22D3EE" &&
+        decMem8?.config?.memory8Address == 4 &&
+        decMem8.runtime.memory8Slots[1] == SignalValue.HexColorVal("#FF9100") &&
+        decMem8.runtime.memory8Slots[4] == SignalValue.Vector2Val(2.5, -3.5) &&
+        decMem8.runtime.memory8Slots[8] == SignalValue.RgbVal(10, 20, 30) &&
+        decCvec?.config?.constantMode == ConstantMode.VECTOR2 &&
+        approx(decCvec.config.constantVecX, 7.25) &&
+        approx(decCvec.config.constantVecY, -1.5) &&
+        decChex?.config?.constantMode == ConstantMode.HEX_COLOR &&
+        decChex.config.constantHexColor == "#00E676"
 
     val v10Minimal =
       """{"schemaVersion":1,"appVersion":"1.0","components":[{"id":"old_add","type":"ADD","gridX":1,"gridY":2,"rotationSteps":0,"config":{"constA":5,"constB":6}}],"wires":[]}"""
@@ -2746,6 +3400,17 @@ object CircuitBugTesterBot {
         taskAspect = "Backend",
       ),
       BugTestTickTrace(
+        stepLabel = "Encode & Decode V1.8 Color RGB/Hex, Lamp, 8-Bit Memory & Constant Modes",
+        tickMs = 0L,
+        inputsSnapshot = "RGB(#A855F7), HEX(12,34,56), LAMP(#22D3EE), 8MEM(slots=1,4,8), CONST(Vec2/Hex)",
+        outputsSnapshot = "decodedSlots=${decMem8?.runtime?.memory8Slots?.size}, cvec=${decCvec?.config?.constantMode}, chex=${decChex?.config?.constantHexColor}",
+        internalState = "rgb=${decRgb?.config?.rgbSourceHex}, lamp=${decLamp?.config?.lampDefaultHex}",
+        expected = "All V1.8 Color, Lamp, 8-Bit Memory slots & Constant modes preserved",
+        actual = if (v18Ok) "Exact V1.8 match" else "Missing V1.8 fields",
+        passed = v18Ok,
+        taskAspect = "Backend",
+      ),
+      BugTestTickTrace(
         stepLabel = "V1.0 Minimal Legacy Backward Compatibility & Malformed JSON Defense",
         tickMs = 0L,
         inputsSnapshot = "legacy V1.0 JSON + malformed string",
@@ -2779,6 +3444,14 @@ object CircuitBugTesterBot {
             when (comp.type) {
               ComponentType.MEMORY_1BIT ->
                 "saved=${comp.runtime.savedMemoryValue.formatShort()}, released=${comp.runtime.releasedMemoryValue.formatShort()}, wires=$wireCount"
+              ComponentType.MEMORY_8BIT ->
+                "addr=${comp.config.memory8Address}, slots=${comp.runtime.memory8Slots.size}, wires=$wireCount"
+              ComponentType.RGB_SOURCE ->
+                "hex=${comp.config.rgbSourceHex}, wires=$wireCount"
+              ComponentType.HEX_ENCODER ->
+                "rgb=(${comp.config.hexEncoderR},${comp.config.hexEncoderG},${comp.config.hexEncoderB}), wires=$wireCount"
+              ComponentType.LAMP ->
+                "lampDef=${comp.config.lampDefaultHex}, wires=$wireCount"
               ComponentType.SCREEN_8X8 ->
                 "res=${comp.config.screen8x8Resolution}x, lit=${comp.runtime.litPixels.size}px, wires=$wireCount"
               ComponentType.COUNTER ->

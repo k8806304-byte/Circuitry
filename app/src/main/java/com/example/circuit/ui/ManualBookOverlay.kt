@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Monitor
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SdCard
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.TextFields
@@ -65,7 +66,9 @@ import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NodeBoolOrange
+import com.example.ui.theme.NodeHexOrange
 import com.example.ui.theme.NodeNumberGreen
+import com.example.ui.theme.NodeRgbCyan
 import com.example.ui.theme.NodeStringViolet
 import com.example.ui.theme.NodeUniversalWhite
 import com.example.ui.theme.NodeVectorPurple
@@ -569,6 +572,8 @@ private fun ShortenedIoGlossaryView() {
           "Bool" -> NodeBoolOrange
           "Uni" -> NodeUniversalWhite
           "Vec2" -> NodeVectorPurple
+          "RGB" -> NodeRgbCyan
+          "Hex" -> NodeHexOrange
           else -> AccentCyan
         }
       Column(
@@ -679,6 +684,7 @@ private fun categoryAccent(category: ComponentCategory): Color =
     ComponentCategory.CONTROL -> AccentCyan
     ComponentCategory.STRING -> NodeStringViolet
     ComponentCategory.MEMORY -> AccentMemoryTeal
+    ComponentCategory.COLOR -> NodeHexOrange
     ComponentCategory.VECTOR2 -> NodeVectorPurple
     ComponentCategory.SENSORS -> NodeNumberGreen
   }
@@ -691,6 +697,7 @@ private fun categoryIcon(category: ComponentCategory) =
     ComponentCategory.CONTROL -> Icons.Rounded.TouchApp
     ComponentCategory.STRING -> Icons.Rounded.TextFields
     ComponentCategory.MEMORY -> Icons.Rounded.SdCard
+    ComponentCategory.COLOR -> Icons.Rounded.Palette
     ComponentCategory.VECTOR2 -> Icons.Rounded.Explore
     ComponentCategory.SENSORS -> Icons.Rounded.Sensors
   }

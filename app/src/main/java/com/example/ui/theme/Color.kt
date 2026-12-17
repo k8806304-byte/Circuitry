@@ -28,6 +28,10 @@ val NodeStringViolet = Color(0xFFC084FC)
 val NodeStringVioletDim = Color(0xFF4C1D95)
 val NodeVectorPurple = Color(0xFFA855F7)
 val NodeVectorPurpleDim = Color(0xFF4A1D7A)
+val NodeRgbCyan = Color(0xFF22D3EE)
+val NodeRgbCyanDim = Color(0xFF0E4D5A)
+val NodeHexOrange = Color(0xFFFF5E14)
+val NodeHexOrangeDim = Color(0xFF5E2000)
 
 // Tool & action accents
 val AccentCyan = Color(0xFF38BDF8)

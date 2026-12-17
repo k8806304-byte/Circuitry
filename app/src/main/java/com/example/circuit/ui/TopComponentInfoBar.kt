@@ -40,12 +40,14 @@ import com.example.circuit.model.ToolMode
 import com.example.circuit.model.Wire
 import com.example.circuit.model.formatNumberClean
 import com.example.circuit.model.formatShort
+import com.example.circuit.model.normalizeHexColor
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.AccentMemoryTeal
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NodeBoolOrange
+import com.example.ui.theme.NodeHexOrange
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeStringViolet
 import com.example.ui.theme.NodeVectorPurple
@@ -169,8 +171,13 @@ fun TopComponentInfoBar(
         }
       } else if (selectedComponent != null) {
         val comp = selectedComponent
-        val hasInputWire = wires.any { it.toComponentId == comp.id }
-        val statusSummary = buildStatusSummary(comp, hasInputWire)
+        val hasPrimaryInputWire =
+          if (comp.type == ComponentType.SCREEN) {
+            wires.any { it.toComponentId == comp.id && it.toPortId == "in" }
+          } else {
+            wires.any { it.toComponentId == comp.id }
+          }
+        val statusSummary = buildStatusSummary(comp, hasPrimaryInputWire)
         val rotationDeg = (comp.rotationSteps % 4) * 90
 
         Column(
@@ -227,6 +234,7 @@ fun TopComponentInfoBar(
                     comp.type.category == ComponentCategory.MATH -> NodeNumberGreen
                     comp.type.category == ComponentCategory.STRING -> NodeStringViolet
                     comp.type.category == ComponentCategory.MEMORY -> AccentMemoryTeal
+                    comp.type.category == ComponentCategory.COLOR -> NodeHexOrange
                     comp.type.category == ComponentCategory.VECTOR2 ||
                       comp.type.category == ComponentCategory.SENSORS -> NodeVectorPurple
                     else -> AccentCyan
@@ -265,6 +273,10 @@ fun TopComponentInfoBar(
                     (comp.config.constA != 0.0 || comp.config.constB != 0.0)
                   ) {
                     "(${formatNumberClean(comp.config.constA)}, ${formatNumberClean(comp.config.constB)})"
+                  } else if (port.signalType == SignalType.HEX_COLOR && comp.type == ComponentType.LAMP) {
+                    normalizeHexColor(comp.config.lampDefaultHex)
+                  } else if (port.signalType == SignalType.RGB && comp.type == ComponentType.HEX_ENCODER) {
+                    "RGB(${comp.config.hexEncoderR},${comp.config.hexEncoderG},${comp.config.hexEncoderB})"
                   } else {
                     "--"
                   }
@@ -308,6 +320,15 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
       }
     }
     ComponentType.SCREEN_8X8 -> "${comp.config.screen8x8Resolution}x • ${comp.runtime.litPixels.size} PX"
+    ComponentType.LAMP -> {
+      val on = (comp.runtime.inputs["in"] as? SignalValue.BoolVal)?.value == true
+      val hex =
+        when (val cSig = comp.runtime.inputs["color"]) {
+          is SignalValue.HexColorVal -> normalizeHexColor(cSig.hex)
+          else -> normalizeHexColor(comp.config.lampDefaultHex)
+        }
+      if (on) "ON • $hex" else "OFF • $hex"
+    }
     ComponentType.COUNTER ->
       "VAL ${formatNumberClean(comp.runtime.counterValue)} (+${formatNumberClean(comp.config.counterStep)})"
     ComponentType.BUTTON ->
@@ -357,6 +378,9 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
         ConstantMode.NUMBER -> formatNumberClean(comp.config.constantNumber)
         ConstantMode.STRING -> "\"${comp.config.constantString}\""
         ConstantMode.BOOL -> if (comp.config.constantBool) "TRUE" else "FALSE"
+        ConstantMode.VECTOR2 ->
+          "(${formatNumberClean(comp.config.constantVecX)}, ${formatNumberClean(comp.config.constantVecY)})"
+        ConstantMode.HEX_COLOR -> normalizeHexColor(comp.config.constantHexColor)
       }
     ComponentType.STRING_CONCAT,
     ComponentType.STRING_COMPARE_STR,
@@ -371,6 +395,18 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
       "LEN ${(comp.runtime.outputs["out"] ?: SignalValue.NumberVal(0.0)).formatShort()}"
     ComponentType.MEMORY_1BIT ->
       "SAVED: ${comp.runtime.savedMemoryValue.formatShort()} • OUT: ${comp.runtime.releasedMemoryValue.formatShort()}"
+    ComponentType.MEMORY_8BIT -> {
+      val rawAddr =
+        (comp.runtime.inputs["addr"] as? SignalValue.NumberVal)?.value
+          ?: comp.config.memory8Address.toDouble()
+      val slot = round(rawAddr).toInt().coerceIn(1, 8)
+      val outSig = comp.runtime.outputs["out"] ?: SignalValue.Unconnected
+      "ADDR #$slot (${comp.runtime.memory8Slots.size}/8) -> ${outSig.formatShort()}"
+    }
+    ComponentType.RGB_SOURCE ->
+      (comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()
+    ComponentType.HEX_ENCODER ->
+      (comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()
     ComponentType.MUX -> {
       val act = (comp.runtime.inputs["action"] as? SignalValue.BoolVal)?.value == true
       val branch = if (act) "T" else "F"

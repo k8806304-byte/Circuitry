@@ -7,6 +7,9 @@ import com.example.circuit.model.ComponentType
 import com.example.circuit.model.ConstantMode
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.Wire
+import com.example.circuit.model.normalizeHexColor
+import com.example.circuit.model.parseHexToRgb
+import com.example.circuit.model.rgbToHex
 import java.io.File
 
 data class SaveSlotInfo(
@@ -20,7 +23,7 @@ data class SaveSlotInfo(
 )
 
 data class SavedCircuitSnapshot(
-  val appVersion: String = "1.75",
+  val appVersion: String = "1.8",
   val savedAtMs: Long = 0L,
   val cameraOffsetX: Float = 0f,
   val cameraOffsetY: Float = 0f,
@@ -31,7 +34,7 @@ data class SavedCircuitSnapshot(
 
 object CircuitSaveCodec {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "1.75"
+  const val CURRENT_APP_VERSION = "1.8"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)
@@ -173,10 +176,22 @@ object CircuitSaveCodec {
     sb.append("\"constantNumber\": ").append(safeNumber(cfg.constantNumber)).append(", ")
     sb.append("\"constantString\": ").append(jsonString(cfg.constantString)).append(", ")
     sb.append("\"constantBool\": ").append(cfg.constantBool).append(", ")
+    sb.append("\"constantVecX\": ").append(safeNumber(cfg.constantVecX)).append(", ")
+    sb.append("\"constantVecY\": ").append(safeNumber(cfg.constantVecY)).append(", ")
+    sb.append("\"constantHexColor\": ").append(jsonString(normalizeHexColor(cfg.constantHexColor))).append(", ")
     sb.append("\"memoryDefaultMode\": ").append(jsonString(cfg.memoryDefaultMode.name)).append(", ")
     sb.append("\"memoryDefaultNumber\": ").append(safeNumber(cfg.memoryDefaultNumber)).append(", ")
     sb.append("\"memoryDefaultString\": ").append(jsonString(cfg.memoryDefaultString)).append(", ")
-    sb.append("\"memoryDefaultBool\": ").append(cfg.memoryDefaultBool)
+    sb.append("\"memoryDefaultBool\": ").append(cfg.memoryDefaultBool).append(", ")
+    sb.append("\"memoryDefaultVecX\": ").append(safeNumber(cfg.memoryDefaultVecX)).append(", ")
+    sb.append("\"memoryDefaultVecY\": ").append(safeNumber(cfg.memoryDefaultVecY)).append(", ")
+    sb.append("\"memoryDefaultHexColor\": ").append(jsonString(normalizeHexColor(cfg.memoryDefaultHexColor))).append(", ")
+    sb.append("\"memory8Address\": ").append(cfg.memory8Address.coerceIn(1, 8)).append(", ")
+    sb.append("\"rgbSourceHex\": ").append(jsonString(normalizeHexColor(cfg.rgbSourceHex, "#38BDF8"))).append(", ")
+    sb.append("\"hexEncoderR\": ").append(cfg.hexEncoderR.coerceIn(0, 255)).append(", ")
+    sb.append("\"hexEncoderG\": ").append(cfg.hexEncoderG.coerceIn(0, 255)).append(", ")
+    sb.append("\"hexEncoderB\": ").append(cfg.hexEncoderB.coerceIn(0, 255)).append(", ")
+    sb.append("\"lampDefaultHex\": ").append(jsonString(normalizeHexColor(cfg.lampDefaultHex)))
     sb.append("}")
   }
 
@@ -209,10 +224,22 @@ object CircuitSaveCodec {
       constantNumber = (map["constantNumber"] as? Number)?.toDouble() ?: 0.0,
       constantString = map["constantString"] as? String ?: "",
       constantBool = map["constantBool"] as? Boolean ?: false,
+      constantVecX = (map["constantVecX"] as? Number)?.toDouble() ?: 0.0,
+      constantVecY = (map["constantVecY"] as? Number)?.toDouble() ?: 0.0,
+      constantHexColor = normalizeHexColor(map["constantHexColor"] as? String ?: "#FF9100"),
       memoryDefaultMode = memMode,
       memoryDefaultNumber = (map["memoryDefaultNumber"] as? Number)?.toDouble() ?: 0.0,
       memoryDefaultString = map["memoryDefaultString"] as? String ?: "",
       memoryDefaultBool = map["memoryDefaultBool"] as? Boolean ?: false,
+      memoryDefaultVecX = (map["memoryDefaultVecX"] as? Number)?.toDouble() ?: 0.0,
+      memoryDefaultVecY = (map["memoryDefaultVecY"] as? Number)?.toDouble() ?: 0.0,
+      memoryDefaultHexColor = normalizeHexColor(map["memoryDefaultHexColor"] as? String ?: "#FF9100"),
+      memory8Address = ((map["memory8Address"] as? Number)?.toInt() ?: 1).coerceIn(1, 8),
+      rgbSourceHex = normalizeHexColor(map["rgbSourceHex"] as? String ?: "#38BDF8", "#38BDF8"),
+      hexEncoderR = ((map["hexEncoderR"] as? Number)?.toInt() ?: 255).coerceIn(0, 255),
+      hexEncoderG = ((map["hexEncoderG"] as? Number)?.toInt() ?: 145).coerceIn(0, 255),
+      hexEncoderB = ((map["hexEncoderB"] as? Number)?.toInt() ?: 0).coerceIn(0, 255),
+      lampDefaultHex = normalizeHexColor(map["lampDefaultHex"] as? String ?: "#FF9100"),
     )
   }
 
@@ -234,6 +261,14 @@ object CircuitSaveCodec {
     appendSignalValue(sb, rt.savedMemoryValue)
     sb.append(", \"releasedMemoryValue\": ")
     appendSignalValue(sb, rt.releasedMemoryValue)
+    sb.append(", \"memory8Slots\": {")
+    val mem8Entries = rt.memory8Slots.entries.sortedBy { it.key }
+    mem8Entries.forEachIndexed { idx, (slot, sig) ->
+      sb.append(jsonString(slot.toString())).append(":")
+      appendSignalValue(sb, sig)
+      if (idx < mem8Entries.lastIndex) sb.append(",")
+    }
+    sb.append("}")
     sb.append(", \"touchX\": ").append(safeNumber(rt.touchX))
     sb.append(", \"touchY\": ").append(safeNumber(rt.touchY))
     sb.append("}")
@@ -266,6 +301,17 @@ object CircuitSaveCodec {
       }.toSet()
     val savedMem = parseSignalValue(map["savedMemoryValue"] as? Map<*, *>)
     val releasedMem = parseSignalValue(map["releasedMemoryValue"] as? Map<*, *>)
+    val rawMem8 = map["memory8Slots"] as? Map<*, *>
+    val mem8Slots =
+      buildMap<Int, SignalValue> {
+        rawMem8?.forEach { (k, v) ->
+          val slot = (k as? String)?.toIntOrNull()
+          val sig = parseSignalValue(v as? Map<*, *>)
+          if (slot != null && slot in 1..8 && sig != SignalValue.Unconnected) {
+            put(slot, sig)
+          }
+        }
+      }
     val touchX = (map["touchX"] as? Number)?.toDouble() ?: 0.0
     val touchY = (map["touchY"] as? Number)?.toDouble() ?: 0.0
     return ComponentRuntime(
@@ -276,12 +322,23 @@ object CircuitSaveCodec {
       litPixels = litPixels,
       savedMemoryValue = savedMem,
       releasedMemoryValue = releasedMem,
+      memory8Slots = mem8Slots,
       touchX = touchX,
       touchY = touchY,
       outputs =
         when {
           type == ComponentType.MEMORY_1BIT && releasedMem != SignalValue.Unconnected ->
             mapOf("out" to releasedMem)
+          type == ComponentType.MEMORY_8BIT -> {
+            val out8 = mem8Slots[config.memory8Address.coerceIn(1, 8)] ?: SignalValue.Unconnected
+            if (out8 != SignalValue.Unconnected) mapOf("out" to out8) else emptyMap()
+          }
+          type == ComponentType.RGB_SOURCE -> {
+            val (r, g, b) = parseHexToRgb(config.rgbSourceHex) ?: Triple(56, 189, 248)
+            mapOf("out" to SignalValue.RgbVal(r, g, b))
+          }
+          type == ComponentType.HEX_ENCODER ->
+            mapOf("out" to SignalValue.HexColorVal(rgbToHex(config.hexEncoderR, config.hexEncoderG, config.hexEncoderB)))
           type == ComponentType.TOUCHSCREEN || type == ComponentType.TOUCHSCREEN_COMPONENT ->
             mapOf("out" to SignalValue.Vector2Val(touchX, touchY))
           else -> emptyMap()
@@ -300,6 +357,18 @@ object CircuitSaveCodec {
           .append(",\"y\":")
           .append(safeNumber(signal.y))
           .append("}")
+      is SignalValue.RgbVal ->
+        sb.append("{\"kind\":\"RGB\",\"r\":")
+          .append(signal.r.coerceIn(0, 255))
+          .append(",\"g\":")
+          .append(signal.g.coerceIn(0, 255))
+          .append(",\"b\":")
+          .append(signal.b.coerceIn(0, 255))
+          .append("}")
+      is SignalValue.HexColorVal ->
+        sb.append("{\"kind\":\"HEX_COLOR\",\"hex\":")
+          .append(jsonString(normalizeHexColor(signal.hex)))
+          .append("}")
       SignalValue.Unconnected -> sb.append("{\"kind\":\"UNCONNECTED\"}")
     }
   }
@@ -315,6 +384,14 @@ object CircuitSaveCodec {
           x = (map["x"] as? Number)?.toDouble() ?: 0.0,
           y = (map["y"] as? Number)?.toDouble() ?: 0.0,
         )
+      "RGB" ->
+        SignalValue.RgbVal(
+          r = ((map["r"] as? Number)?.toInt() ?: 0).coerceIn(0, 255),
+          g = ((map["g"] as? Number)?.toInt() ?: 0).coerceIn(0, 255),
+          b = ((map["b"] as? Number)?.toInt() ?: 0).coerceIn(0, 255),
+        )
+      "HEX_COLOR" ->
+        SignalValue.HexColorVal(normalizeHexColor(map["hex"] as? String ?: "#FF9100"))
       else -> SignalValue.Unconnected
     }
   }

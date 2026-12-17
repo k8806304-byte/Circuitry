@@ -9,6 +9,9 @@ import com.example.circuit.model.SignalType
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.Wire
 import com.example.circuit.model.formatNumberClean
+import com.example.circuit.model.normalizeHexColor
+import com.example.circuit.model.parseHexToRgb
+import com.example.circuit.model.rgbToHex
 import com.example.circuit.model.roundMax4Decimals
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -239,6 +242,48 @@ object CircuitSimulator {
         )
     }
 
+    // 4c. Process 8-Bit Memory (permanent, 8 addressable slots 1..8):
+    // Addr selects slot 1..8 (wired Number or config.memory8Address fallback);
+    // Clr=TRUE clears ONLY the current active address;
+    // Set (non-Unconnected Universal) permanently writes to the current active address;
+    // Out continuously emits the value stored at the current active address.
+    for (comp in components) {
+      if (comp.type != ComponentType.MEMORY_8BIT) continue
+      val current = stateMap[comp.id] ?: continue
+      val resolvedInputs = resolveInputs(current, wiresByTarget, stateMap)
+      val addrRaw =
+        (resolvedInputs["addr"] as? SignalValue.NumberVal)?.value
+          ?: current.config.memory8Address.coerceIn(1, 8).toDouble()
+      val addr = round(addrRaw).toInt().coerceIn(1, 8)
+      val clrSig = (resolvedInputs["clr"] as? SignalValue.BoolVal)?.value ?: false
+      val setSig = resolvedInputs["set"] ?: SignalValue.Unconnected
+
+      val nextSlots = current.runtime.memory8Slots.toMutableMap()
+      if (clrSig) {
+        nextSlots.remove(addr)
+      } else if (setSig != SignalValue.Unconnected) {
+        nextSlots[addr] = setSig
+      }
+      val outVal = nextSlots[addr] ?: SignalValue.Unconnected
+
+      if (
+        nextSlots != current.runtime.memory8Slots ||
+          outVal != current.runtime.outputs["out"]
+      ) {
+        sequentialChanged = true
+      }
+
+      stateMap[comp.id] =
+        current.copy(
+          runtime =
+            current.runtime.copy(
+              inputs = resolvedInputs,
+              memory8Slots = nextSlots.toMap(),
+              outputs = mapOf("out" to outVal),
+            ),
+        )
+    }
+
     // 5. Re-propagate if any sequential counter or memory changed so downstream nodes update immediately
     if (sequentialChanged) {
       propagateCombinational(components, wiresByTarget, stateMap)
@@ -283,7 +328,7 @@ object CircuitSimulator {
                 litPixels = newPixels,
               ),
           )
-      } else if (current.type == ComponentType.SCREEN) {
+      } else if (current.type == ComponentType.SCREEN || current.type == ComponentType.LAMP) {
         stateMap[comp.id] =
           current.copy(runtime = current.runtime.copy(inputs = resolvedInputs))
       }
@@ -379,7 +424,8 @@ object CircuitSimulator {
 
     return when (comp.type) {
       ComponentType.SCREEN,
-      ComponentType.SCREEN_8X8 -> emptyMap<String, SignalValue>() to false
+      ComponentType.SCREEN_8X8,
+      ComponentType.LAMP -> emptyMap<String, SignalValue>() to false
 
       ComponentType.BUTTON ->
         mapOf("out" to SignalValue.BoolVal(comp.runtime.buttonActive)) to false
@@ -400,6 +446,13 @@ object CircuitSimulator {
             ConstantMode.NUMBER -> SignalValue.NumberVal(roundMax4Decimals(comp.config.constantNumber))
             ConstantMode.STRING -> SignalValue.StringVal(comp.config.constantString)
             ConstantMode.BOOL -> SignalValue.BoolVal(comp.config.constantBool)
+            ConstantMode.VECTOR2 ->
+              SignalValue.Vector2Val(
+                roundMax4Decimals(comp.config.constantVecX),
+                roundMax4Decimals(comp.config.constantVecY),
+              )
+            ConstantMode.HEX_COLOR ->
+              SignalValue.HexColorVal(normalizeHexColor(comp.config.constantHexColor))
           }
         mapOf("out" to outVal) to false
       }
@@ -409,6 +462,38 @@ object CircuitSimulator {
 
       ComponentType.MEMORY_1BIT ->
         mapOf("out" to comp.runtime.releasedMemoryValue) to false
+
+      ComponentType.MEMORY_8BIT -> {
+        val addrRaw =
+          (inputs["addr"] as? SignalValue.NumberVal)?.value
+            ?: comp.config.memory8Address.coerceIn(1, 8).toDouble()
+        val addr = round(addrRaw).toInt().coerceIn(1, 8)
+        val outVal = comp.runtime.memory8Slots[addr] ?: SignalValue.Unconnected
+        mapOf("out" to outVal) to false
+      }
+
+      ComponentType.RGB_SOURCE -> {
+        val (r, g, b) = parseHexToRgb(comp.config.rgbSourceHex) ?: Triple(56, 189, 248)
+        mapOf("out" to SignalValue.RgbVal(r, g, b)) to false
+      }
+
+      ComponentType.HEX_ENCODER -> {
+        val rgb =
+          when (val sig = inputs["in"]) {
+            is SignalValue.RgbVal -> sig.clamped()
+            is SignalValue.HexColorVal -> {
+              val t = parseHexToRgb(sig.hex) ?: Triple(0, 0, 0)
+              SignalValue.RgbVal(t.first, t.second, t.third)
+            }
+            else ->
+              SignalValue.RgbVal(
+                comp.config.hexEncoderR.coerceIn(0, 255),
+                comp.config.hexEncoderG.coerceIn(0, 255),
+                comp.config.hexEncoderB.coerceIn(0, 255),
+              )
+          }
+        mapOf("out" to SignalValue.HexColorVal(rgbToHex(rgb.r, rgb.g, rgb.b))) to false
+      }
 
       ComponentType.ADD ->
         mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(num("a") + num("b")))) to false

@@ -69,6 +69,9 @@ import com.example.circuit.model.SignalValue
 import com.example.circuit.model.Wire
 import com.example.circuit.model.formatNumberClean
 import com.example.circuit.model.formatShort
+import com.example.circuit.model.hexToComposeColor
+import com.example.circuit.model.normalizeHexColor
+import com.example.circuit.model.resolveHexSignalColor
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.AmoledBlack
@@ -77,7 +80,9 @@ import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NodeBoolOrange
+import com.example.ui.theme.NodeHexOrange
 import com.example.ui.theme.NodeNumberGreen
+import com.example.ui.theme.NodeRgbCyan
 import com.example.ui.theme.NodeStringViolet
 import com.example.ui.theme.NodeUniversalWhite
 import com.example.ui.theme.NodeVectorPurple
@@ -128,6 +133,10 @@ fun describeComponentBackend(
               p.signalType == SignalType.VECTOR2 &&
                 (comp.config.constA != 0.0 || comp.config.constB != 0.0) ->
                 "(${formatNumberClean(comp.config.constA)},${formatNumberClean(comp.config.constB)})"
+              p.signalType == SignalType.HEX_COLOR && comp.type == ComponentType.LAMP ->
+                normalizeHexColor(comp.config.lampDefaultHex)
+              p.signalType == SignalType.RGB && comp.type == ComponentType.HEX_ENCODER ->
+                "RGB(${comp.config.hexEncoderR},${comp.config.hexEncoderG},${comp.config.hexEncoderB})"
               else -> "--"
             }
           } else {
@@ -150,8 +159,9 @@ fun describeComponentBackend(
 
   val functionSummary =
     when (comp.type) {
-      ComponentType.SCREEN -> "Render live Uni signal or custom text"
-      ComponentType.SCREEN_8X8 -> "Plot pixel(floor(X), floor(Y)) on ${comp.config.screen8x8Resolution}x grid"
+      ComponentType.SCREEN -> "Render live Uni signal or custom text tinted by Hex"
+      ComponentType.SCREEN_8X8 -> "Plot pixel(floor(X), floor(Y)) on ${comp.config.screen8x8Resolution}x grid with Hex tint"
+      ComponentType.LAMP -> "Glows on Bool=TRUE using Hex Color (or default Hex)"
       ComponentType.ADD -> "Out = A + B"
       ComponentType.SUBTRACT -> "Out = A - B"
       ComponentType.DIVIDE -> "Out = A ÷ B (ERR on B=0)"
@@ -196,6 +206,9 @@ fun describeComponentBackend(
       ComponentType.STRING_UPPERCASE -> "Out = UPPERCASE(Str)"
       ComponentType.STRING_INSERT -> "Insert Str into Srcstr between Ind1..Ind2"
       ComponentType.MEMORY_1BIT -> "Sav->Store | Rel->Latch Out | Rst->Default"
+      ComponentType.MEMORY_8BIT -> "Addr(1..8) | Set->Store | Clr->Clear Slot"
+      ComponentType.RGB_SOURCE -> "Wheel Hex -> RGB(R, G, B) output"
+      ComponentType.HEX_ENCODER -> "RGB(R, G, B) -> #RRGGBB Hex Color"
       ComponentType.VECTOR2_SPLIT -> "X = Vec.x, Y = Vec.y"
       ComponentType.VECTOR2_DIST_DIAGONAL -> "Out = hypot(X, Y) = √(X²+Y²)"
       ComponentType.VECTOR2_DIST_STRAIGHT -> "Out = |X| + |Y| (grid path)"
@@ -213,6 +226,7 @@ fun describeComponentBackend(
         add("Res=${comp.config.screen8x8Resolution}x")
         add("Trail=${if (comp.config.screen8x8KeepTrail) "ON" else "OFF"}")
       }
+      ComponentType.LAMP -> add("Hex=${normalizeHexColor(comp.config.lampDefaultHex)}")
       ComponentType.COUNTER -> {
         add("Step=${formatNumberClean(comp.config.counterStep)}")
         add("Def=${formatNumberClean(comp.config.counterDefault)}")
@@ -249,8 +263,14 @@ fun describeComponentBackend(
           ConstantMode.NUMBER -> add("Val=${formatNumberClean(comp.config.constantNumber)}")
           ConstantMode.STRING -> add("Str=\"${comp.config.constantString}\"")
           ConstantMode.BOOL -> add("Bool=${comp.config.constantBool}")
+          ConstantMode.VECTOR2 -> add("Vec2=(${formatNumberClean(comp.config.constantVecX)},${formatNumberClean(comp.config.constantVecY)})")
+          ConstantMode.HEX_COLOR -> add("Hex=${normalizeHexColor(comp.config.constantHexColor)}")
         }
       ComponentType.MEMORY_1BIT -> add("Def=${comp.config.memoryDefaultSignal().formatShort()}")
+      ComponentType.MEMORY_8BIT -> add("Addr=${comp.config.memory8Address.coerceIn(1, 8)}")
+      ComponentType.RGB_SOURCE -> add("Hex=${normalizeHexColor(comp.config.rgbSourceHex, "#38BDF8")}")
+      ComponentType.HEX_ENCODER ->
+        add("RGB=(${comp.config.hexEncoderR},${comp.config.hexEncoderG},${comp.config.hexEncoderB})")
       ComponentType.STRING_CONCAT,
       ComponentType.STRING_COMPARE_BOOL,
       ComponentType.STRING_COMPARE_STR -> {
@@ -295,8 +315,20 @@ fun describeComponentBackend(
     when (comp.type) {
       ComponentType.SCREEN_8X8 ->
         "Res=${comp.config.screen8x8Resolution}x | Lit=${comp.runtime.litPixels.size}px"
+      ComponentType.LAMP -> {
+        val on = (comp.runtime.inputs["in"] as? SignalValue.BoolVal)?.value == true
+        val hex = (comp.runtime.inputs["color"] as? SignalValue.HexColorVal)?.hex ?: comp.config.lampDefaultHex
+        "${if (on) "LIT" else "OFF"} | ${normalizeHexColor(hex)}"
+      }
       ComponentType.MEMORY_1BIT ->
         "Saved=${comp.runtime.savedMemoryValue.formatShort()} | Rel=${comp.runtime.releasedMemoryValue.formatShort()}"
+      ComponentType.MEMORY_8BIT -> {
+        val curAddr =
+          round((comp.runtime.inputs["addr"] as? SignalValue.NumberVal)?.value ?: comp.config.memory8Address.toDouble())
+            .toInt()
+            .coerceIn(1, 8)
+        "Slot#$curAddr | Used=${comp.runtime.memory8Slots.size}/8 | Out=${(comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()}"
+      }
       ComponentType.COUNTER ->
         "Count=${formatNumberClean(comp.runtime.counterValue)}"
       ComponentType.TOUCHSCREEN,
@@ -602,7 +634,8 @@ fun OverviewDisplayInspectorModal(
       }
 
       if (isPixelScreen) {
-        val litColor = Color(comp.config.screen8x8ColorArgb)
+        val litColor =
+          resolveHexSignalColor(comp.runtime.inputs["color"]) ?: Color(comp.config.screen8x8ColorArgb)
         Box(
           modifier =
             Modifier
@@ -768,9 +801,75 @@ fun OverviewDisplayInspectorModal(
           fontFamily = JetBrainsMonoFontFamily,
           color = TextMuted,
         )
+      } else if (comp.type == ComponentType.LAMP) {
+        val isLit = (comp.runtime.inputs["in"] as? SignalValue.BoolVal)?.value == true
+        val resolvedColor =
+          resolveHexSignalColor(comp.runtime.inputs["color"])
+            ?: hexToComposeColor(comp.config.lampDefaultHex)
+        val hexLabel =
+          (comp.runtime.inputs["color"] as? SignalValue.HexColorVal)?.hex
+            ?: normalizeHexColor(comp.config.lampDefaultHex)
+        Box(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .height(140.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(if (isLit) resolvedColor.copy(alpha = 0.22f) else AmoledBlack)
+              .border(1.5.dp, if (isLit) resolvedColor else BorderActive, RoundedCornerShape(14.dp)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(
+              modifier =
+                Modifier
+                  .size(44.dp)
+                  .clip(CircleShape)
+                  .background(if (isLit) resolvedColor else resolvedColor.copy(alpha = 0.18f))
+                  .border(2.dp, resolvedColor, CircleShape),
+            )
+            Text(
+              text = "${if (isLit) "LAMP ON" else "LAMP OFF"} • $hexLabel",
+              style = MaterialTheme.typography.titleSmall,
+              fontFamily = JetBrainsMonoFontFamily,
+              color = if (isLit) resolvedColor else TextMuted,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+        val overview = remember(comp, wires) { describeComponentBackend(comp, wires) }
+        Column(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(12.dp))
+              .background(SurfaceCard)
+              .padding(12.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Text(
+            text = "Function: ${overview.functionSummary}",
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = JetBrainsMonoFontFamily,
+            color = TextPrimary,
+          )
+          Text(
+            text = "In: ${overview.inputsSummary}",
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = JetBrainsMonoFontFamily,
+            color = TextSecondary,
+          )
+          Text(
+            text = "Fallback: ${overview.fallbacksSummary}",
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = JetBrainsMonoFontFamily,
+            color = TextMuted,
+          )
+        }
       } else {
         val isWired = wires.any { it.toComponentId == comp.id && it.toPortId == "in" }
         val inSig = comp.runtime.inputs["in"] ?: SignalValue.Unconnected
+        val hexOverride = resolveHexSignalColor(comp.runtime.inputs["color"])
         val displayVal =
           if (isWired) inSig.formatShort()
           else comp.config.customDisplayText.ifBlank { "--" }
@@ -781,14 +880,14 @@ fun OverviewDisplayInspectorModal(
               .height(140.dp)
               .clip(RoundedCornerShape(14.dp))
               .background(AmoledBlack)
-              .border(1.5.dp, BorderActive, RoundedCornerShape(14.dp)),
+              .border(1.5.dp, hexOverride?.copy(alpha = 0.7f) ?: BorderActive, RoundedCornerShape(14.dp)),
           contentAlignment = Alignment.Center,
         ) {
           Text(
             text = displayVal,
             style = MaterialTheme.typography.headlineSmall,
             fontFamily = JetBrainsMonoFontFamily,
-            color = if (isWired) AccentCyan else NodeUniversalWhite,
+            color = hexOverride ?: if (isWired) AccentCyan else NodeUniversalWhite,
             fontWeight = FontWeight.Bold,
           )
         }

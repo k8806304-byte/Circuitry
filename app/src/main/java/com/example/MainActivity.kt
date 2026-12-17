@@ -194,7 +194,14 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       onResetMemory = viewModel::resetMemoryValue,
       onUpdateMemoryStoredValue = viewModel::updateMemoryStoredValue,
       onUpdateMemoryDefaultConfig = viewModel::updateMemoryDefaultConfig,
+      onUpdateMemory8Address = viewModel::updateMemory8Address,
+      onUpdateMemory8SlotValue = viewModel::updateMemory8SlotValue,
+      onClearMemory8Slot = viewModel::clearMemory8Slot,
+      onResetAllMemory8Slots = viewModel::resetAllMemory8Slots,
       onUpdateConstantConfig = viewModel::updateConstantConfig,
+      onUpdateRgbSourceHex = viewModel::updateRgbSourceHex,
+      onUpdateHexEncoderRgb = viewModel::updateHexEncoderRgb,
+      onUpdateLampDefaultHex = viewModel::updateLampDefaultHex,
       onUpdateButtonToggleable = viewModel::updateButtonToggleable,
       onUpdateDualButtonToggleable = viewModel::updateDualButtonToggleable,
       onUpdateScreenCustomText = viewModel::updateScreenCustomText,
@@ -323,7 +330,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         },
         onExportLog = { logText ->
           pendingBugLogText = logText
-          createBugLogLauncher.launch("circuitry_v175_debugger_log.txt")
+          createBugLogLauncher.launch("circuitry_v18_debugger_log.txt")
         },
         onClose = viewModel::closeBugTester,
         onStepTick = viewModel::stepSimulationOnce,
@@ -338,7 +345,13 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         onResetCounter = viewModel::resetCounterValue,
         onResetMemory = viewModel::resetMemoryValue,
         onUpdateMemoryDefaultConfig = viewModel::updateMemoryDefaultConfig,
+        onUpdateMemory8Address = viewModel::updateMemory8Address,
+        onClearMemory8Slot = viewModel::clearMemory8Slot,
+        onResetAllMemory8Slots = viewModel::resetAllMemory8Slots,
         onUpdateConstantConfig = viewModel::updateConstantConfig,
+        onUpdateRgbSourceHex = viewModel::updateRgbSourceHex,
+        onUpdateHexEncoderRgb = viewModel::updateHexEncoderRgb,
+        onUpdateLampDefaultHex = viewModel::updateLampDefaultHex,
         onUpdateButtonToggleable = viewModel::updateButtonToggleable,
         onUpdateScreenCustomText = viewModel::updateScreenCustomText,
         onUpdate8x8Config = viewModel::update8x8Config,

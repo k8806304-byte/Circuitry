@@ -14,6 +14,11 @@ import com.example.circuit.model.ConstantMode
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.Wire
 import com.example.circuit.model.formatShort
+import com.example.circuit.model.hexToHsv
+import com.example.circuit.model.hsvToHex
+import com.example.circuit.model.parseClipboardToHex
+import com.example.circuit.model.parseHexToRgb
+import com.example.circuit.model.rgbToHex
 import java.nio.file.Files
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -1018,7 +1023,7 @@ class CircuitSimulatorTest {
     val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
 
-    assertEquals("1.75", decoded.appVersion)
+    assertEquals("1.8", decoded.appVersion)
     val decTouch = decoded.components.first { it.id == "t1" }
     val decSplit = decoded.components.first { it.id == "v1" }
     val decMem = decoded.components.first { it.id == "m1" }
@@ -1142,7 +1147,279 @@ class CircuitSimulatorTest {
   }
 
   @Test
-  fun `debugger audits backend deep accuracy all 53 components and 10 mixed wiring combos per part`() = runTest {
+  fun `v1_8 rgb source hex encoder and color helpers translate accurately`() {
+    assertEquals("#38BDF8", rgbToHex(56, 189, 248))
+    assertEquals(Triple(56, 189, 248), parseHexToRgb("#38bdf8"))
+    val (h, s, v) = hexToHsv("#FF9100")
+    assertEquals("#FF9100", hsvToHex(h, s, v))
+    assertEquals("#38BDF8", parseClipboardToHex("RGB(56, 189, 248)"))
+    assertEquals("#33BBFF", parseClipboardToHex("#3bf"))
+
+    val rgbSrc =
+      CircuitComponent(
+        id = "rgb",
+        type = ComponentType.RGB_SOURCE,
+        gridX = 0,
+        gridY = 0,
+        config = ComponentConfig(rgbSourceHex = "#22D3EE"),
+      )
+    val hexEncWired = CircuitComponent(id = "hexc", type = ComponentType.HEX_ENCODER, gridX = 3, gridY = 0)
+    val hexEncFallback =
+      CircuitComponent(
+        id = "hexfb",
+        type = ComponentType.HEX_ENCODER,
+        gridX = 3,
+        gridY = 3,
+        config = ComponentConfig(hexEncoderR = 255, hexEncoderG = 94, hexEncoderB = 20),
+      )
+
+    val res =
+      CircuitSimulator.step(
+        listOf(rgbSrc, hexEncWired, hexEncFallback),
+        listOf(Wire("w1", "rgb", "out", "hexc", "in")),
+        100L,
+      ).associateBy { it.id }
+
+    assertEquals(SignalValue.RgbVal(34, 211, 238), res["rgb"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.HexColorVal("#22D3EE"), res["hexc"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.HexColorVal("#FF5E14"), res["hexfb"]!!.runtime.outputs["out"])
+  }
+
+  @Test
+  fun `v1_8 lamp activation and hex color wiring with fallback`() {
+    val btnOn =
+      CircuitComponent(
+        id = "btn",
+        type = ComponentType.BUTTON,
+        gridX = 0,
+        gridY = 0,
+        config = ComponentConfig(buttonToggleable = true),
+        runtime = ComponentRuntime(buttonActive = true),
+      )
+    val hexConst =
+      CircuitComponent(
+        id = "hex",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 3,
+        config = ComponentConfig(constantMode = ConstantMode.HEX_COLOR, constantHexColor = "#A855F7"),
+      )
+    val lamp =
+      CircuitComponent(
+        id = "lamp",
+        type = ComponentType.LAMP,
+        gridX = 3,
+        gridY = 0,
+        config = ComponentConfig(lampDefaultHex = "#FF9100"),
+      )
+
+    // Activated with fallback Hex
+    var res =
+      CircuitSimulator.step(listOf(btnOn, hexConst, lamp), listOf(Wire("w1", "btn", "out", "lamp", "in")), 100L)
+        .associateBy { it.id }
+    assertEquals(SignalValue.BoolVal(true), res["lamp"]!!.runtime.inputs["in"])
+    assertEquals(SignalValue.Unconnected, res["lamp"]!!.runtime.inputs["color"])
+
+    // Activated with wired Hex color
+    res =
+      CircuitSimulator.step(
+        listOf(btnOn, hexConst, lamp),
+        listOf(Wire("w1", "btn", "out", "lamp", "in"), Wire("w2", "hex", "out", "lamp", "color")),
+        200L,
+      ).associateBy { it.id }
+    assertEquals(SignalValue.HexColorVal("#A855F7"), res["lamp"]!!.runtime.inputs["color"])
+  }
+
+  @Test
+  fun `v1_8 screen and 8x8 screen accept hex color without clobbering unwired screen text`() {
+    val hexSrc =
+      CircuitComponent(
+        id = "h",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 0,
+        config = ComponentConfig(constantMode = ConstantMode.HEX_COLOR, constantHexColor = "#00E676"),
+      )
+    val scr =
+      CircuitComponent(
+        id = "scr",
+        type = ComponentType.SCREEN,
+        gridX = 3,
+        gridY = 0,
+        config = ComponentConfig(customDisplayText = "READY"),
+      )
+    val px = CircuitComponent(id = "px", type = ComponentType.SCREEN_8X8, gridX = 3, gridY = 3)
+    val wires =
+      listOf(
+        Wire("w1", "h", "out", "scr", "color"),
+        Wire("w2", "h", "out", "px", "color"),
+      )
+
+    val res = CircuitSimulator.step(listOf(hexSrc, scr, px), wires, 100L).associateBy { it.id }
+    assertEquals(SignalValue.HexColorVal("#00E676"), res["scr"]!!.runtime.inputs["color"])
+    assertEquals(SignalValue.Unconnected, res["scr"]!!.runtime.inputs["in"])
+    assertEquals("READY", res["scr"]!!.config.customDisplayText)
+    assertEquals(SignalValue.HexColorVal("#00E676"), res["px"]!!.runtime.inputs["color"])
+  }
+
+  @Test
+  fun `v1_8 constant outputs vector2 and hex color modes`() {
+    val cVec =
+      CircuitComponent(
+        id = "cv",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 0,
+        config = ComponentConfig(constantMode = ConstantMode.VECTOR2, constantVecX = 3.5, constantVecY = -2.25),
+      )
+    val cHex =
+      CircuitComponent(
+        id = "ch",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 3,
+        config = ComponentConfig(constantMode = ConstantMode.HEX_COLOR, constantHexColor = "#22d3ee"),
+      )
+    val res = CircuitSimulator.step(listOf(cVec, cHex), emptyList(), 100L).associateBy { it.id }
+    assertEquals(SignalValue.Vector2Val(3.5, -2.25), res["cv"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.HexColorVal("#22D3EE"), res["ch"]!!.runtime.outputs["out"])
+  }
+
+  @Test
+  fun `v1_8 memory 8bit stores 8 independent permanent slots and clears only active address`() {
+    val addrConst =
+      CircuitComponent(
+        id = "addr",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 0,
+        config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 1.0),
+      )
+    val clrConst =
+      CircuitComponent(
+        id = "clr",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 2,
+        config = ComponentConfig(constantMode = ConstantMode.BOOL, constantBool = false),
+      )
+    val setConst =
+      CircuitComponent(
+        id = "setv",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 4,
+        config = ComponentConfig(constantMode = ConstantMode.STRING, constantString = "SLOT_ONE"),
+      )
+    val mem8 = CircuitComponent(id = "m8", type = ComponentType.MEMORY_8BIT, gridX = 3, gridY = 0)
+    val wires =
+      listOf(
+        Wire("w1", "addr", "out", "m8", "addr"),
+        Wire("w2", "clr", "out", "m8", "clr"),
+        Wire("w3", "setv", "out", "m8", "set"),
+      )
+
+    // Store Slot 1
+    var state = CircuitSimulator.step(listOf(addrConst, clrConst, setConst, mem8), wires, 100L)
+    assertEquals(SignalValue.StringVal("SLOT_ONE"), state.first { it.id == "m8" }.runtime.outputs["out"])
+
+    // Switch to Slot 5 & store HexColorVal
+    state =
+      state.map {
+        when (it.id) {
+          "addr" -> it.copy(config = it.config.copy(constantNumber = 5.0))
+          "setv" -> it.copy(config = it.config.copy(constantMode = ConstantMode.HEX_COLOR, constantHexColor = "#38BDF8"))
+          else -> it
+        }
+      }
+    state = CircuitSimulator.step(state, wires, 200L)
+    assertEquals(SignalValue.HexColorVal("#38BDF8"), state.first { it.id == "m8" }.runtime.outputs["out"])
+    assertEquals(SignalValue.StringVal("SLOT_ONE"), state.first { it.id == "m8" }.runtime.memory8Slots[1])
+
+    // Switch back to Slot 1 (without Set) and trigger Clr -> ONLY Slot 1 clears
+    state =
+      state.map {
+        when (it.id) {
+          "addr" -> it.copy(config = it.config.copy(constantNumber = 1.0))
+          "clr" -> it.copy(config = it.config.copy(constantBool = true))
+          else -> it
+        }
+      }
+    state = CircuitSimulator.step(state, wires.filterNot { it.id == "w3" }, 300L)
+    val m8Cleared = state.first { it.id == "m8" }
+    assertEquals(SignalValue.Unconnected, m8Cleared.runtime.outputs["out"])
+    assertFalse(m8Cleared.runtime.memory8Slots.containsKey(1))
+    assertEquals(SignalValue.HexColorVal("#38BDF8"), m8Cleared.runtime.memory8Slots[5])
+  }
+
+  @Test
+  fun `v1_8 rgb and hex wiring validates color connections and rejects mismatches`() {
+    val rgb = CircuitComponent(id = "rgb", type = ComponentType.RGB_SOURCE, gridX = 0, gridY = 0)
+    val hex = CircuitComponent(id = "hex", type = ComponentType.HEX_ENCODER, gridX = 3, gridY = 0)
+    val lamp = CircuitComponent(id = "lamp", type = ComponentType.LAMP, gridX = 6, gridY = 0)
+    val scr = CircuitComponent(id = "scr", type = ComponentType.SCREEN, gridX = 6, gridY = 3)
+    val cst = CircuitComponent(id = "cst", type = ComponentType.CONSTANT, gridX = 0, gridY = 3)
+
+    val rgbOut = rgb.type.ports.first { it.id == "out" }
+    val hexIn = hex.type.ports.first { it.id == "in" }
+    val hexOut = hex.type.ports.first { it.id == "out" }
+    val lampIn = lamp.type.ports.first { it.id == "in" }
+    val lampColor = lamp.type.ports.first { it.id == "color" }
+    val scrColor = scr.type.ports.first { it.id == "color" }
+    val cstOut = cst.type.ports.first { it.id == "out" }
+
+    assertTrue(CircuitSimulator.validateWire(rgb, rgbOut, hex, hexIn) is WireValidationResult.Valid)
+    assertTrue(CircuitSimulator.validateWire(hex, hexOut, lamp, lampColor) is WireValidationResult.Valid)
+    assertTrue(CircuitSimulator.validateWire(hex, hexOut, scr, scrColor) is WireValidationResult.Valid)
+    assertTrue(CircuitSimulator.validateWire(cst, cstOut, lamp, lampColor) is WireValidationResult.Valid)
+    assertTrue(CircuitSimulator.validateWire(rgb, rgbOut, lamp, lampColor) is WireValidationResult.Invalid)
+    assertTrue(CircuitSimulator.validateWire(hex, hexOut, lamp, lampIn) is WireValidationResult.Invalid)
+  }
+
+  @Test
+  fun `v1_8 save codec round-trip preserves color components 8bit memory and constant modes`() {
+    val rgb = CircuitComponent(id = "rgb1", type = ComponentType.RGB_SOURCE, gridX = 0, gridY = 0, config = ComponentConfig(rgbSourceHex = "#A855F7"))
+    val hex = CircuitComponent(id = "hex1", type = ComponentType.HEX_ENCODER, gridX = 3, gridY = 0, config = ComponentConfig(hexEncoderR = 11, hexEncoderG = 22, hexEncoderB = 33))
+    val lamp = CircuitComponent(id = "lamp1", type = ComponentType.LAMP, gridX = 6, gridY = 0, config = ComponentConfig(lampDefaultHex = "#22D3EE"))
+    val mem8 =
+      CircuitComponent(
+        id = "mem8",
+        type = ComponentType.MEMORY_8BIT,
+        gridX = 9,
+        gridY = 0,
+        config = ComponentConfig(memory8Address = 3),
+        runtime =
+          ComponentRuntime(
+            memory8Slots = mapOf(1 to SignalValue.HexColorVal("#FF9100"), 3 to SignalValue.RgbVal(10, 20, 30)),
+          ),
+      )
+    val cVec = CircuitComponent(id = "cv1", type = ComponentType.CONSTANT, gridX = 0, gridY = 4, config = ComponentConfig(constantMode = ConstantMode.VECTOR2, constantVecX = 4.5, constantVecY = -1.25))
+    val cHex = CircuitComponent(id = "ch1", type = ComponentType.CONSTANT, gridX = 3, gridY = 4, config = ComponentConfig(constantMode = ConstantMode.HEX_COLOR, constantHexColor = "#00E676"))
+
+    val json =
+      CircuitSaveCodec.encode(
+        SavedCircuitSnapshot(
+          appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+          components = listOf(rgb, hex, lamp, mem8, cVec, cHex),
+          wires = emptyList(),
+        ),
+        "V1.8 Color & 8MEM",
+      )
+    val dec = CircuitSaveCodec.decode(json).getOrThrow()
+    assertEquals("1.8", dec.appVersion)
+    assertEquals("#A855F7", dec.components.first { it.id == "rgb1" }.config.rgbSourceHex)
+    assertEquals(22, dec.components.first { it.id == "hex1" }.config.hexEncoderG)
+    assertEquals("#22D3EE", dec.components.first { it.id == "lamp1" }.config.lampDefaultHex)
+    val decM8 = dec.components.first { it.id == "mem8" }
+    assertEquals(3, decM8.config.memory8Address)
+    assertEquals(SignalValue.HexColorVal("#FF9100"), decM8.runtime.memory8Slots[1])
+    assertEquals(SignalValue.RgbVal(10, 20, 30), decM8.runtime.memory8Slots[3])
+    assertEquals(ConstantMode.VECTOR2, dec.components.first { it.id == "cv1" }.config.constantMode)
+    assertEquals("#00E676", dec.components.first { it.id == "ch1" }.config.constantHexColor)
+  }
+
+  @Test
+  fun `debugger audits backend deep accuracy all 57 components and 1xNx4 cross matrix`() = runTest {
     val tempSavesDir = Files.createTempDirectory("circuitry_dbg_saves").toFile()
     try {
       val progressUpdates = mutableListOf<Int>()
@@ -1172,27 +1449,31 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals("1.75", report.appVersion)
-      assertEquals(53, ComponentType.entries.size)
-      assertEquals(ComponentType.entries.size * 10, expectedCombos)
-      assertEquals(530, finalComboCount)
+      assertEquals("1.8", report.appVersion)
+      assertEquals(57, ComponentType.entries.size)
+      val expectedPerComponent = 10 + ComponentType.entries.size * 4 // 10 + 228 = 238
+      assertEquals(ComponentType.entries.size * expectedPerComponent, expectedCombos)
+      assertEquals(13566, finalComboCount)
       assertTrue(report.entries.size >= ComponentType.entries.size + 9)
       assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.BACKEND })
+      assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.COLOR })
       assertTrue(report.entries.any { it.id == "backend_deep_accuracy" && it.passed })
 
-      // Every single component must have 10 mixed Proper & Improper wiring combination probes
+      // Every single component must have 10 base Proper & Improper combos + Cross-Matrix traces
       for (type in ComponentType.entries) {
         val entry = report.entries.first { it.componentType == type }
         val comboTraces = entry.traces.filter { it.taskAspect == "Proper" || it.taskAspect == "Improper" }
-        assertEquals("Expected 10 combos for ${type.name}", 10, comboTraces.size)
+        assertEquals("Expected 10 base combos for ${type.name}", 10, comboTraces.size)
         assertTrue("Expected Proper combo(s) for ${type.name}", comboTraces.any { it.taskAspect == "Proper" })
         assertTrue("Expected Improper combo(s) for ${type.name}", comboTraces.any { it.taskAspect == "Improper" })
+        assertTrue("Expected Cross-Matrix traces for ${type.name}", entry.traces.any { it.stepLabel.startsWith("Cross-Matrix [") })
       }
 
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V1.75 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V1.8 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
+      assertTrue(logText.contains("CATEGORY: COLOR"))
       assertTrue(logText.contains("Full 64x64 Matrix Sweep"))
     } finally {
       tempSavesDir.deleteRecursively()

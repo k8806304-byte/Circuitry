@@ -2,7 +2,9 @@ package com.example.circuit.model
 
 import androidx.compose.ui.graphics.Color
 import com.example.ui.theme.NodeBoolOrange
+import com.example.ui.theme.NodeHexOrange
 import com.example.ui.theme.NodeNumberGreen
+import com.example.ui.theme.NodeRgbCyan
 import com.example.ui.theme.NodeStringViolet
 import com.example.ui.theme.NodeUniversalWhite
 import com.example.ui.theme.NodeVectorPurple
@@ -23,6 +25,7 @@ enum class ComponentCategory(val displayName: String, val isUpcoming: Boolean = 
   CONTROL("Control"),
   STRING("String"),
   MEMORY("Memory"),
+  COLOR("Color"),
   VECTOR2("Vector2(X,Y)"),
   SENSORS("Sensors"),
 }
@@ -32,6 +35,8 @@ enum class SignalType(val displayName: String, val color: Color) {
   NUMBER("Number", NodeNumberGreen),
   STRING("String", NodeStringViolet),
   VECTOR2("Vector2", NodeVectorPurple),
+  RGB("RGB", NodeRgbCyan),
+  HEX_COLOR("Hex", NodeHexOrange),
   UNIVERSAL("Universal", NodeUniversalWhite),
 }
 
@@ -45,6 +50,8 @@ enum class ConstantMode(val displayName: String) {
   NUMBER("Number"),
   STRING("String"),
   BOOL("Bool"),
+  VECTOR2("Vector2"),
+  HEX_COLOR("Hex Color"),
 }
 
 sealed interface SignalValue {
@@ -55,6 +62,12 @@ sealed interface SignalValue {
   data class StringVal(val value: String) : SignalValue
 
   data class Vector2Val(val x: Double, val y: Double) : SignalValue
+
+  data class RgbVal(val r: Int, val g: Int, val b: Int) : SignalValue {
+    fun clamped(): RgbVal = RgbVal(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
+  }
+
+  data class HexColorVal(val hex: String) : SignalValue
 
   data object Unconnected : SignalValue
 }
@@ -83,10 +96,11 @@ enum class ComponentType(
     shortLabel = "SCR",
     category = ComponentCategory.DISPLAYS,
     gridSpan = 2,
-    description = "Displays a Number or True/False signal, or custom text when unwired.",
+    description = "Displays a Universal signal (or custom text) with optional Hex color override.",
     ports =
       listOf(
-        PortSpec("in", "In", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.5f),
+        PortSpec("in", "In", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.30f),
+        PortSpec("color", "Hex", NodeDirection.INPUT, SignalType.HEX_COLOR, 0f, 0.70f),
       ),
   ),
   SCREEN_8X8(
@@ -94,11 +108,24 @@ enum class ComponentType(
     shortLabel = "8x8",
     category = ComponentCategory.DISPLAYS,
     gridSpan = 2,
-    description = "8x8 pixel matrix driven by X and Y Number coordinates (0-7).",
+    description = "Pixel matrix driven by X, Y coordinates with optional Hex pixel color input.",
     ports =
       listOf(
-        PortSpec("x", "X", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.30f),
-        PortSpec("y", "Y", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.70f),
+        PortSpec("x", "X", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.22f),
+        PortSpec("y", "Y", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.50f),
+        PortSpec("color", "Hex", NodeDirection.INPUT, SignalType.HEX_COLOR, 0f, 0.78f),
+      ),
+  ),
+  LAMP(
+    displayName = "Lamp",
+    shortLabel = "LAMP",
+    category = ComponentCategory.DISPLAYS,
+    gridSpan = 2,
+    description = "Lights up when Bool is True using the Hex Color input (or default Hex).",
+    ports =
+      listOf(
+        PortSpec("in", "Bool", NodeDirection.INPUT, SignalType.BOOL, 0f, 0.30f),
+        PortSpec("color", "Hex", NodeDirection.INPUT, SignalType.HEX_COLOR, 0f, 0.70f),
       ),
   ),
 
@@ -552,7 +579,7 @@ enum class ComponentType(
     category = ComponentCategory.CONTROL,
     miniCategory = "Universal",
     gridSpan = 2,
-    description = "Outputs a configured Number, String, Bool, or Undefined Universal signal.",
+    description = "Outputs a configured Number, String, Bool, Vector2, Hex Color, or Undefined Universal signal.",
     ports =
       listOf(
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.50f),
@@ -716,6 +743,47 @@ enum class ComponentType(
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.50f),
       ),
   ),
+  MEMORY_8BIT(
+    displayName = "8-Bit Memory",
+    shortLabel = "8MEM",
+    category = ComponentCategory.MEMORY,
+    gridSpan = 2,
+    description = "Permanent 8-slot Universal memory (Addr 1–8): Set stores, Clr clears active Addr.",
+    ports =
+      listOf(
+        PortSpec("addr", "Addr", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.22f),
+        PortSpec("clr", "Clr", NodeDirection.INPUT, SignalType.BOOL, 0f, 0.50f),
+        PortSpec("set", "Set", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.78f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.50f),
+      ),
+  ),
+
+  // --- COLOR ---
+  RGB_SOURCE(
+    displayName = "RGB Source",
+    shortLabel = "RGB",
+    category = ComponentCategory.COLOR,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Circular color picker that translates Hex into an RGB(R, G, B) output.",
+    ports =
+      listOf(
+        PortSpec("out", "RGB", NodeDirection.OUTPUT, SignalType.RGB, 1f, 0.50f),
+      ),
+  ),
+  HEX_ENCODER(
+    displayName = "HEX Encoder",
+    shortLabel = "HEX",
+    category = ComponentCategory.COLOR,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Translates an incoming RGB(R, G, B) signal into a #RRGGBB Hex Color.",
+    ports =
+      listOf(
+        PortSpec("in", "RGB", NodeDirection.INPUT, SignalType.RGB, 0f, 0.50f),
+        PortSpec("out", "Hex", NodeDirection.OUTPUT, SignalType.HEX_COLOR, 1f, 0.50f),
+      ),
+  ),
 
   // --- VECTOR2: (Basic) ---
   VECTOR2_SPLIT(
@@ -833,10 +901,22 @@ data class ComponentConfig(
   val constantNumber: Double = 0.0,
   val constantString: String = "",
   val constantBool: Boolean = false,
+  val constantVecX: Double = 0.0,
+  val constantVecY: Double = 0.0,
+  val constantHexColor: String = "#FF9100",
   val memoryDefaultMode: ConstantMode = ConstantMode.UNDEFINED,
   val memoryDefaultNumber: Double = 0.0,
   val memoryDefaultString: String = "",
   val memoryDefaultBool: Boolean = false,
+  val memoryDefaultVecX: Double = 0.0,
+  val memoryDefaultVecY: Double = 0.0,
+  val memoryDefaultHexColor: String = "#FF9100",
+  val memory8Address: Int = 1,
+  val rgbSourceHex: String = "#38BDF8",
+  val hexEncoderR: Int = 255,
+  val hexEncoderG: Int = 145,
+  val hexEncoderB: Int = 0,
+  val lampDefaultHex: String = "#FF9100",
 ) {
   fun memoryDefaultSignal(): SignalValue =
     when (memoryDefaultMode) {
@@ -844,6 +924,9 @@ data class ComponentConfig(
       ConstantMode.NUMBER -> SignalValue.NumberVal(memoryDefaultNumber)
       ConstantMode.STRING -> SignalValue.StringVal(memoryDefaultString)
       ConstantMode.BOOL -> SignalValue.BoolVal(memoryDefaultBool)
+      ConstantMode.VECTOR2 ->
+        SignalValue.Vector2Val(roundMax4Decimals(memoryDefaultVecX), roundMax4Decimals(memoryDefaultVecY))
+      ConstantMode.HEX_COLOR -> SignalValue.HexColorVal(normalizeHexColor(memoryDefaultHexColor))
     }
 
   fun constNumberForPort(portId: String): Double =
@@ -851,6 +934,7 @@ data class ComponentConfig(
       "a", "ind", "ind1" -> constA
       "b", "ind2" -> constB
       "in", "action" -> constIn
+      "addr" -> memory8Address.coerceIn(1, 8).toDouble()
       else -> 0.0
     }
 
@@ -883,6 +967,7 @@ data class ComponentRuntime(
   val litPixels: Set<Pair<Int, Int>> = emptySet(),
   val savedMemoryValue: SignalValue = SignalValue.Unconnected,
   val releasedMemoryValue: SignalValue = SignalValue.Unconnected,
+  val memory8Slots: Map<Int, SignalValue> = emptyMap(),
   val touchX: Double = 0.0,
   val touchY: Double = 0.0,
   val divideByZero: Boolean = false,
@@ -966,5 +1051,122 @@ fun SignalValue.formatShort(): String =
     is SignalValue.NumberVal -> formatNumberClean(value)
     is SignalValue.StringVal -> "\"$value\""
     is SignalValue.Vector2Val -> "(${formatNumberClean(x)}, ${formatNumberClean(y)})"
+    is SignalValue.RgbVal -> "RGB(${r.coerceIn(0, 255)},${g.coerceIn(0, 255)},${b.coerceIn(0, 255)})"
+    is SignalValue.HexColorVal -> normalizeHexColor(hex)
     SignalValue.Unconnected -> "--"
+  }
+
+fun isValidHexColor(raw: String): Boolean {
+  val cleaned = raw.trim().removePrefix("#")
+  if (cleaned.length != 6 && cleaned.length != 3) return false
+  return cleaned.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+}
+
+fun normalizeHexColor(raw: String, fallback: String = "#FF9100"): String {
+  val cleaned = raw.trim().removePrefix("#").uppercase(java.util.Locale.US)
+  val expanded =
+    when {
+      cleaned.length == 6 && cleaned.all { it in '0'..'9' || it in 'A'..'F' } -> cleaned
+      cleaned.length == 3 && cleaned.all { it in '0'..'9' || it in 'A'..'F' } ->
+        buildString {
+          for (ch in cleaned) {
+            append(ch)
+            append(ch)
+          }
+        }
+      else -> return fallback
+    }
+  return "#$expanded"
+}
+
+fun parseHexToRgb(hex: String): Triple<Int, Int, Int>? {
+  val norm = normalizeHexColor(hex, fallback = "")
+  if (norm.length != 7) return null
+  val r = norm.substring(1, 3).toIntOrNull(16) ?: return null
+  val g = norm.substring(3, 5).toIntOrNull(16) ?: return null
+  val b = norm.substring(5, 7).toIntOrNull(16) ?: return null
+  return Triple(r, g, b)
+}
+
+fun rgbToHex(r: Int, g: Int, b: Int): String =
+  String.format(
+    java.util.Locale.US,
+    "#%02X%02X%02X",
+    r.coerceIn(0, 255),
+    g.coerceIn(0, 255),
+    b.coerceIn(0, 255),
+  )
+
+fun hexToComposeColor(hex: String, fallback: Color = NodeBoolOrange): Color {
+  val rgb = parseHexToRgb(hex) ?: return fallback
+  return Color(red = rgb.first / 255f, green = rgb.second / 255f, blue = rgb.third / 255f, alpha = 1f)
+}
+
+fun hexToHsv(hex: String): Triple<Float, Float, Float> {
+  val (ri, gi, bi) = parseHexToRgb(hex) ?: return Triple(0f, 1f, 1f)
+  val r = ri / 255f
+  val g = gi / 255f
+  val b = bi / 255f
+  val max = maxOf(r, g, b)
+  val min = minOf(r, g, b)
+  val delta = max - min
+  val h =
+    when {
+      delta < 1e-5f -> 0f
+      max == r -> 60f * (((g - b) / delta) % 6f)
+      max == g -> 60f * (((b - r) / delta) + 2f)
+      else -> 60f * (((r - g) / delta) + 4f)
+    }.let { if (it < 0f) it + 360f else it }
+  val s = if (max < 1e-5f) 0f else delta / max
+  return Triple(h, s.coerceIn(0f, 1f), max.coerceIn(0f, 1f))
+}
+
+fun hsvToHex(hueDeg: Float, sat: Float, value: Float): String {
+  val h = ((hueDeg % 360f) + 360f) % 360f
+  val s = sat.coerceIn(0f, 1f)
+  val v = value.coerceIn(0f, 1f)
+  val c = v * s
+  val x = c * (1f - kotlin.math.abs((h / 60f) % 2f - 1f))
+  val m = v - c
+  val (rp, gp, bp) =
+    when {
+      h < 60f -> Triple(c, x, 0f)
+      h < 120f -> Triple(x, c, 0f)
+      h < 180f -> Triple(0f, c, x)
+      h < 240f -> Triple(0f, x, c)
+      h < 300f -> Triple(x, 0f, c)
+      else -> Triple(c, 0f, x)
+    }
+  val r = kotlin.math.round((rp + m) * 255f).toInt().coerceIn(0, 255)
+  val g = kotlin.math.round((gp + m) * 255f).toInt().coerceIn(0, 255)
+  val b = kotlin.math.round((bp + m) * 255f).toInt().coerceIn(0, 255)
+  return rgbToHex(r, g, b)
+}
+
+fun parseClipboardToHex(clip: String): String? {
+  val trimmed = clip.trim()
+  if (trimmed.isEmpty()) return null
+  if (isValidHexColor(trimmed)) {
+    return normalizeHexColor(trimmed)
+  }
+  val nums =
+    Regex("-?\\d+")
+      .findAll(trimmed)
+      .mapNotNull { it.value.toIntOrNull() }
+      .toList()
+  if (nums.size >= 3) {
+    return rgbToHex(nums[0], nums[1], nums[2])
+  }
+  return null
+}
+
+fun resolveHexSignalColor(signal: SignalValue?): Color? =
+  when (signal) {
+    is SignalValue.HexColorVal -> hexToComposeColor(signal.hex)
+    is SignalValue.StringVal -> if (isValidHexColor(signal.value)) hexToComposeColor(signal.value) else null
+    is SignalValue.RgbVal -> {
+      val c = signal.clamped()
+      Color(red = c.r / 255f, green = c.g / 255f, blue = c.b / 255f, alpha = 1f)
+    }
+    else -> null
   }

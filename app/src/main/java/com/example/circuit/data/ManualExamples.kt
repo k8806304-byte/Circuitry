@@ -75,6 +75,18 @@ object ManualRepository {
         detail = "(X, Y) coordinate pair signal carrying detailed decimals from Sensors and Vector2 blocks.",
         example = "(2.4375, -1.8125)",
       ),
+      ShortenedIoEntry(
+        symbol = "RGB",
+        meaning = "Red, Green, Blue",
+        detail = "Three-channel color signal (0–255 each) produced by RGB Source and decoded by HEX Encoder.",
+        example = "RGB(56, 189, 248)",
+      ),
+      ShortenedIoEntry(
+        symbol = "Hex",
+        meaning = "Hex Color",
+        detail = "Orange #RRGGBB color signal that tints Screens, 8x8 pixel displays, and Lamps.",
+        example = "#FF9100",
+      ),
     )
 
   fun getEntry(type: ComponentType): ManualEntry =
@@ -82,32 +94,46 @@ object ManualRepository {
       ComponentType.SCREEN ->
         ManualEntry(
           type = type,
-          explanation = "Shows any wired Bool, Number, or String signal on a pure black display. If unwired, it shows your configured custom text.",
-          formula = "Wired In overrides Custom Text",
+          explanation = "Shows any wired Universal signal (or custom text when unwired). Wire the orange Hex Color node to tint the displayed text color.",
+          formula = "Text = In | Color = Hex (if wired)",
           computations =
             listOf(
-              ComputationRow("In = TRUE (wired)", "Displays TRUE"),
-              ComputationRow("In = 42.5 (wired)", "Displays 42.5"),
-              ComputationRow("In = \"HELLO\" (wired)", "Displays HELLO"),
-              ComputationRow("Unwired + Custom=\"OK\"", "Displays OK"),
+              ComputationRow("In = TRUE, Hex = #FF5252", "Displays red TRUE"),
+              ComputationRow("In = 42.5, Hex unwired", "Displays green 42.5"),
+              ComputationRow("In unwired, Custom=\"OK\", Hex=#38BDF8", "Displays cyan OK"),
             ),
-          futureUseTitle = "Live Logic Debugger",
-          futureUseRecipe = "Wire a Screen to any Gate, String, Memory, or Math Out port to inspect live values as your circuit runs.",
+          futureUseTitle = "Color-Coded Status Display",
+          futureUseRecipe = "Drive Hex from HEX Encoder or a Mux with two Hex Constants (#00E676 vs #FF5252) to tint status readouts.",
         )
 
       ComponentType.SCREEN_8X8 ->
         ManualEntry(
           type = type,
-          explanation = "Lights individual pixels on an 8x, 16x, 32x, or 64x matrix at integer X and Y coordinates (0..Res-1). Past positions stay colored while trail mode is on.",
-          formula = "Pixel(floor(X), floor(Y)) for 0 <= X,Y < Res (8/16/32/64)",
+          explanation = "Lights pixels on an 8x, 16x, 32x, or 64x matrix at integer X and Y coordinates. Wiring the orange Hex node dynamically controls pixel color.",
+          formula = "Pixel(floor(X), floor(Y)) tinted by Hex",
           computations =
             listOf(
-              ComputationRow("Res = 8x, X = 0, Y = 0", "Lights top-left pixel (0,0)"),
+              ComputationRow("Res = 8x, X = 0, Y = 0, Hex = #FF9100", "Lights orange pixel (0,0)"),
               ComputationRow("Res = 16x, X = 12, Y = 15", "Lights (12,15); past pixels stay lit"),
               ComputationRow("Res = 64x, X = 63, Y = 63", "Lights bottom-right corner (63,63)"),
             ),
-          futureUseTitle = "High-Res Pixel Plotter",
-          futureUseRecipe = "Configure Resolution to 32x or 64x in Config, then wire two Counters -> X and Y to draw detailed pixel paths.",
+          futureUseTitle = "Dynamic Color Pixel Plotter",
+          futureUseRecipe = "Wire RGB Source -> HEX Encoder -> 8x8 Screen Hex node while Counters sweep X & Y.",
+        )
+
+      ComponentType.LAMP ->
+        ManualEntry(
+          type = type,
+          explanation = "Illuminating indicator lamp with two inputs: Bool to turn ON/OFF and orange Hex Color to set glow color (falls back to configured default Hex).",
+          formula = "Lit = Bool | Color = Hex (or Default Hex)",
+          computations =
+            listOf(
+              ComputationRow("Bool = TRUE, Hex = #00E676", "Lamp glows bright green"),
+              ComputationRow("Bool = TRUE, Hex unwired", "Glows with Default Hex (#FF9100)"),
+              ComputationRow("Bool = FALSE", "Lamp stays OFF (dimmed)"),
+            ),
+          futureUseTitle = "Custom Color Alert Indicator",
+          futureUseRecipe = "Connect a Logic Gate -> Bool and HEX Encoder -> Hex so your Lamp turns on in any custom color.",
         )
 
       ComponentType.ADD ->
@@ -592,17 +618,18 @@ object ManualRepository {
       ComponentType.CONSTANT ->
         ManualEntry(
           type = type,
-          explanation = "Universal signal source that can connect to ANY input (Bool, Number, String, or Universal). Configure it as Number, String, Bool, or Undefined.",
-          formula = "Out = Configured Number / String / Bool / Undefined",
+          explanation = "Universal signal source that can connect to ANY input. Configure it as Number, String, Bool, Vector2, Hex Color, or Undefined.",
+          formula = "Out = Configured Num / Str / Bool / Vec2 / Hex / Undef",
           computations =
             listOf(
               ComputationRow("Mode = Number (42)", "Out = 42 (Universal)"),
               ComputationRow("Mode = String (\"Hi\")", "Out = \"Hi\" (Universal)"),
               ComputationRow("Mode = Bool (TRUE)", "Out = TRUE (Universal)"),
-              ComputationRow("Mode = Undefined", "Out = -- (Unconnected)"),
+              ComputationRow("Mode = Vector2 (3, 4)", "Out = (3, 4) (Universal)"),
+              ComputationRow("Mode = Hex Color (#FF9100)", "Out = #FF9100 (Universal)"),
             ),
-          futureUseTitle = "Preset Data Source",
-          futureUseRecipe = "Feed a Constant String into 1-Bit Memory Val or Compare(Str) to build a stored passcode.",
+          futureUseTitle = "Universal Preset Source",
+          futureUseRecipe = "Feed a Constant Vector2 into Distance, a Constant Hex into Lamp, or String into 8-Bit Memory Set.",
         )
 
       ComponentType.STRING_CONCAT ->
@@ -770,6 +797,51 @@ object ManualRepository {
             ),
           futureUseTitle = "Latched Persistent Register",
           futureUseRecipe = "Edit Stored Value or Default Value in Config, or wire Buttons to Sav, Rel, and Rst to latch Numbers, Bools, or Strings permanently.",
+        )
+
+      ComponentType.MEMORY_8BIT ->
+        ManualEntry(
+          type = type,
+          explanation = "Permanent 8-slot Universal memory storing 8 independent values at addresses 1 through 8. Set stores a value at the active Addr and keeps it permanently across address switches unless cleared by Clr (current Addr only) or reset in Config.",
+          formula = "Addr (1..8) selects slot | Set writes | Clr clears current slot",
+          computations =
+            listOf(
+              ComputationRow("Addr = 1, Set = \"KEY\"", "Stores \"KEY\" at Slot 1; Out = \"KEY\""),
+              ComputationRow("Addr = 2, Set = 99", "Stores 99 at Slot 2; Slot 1 keeps \"KEY\""),
+              ComputationRow("Addr = 1, Clr = TRUE", "Clears Slot 1 only; Slot 2 keeps 99"),
+            ),
+          futureUseTitle = "8-Slot Palette or Data Bank",
+          futureUseRecipe = "Drive Addr with a Counter (1..8) to cycle through 8 saved preset colors, messages, or numbers.",
+        )
+
+      ComponentType.RGB_SOURCE ->
+        ManualEntry(
+          type = type,
+          explanation = "Color picker source with a circular HSV color wheel inside Config. Picking a color sets its Hex value, translates it live to RGB(R, G, B), and includes Copy/Paste buttons below the wheel.",
+          formula = "Wheel Hex -> RGB(R, G, B) output",
+          computations =
+            listOf(
+              ComputationRow("Hex = #FF0000", "Out = RGB(255, 0, 0)"),
+              ComputationRow("Hex = #38BDF8", "Out = RGB(56, 189, 248)"),
+              ComputationRow("Paste \"#00E676\"", "Updates wheel & outputs RGB(0, 230, 118)"),
+            ),
+          futureUseTitle = "Visual Color Generator",
+          futureUseRecipe = "Wire RGB Source -> HEX Encoder -> Lamp or 8x8 Screen to customize colors interactively.",
+        )
+
+      ComponentType.HEX_ENCODER ->
+        ManualEntry(
+          type = type,
+          explanation = "Translates an incoming RGB(R, G, B) signal into an orange #RRGGBB Hex Color output for Screens, 8x8 matrices, and Lamps.",
+          formula = "Out = #RRGGBB from RGB(R, G, B)",
+          computations =
+            listOf(
+              ComputationRow("In = RGB(255, 145, 0)", "Out = #FF9100"),
+              ComputationRow("In = RGB(0, 230, 118)", "Out = #00E676"),
+              ComputationRow("Unwired fallback (56, 189, 248)", "Out = #38BDF8"),
+            ),
+          futureUseTitle = "RGB-to-Display Bridge",
+          futureUseRecipe = "Place HEX Encoder after RGB Source or 8-Bit Memory to tint Screen text, 8x8 pixels, or Lamp glow.",
         )
 
       ComponentType.VECTOR2_SPLIT ->
