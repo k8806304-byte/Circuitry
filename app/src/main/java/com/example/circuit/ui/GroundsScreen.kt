@@ -106,108 +106,119 @@ fun GroundsScreen(
   val density = LocalDensity.current
   val pxPerUnit = with(density) { 26.dp.toPx() }
   val uiPlacers = remember(components) { components.filter { it.type == ComponentType.UI_PLACER } }
+  val partsById = remember(vehicleParts) { vehicleParts.associateBy { it.id } }
+
+  // Reusable draw objects to eliminate per-frame GC churn (fixes Ingrounds lag)
+  val dirtPath = remember { Path() }
+  val grassBandPath = remember { Path() }
+  val grassTopPath = remember { Path() }
+  val scratchPartPath = remember { Path() }
 
   BoxWithConstraints(
     modifier = modifier.fillMaxSize().background(GroundsSkyTop).testTag("grounds_screen"),
   ) {
     val screenW = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
     val screenH = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-
-    // 1. Infinite 2D Volumetric Grounds & Vehicle Canvas
-    Canvas(modifier = Modifier.fillMaxSize().testTag("grounds_canvas")) {
-      // Sky background
-      drawRect(
-        brush =
-          Brush.verticalGradient(
-            colors = listOf(GroundsSkyTop, GroundsSkyHorizon),
-          ),
-        size = size,
+    val groundBaselineY = screenH * 0.68f
+    val skyBrush = remember {
+      Brush.verticalGradient(colors = listOf(GroundsSkyTop, GroundsSkyHorizon))
+    }
+    val dirtBrush = remember(screenH, pxPerUnit) {
+      Brush.verticalGradient(
+        colors = listOf(GroundsDirtLight, GroundsDirtDeep),
+        startY = groundBaselineY - pxPerUnit * 2f,
+        endY = screenH,
       )
+    }
+
+    // 1. Infinite 2D Volumetric Grounds & Free-Will Multi-Body Canvas
+    Canvas(modifier = Modifier.fillMaxSize().testTag("grounds_canvas")) {
+      // Sky background (cached brush)
+      drawRect(brush = skyBrush, size = size)
 
       val camX = groundsState.vehicleX
-      val groundBaselineY = size.height * 0.68f
-      fun worldToScreen(wx: Float, wy: Float): Offset =
-        Offset(
-          x = size.width * 0.5f + (wx - camX) * pxPerUnit,
-          y = groundBaselineY - wy * pxPerUnit,
-        )
+      val baselineY = size.height * 0.68f
+      fun worldToScreenX(wx: Float): Float = size.width * 0.5f + (wx - camX) * pxPerUnit
+      fun worldToScreenY(wy: Float): Float = baselineY - wy * pxPerUnit
+      fun worldToScreen(wx: Float, wy: Float): Offset = Offset(worldToScreenX(wx), worldToScreenY(wy))
 
       val visibleHalfUnits = (size.width * 0.5f) / pxPerUnit + 4f
       val minVisibleX = camX - visibleHalfUnits
       val maxVisibleX = camX + visibleHalfUnits
-      val stepX = 0.5f
+      val stepX = 1.0f
 
-      // Volumetric Terrain Strip (Grass cap + deep procedural dirt)
-      val dirtPath = Path()
-      val grassBandPath = Path()
-      val grassTopPts = mutableListOf<Offset>()
-      val grassBottomPts = mutableListOf<Offset>()
+      // Volumetric Terrain Strip (Grass cap + deep procedural dirt) using reused Paths
+      val startX = floor(minVisibleX / stepX) * stepX
+      val endX = maxVisibleX + stepX
+      val sampleCount = (((endX - startX) / stepX).toInt() + 1).coerceAtLeast(2)
 
-      var wx = floor(minVisibleX / stepX) * stepX
-      while (wx <= maxVisibleX + stepX) {
+      dirtPath.reset()
+      grassBandPath.reset()
+      grassTopPath.reset()
+
+      // First pass: top edge for dirt fill, grass top stroke, and grass band top
+      var firstSX = 0f
+      var firstSY = 0f
+      var lastSX = 0f
+      for (i in 0 until sampleCount) {
+        val wx = startX + i * stepX
         val h = GroundsPhysicsEngine.terrainHeightAt(wx)
-        val topPt = worldToScreen(wx, h)
-        val botPt = worldToScreen(wx, h - GroundsPhysicsEngine.GRASS_THICKNESS)
-        grassTopPts.add(topPt)
-        grassBottomPts.add(botPt)
-        wx += stepX
+        val sx = worldToScreenX(wx)
+        val sy = worldToScreenY(h)
+        if (i == 0) {
+          firstSX = sx
+          firstSY = sy
+          dirtPath.moveTo(sx, size.height)
+          dirtPath.lineTo(sx, sy)
+          grassBandPath.moveTo(sx, sy)
+          grassTopPath.moveTo(sx, sy)
+        } else {
+          dirtPath.lineTo(sx, sy)
+          grassBandPath.lineTo(sx, sy)
+          grassTopPath.lineTo(sx, sy)
+        }
+        lastSX = sx
       }
+      dirtPath.lineTo(lastSX, size.height)
+      dirtPath.close()
 
-      if (grassTopPts.size >= 2) {
-        dirtPath.moveTo(grassTopPts.first().x, size.height)
-        grassTopPts.forEach { pt -> dirtPath.lineTo(pt.x, pt.y) }
-        dirtPath.lineTo(grassTopPts.last().x, size.height)
-        dirtPath.close()
+      // Second pass reversed: grass band bottom edge
+      for (i in sampleCount - 1 downTo 0) {
+        val wx = startX + i * stepX
+        val h = GroundsPhysicsEngine.terrainHeightAt(wx) - GroundsPhysicsEngine.GRASS_THICKNESS
+        grassBandPath.lineTo(worldToScreenX(wx), worldToScreenY(h))
+      }
+      grassBandPath.close()
 
-        drawPath(
-          path = dirtPath,
-          brush =
-            Brush.verticalGradient(
-              colors = listOf(GroundsDirtLight, GroundsDirtDeep),
-              startY = groundBaselineY - pxPerUnit * 2f,
-              endY = size.height,
-            ),
-        )
+      drawPath(path = dirtPath, brush = dirtBrush)
 
-        // Procedural Dirt Pebbles / Strata for volumetric depth
-        val startCell = floor(minVisibleX).toInt()
-        val endCell = ceil(maxVisibleX).toInt()
-        for (cellX in startCell..endCell) {
-          val surfaceH = GroundsPhysicsEngine.terrainHeightAt(cellX + 0.5f)
-          for (layer in 1..4) {
-            val hash = ((cellX * 73856093) xor (layer * 19349663))
-            val rx = ((hash and 0xFF) / 255f) - 0.5f
-            val ry = (((hash ushr 8) and 0xFF) / 255f) * 0.65f + layer * 1.15f
-            val radius = 3.5f + (((hash ushr 16) and 0x7) * 1.1f)
-            val pebblePt = worldToScreen(cellX + 0.5f + rx, surfaceH - GroundsPhysicsEngine.GRASS_THICKNESS - ry)
-            if (pebblePt.y < size.height && pebblePt.y > groundBaselineY - pxPerUnit * 6f) {
-              drawCircle(
-                color = GroundsDirtPebble.copy(alpha = 0.68f),
-                radius = radius,
-                center = pebblePt,
-              )
-            }
+      // Lighter procedural dirt pebbles (step 2, 2 layers -> ~4x fewer draw calls)
+      val startCell = (floor(minVisibleX).toInt() and 1.inv())
+      val endCell = ceil(maxVisibleX).toInt()
+      val pebbleColor = GroundsDirtPebble.copy(alpha = 0.62f)
+      var cellX = startCell
+      while (cellX <= endCell) {
+        val surfaceH = GroundsPhysicsEngine.terrainHeightAt(cellX + 0.5f)
+        for (layer in 1..2) {
+          val hash = ((cellX * 73856093) xor (layer * 19349663))
+          val rx = ((hash and 0xFF) / 255f) - 0.5f
+          val ry = (((hash ushr 8) and 0xFF) / 255f) * 0.8f + layer * 1.9f
+          val radius = 4f + (((hash ushr 16) and 0x7) * 1.2f)
+          val py = worldToScreenY(surfaceH - GroundsPhysicsEngine.GRASS_THICKNESS - ry)
+          if (py < size.height && py > baselineY - pxPerUnit * 6f) {
+            drawCircle(
+              color = pebbleColor,
+              radius = radius,
+              center = Offset(worldToScreenX(cellX + 0.5f + rx), py),
+            )
           }
         }
-
-        // Volumetric Grass Top Cap (rendered cleanly outside [-25, +25] spawn Baseplate)
-        grassBandPath.moveTo(grassTopPts.first().x, grassTopPts.first().y)
-        grassTopPts.forEach { pt -> grassBandPath.lineTo(pt.x, pt.y) }
-        for (i in grassBottomPts.indices.reversed()) {
-          grassBandPath.lineTo(grassBottomPts[i].x, grassBottomPts[i].y)
-        }
-        grassBandPath.close()
-
-        drawPath(path = grassBandPath, color = GroundsGrassDeep)
-        for (i in 0 until grassTopPts.size - 1) {
-          drawLine(
-            color = GroundsGrassBright,
-            start = grassTopPts[i],
-            end = grassTopPts[i + 1],
-            strokeWidth = 4.2f,
-          )
-        }
+        cellX += 2
       }
+
+      // Grass band fill + single batched highlight stroke
+      drawPath(path = grassBandPath, color = GroundsGrassDeep)
+      drawPath(path = grassTopPath, color = GroundsGrassBright, style = Stroke(width = 4.2f))
 
       // 50-Width Spawn Baseplate [-25f, +25f]
       val bpLeftX = -GroundsPhysicsEngine.BASEPLATE_HALF_WIDTH
@@ -221,28 +232,21 @@ fun GroundsScreen(
           width = (bpBottomRight.x - bpTopLeft.x).coerceAtLeast(1f),
           height = (bpBottomRight.y - bpTopLeft.y).coerceAtLeast(1f),
         )
-        drawRect(
-          color = GroundsBaseplate,
-          topLeft = bpTopLeft,
-          size = bpSize,
-        )
-        // Bright engineered Baseplate top trim
+        drawRect(color = GroundsBaseplate, topLeft = bpTopLeft, size = bpSize)
         drawLine(
           color = GroundsBaseplateTrim,
           start = Offset(bpTopLeft.x, bpTopLeft.y),
           end = Offset(bpTopLeft.x + bpSize.width, bpTopLeft.y),
           strokeWidth = 5f,
         )
-        // Grid seams every 5 units on baseplate
         var seam = -25f
         while (seam <= 25f) {
           if (seam in visibleStart..visibleEnd) {
-            val top = worldToScreen(seam, 0f)
-            val bot = worldToScreen(seam, -1.6f)
+            val sx = worldToScreenX(seam)
             drawLine(
               color = if (seam == 0f) ModeAccentGrounds.copy(alpha = 0.7f) else GroundsBaseplateTrim.copy(alpha = 0.45f),
-              start = top,
-              end = bot,
+              start = Offset(sx, bpTopLeft.y),
+              end = Offset(sx, bpBottomRight.y),
               strokeWidth = if (seam == 0f) 3f else 1.5f,
             )
           }
@@ -250,36 +254,53 @@ fun GroundsScreen(
         }
       }
 
-      // Live Vehicle
-      if (vehicleParts.isNotEmpty()) {
-        var minGX = Float.POSITIVE_INFINITY
-        var maxGX = Float.NEGATIVE_INFINITY
-        var maxGY = Float.NEGATIVE_INFINITY
-        for (p in vehicleParts) {
-          minGX = minOf(minGX, p.gridX)
-          maxGX = maxOf(maxGX, p.gridX + p.width)
-          maxGY = maxOf(maxGY, p.gridY + p.height)
+      // Live Free-Will Rigid Bodies (each rotates around its true Center of Mass matching VehicleHitboxes 1:1)
+      if (groundsState.bodies.isNotEmpty()) {
+        for (body in groundsState.bodies) {
+          val comScreen = worldToScreen(body.comX, body.comY)
+          val angleDeg = (-body.angleRad * 180.0 / PI).toFloat()
+          withTransform({
+            rotate(degrees = angleDeg, pivot = comScreen)
+          }) {
+            for (partId in body.partIds) {
+              val part = partsById[partId] ?: continue
+              val tl =
+                Offset(
+                  x = comScreen.x + (part.gridX - body.comGridX) * pxPerUnit,
+                  y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit,
+                )
+              drawVehiclePartVisual(
+                part = part,
+                topLeft = tl,
+                partSize = Size(part.width * pxPerUnit, part.height * pxPerUnit),
+                isSelected = false,
+                wheelAngleRad = body.wheelAngleRad,
+                scratchPath = scratchPartPath,
+              )
+            }
+          }
         }
-        val centerGridX = (minGX + maxGX) * 0.5f
-        val contact = worldToScreen(groundsState.vehicleX, groundsState.vehicleY)
+      } else if (vehicleParts.isNotEmpty()) {
+        // First-frame fallback before first physics tick emits bodies
+        val props = GroundsPhysicsEngine.computeMassProperties(vehicleParts)
+        val comScreen = worldToScreen(groundsState.vehicleX, groundsState.vehicleY + props.comLocalY)
         val angleDeg = (-groundsState.angleRad * 180.0 / PI).toFloat()
-
         withTransform({
-          rotate(degrees = angleDeg, pivot = contact)
+          rotate(degrees = angleDeg, pivot = comScreen)
         }) {
           for (part in vehicleParts) {
             val tl =
               Offset(
-                x = contact.x + (part.gridX - centerGridX) * pxPerUnit,
-                y = contact.y - (maxGY - part.gridY) * pxPerUnit,
+                x = comScreen.x + (part.gridX - props.comGridX) * pxPerUnit,
+                y = comScreen.y - (props.comGridY - part.gridY) * pxPerUnit,
               )
-            val sz = Size(part.width * pxPerUnit, part.height * pxPerUnit)
             drawVehiclePartVisual(
               part = part,
               topLeft = tl,
-              partSize = sz,
+              partSize = Size(part.width * pxPerUnit, part.height * pxPerUnit),
               isSelected = false,
               wheelAngleRad = groundsState.wheelAngleRad,
+              scratchPath = scratchPartPath,
             )
           }
         }
@@ -335,8 +356,9 @@ fun GroundsScreen(
               fontWeight = FontWeight.Bold,
             )
           }
+          val bodyCountSuffix = if (groundsState.bodies.size > 1) " • ${groundsState.bodies.size} bodies" else ""
           Text(
-            text = "X:${formatNumberClean(groundsState.vehicleX.toDouble())}m • V:${formatNumberClean(groundsState.vx.toDouble())} • ${formatNumberClean(groundsState.totalMass.toDouble())}kg • ${formatNumberClean(tiltDeg)}°",
+            text = "X:${formatNumberClean(groundsState.vehicleX.toDouble())}m • V:${formatNumberClean(groundsState.vx.toDouble())} • ${formatNumberClean(groundsState.totalMass.toDouble())}kg • ${formatNumberClean(tiltDeg)}°$bodyCountSuffix",
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
             fontFamily = JetBrainsMonoFontFamily,
             color = TextPrimary,

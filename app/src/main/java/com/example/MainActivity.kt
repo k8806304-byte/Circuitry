@@ -219,20 +219,27 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         VehicleBuildWorkspace(
           parts = uiState.vehicleParts,
           selectedPartId = uiState.selectedVehiclePartId,
+          vehicleWelds = uiState.vehicleWelds,
+          buildToolMode = uiState.buildToolMode,
+          pendingWeldPartId = uiState.pendingWeldPartId,
           activeCategory = uiState.activeVehicleCategory,
           selectedPartType = uiState.selectedVehiclePartType,
           cameraOffset = uiState.vehicleCameraOffset,
           zoom = uiState.vehicleZoom,
           onSelectCategory = viewModel::selectVehicleCategory,
           onSelectPartType = viewModel::selectVehiclePartType,
+          onSelectBuildToolMode = viewModel::setBuildToolMode,
+          onWeldTapPart = viewModel::handleWeldTap,
           onPlacePart = viewModel::placeVehiclePartAt,
           onMovePart = viewModel::moveVehiclePart,
           onSelectPart = viewModel::selectVehiclePart,
           onScaleHorizontally = viewModel::scaleSelectedVehiclePartHorizontally,
           onScaleVertically = viewModel::scaleSelectedVehiclePartVertically,
           onRotateSelected = viewModel::rotateSelectedVehiclePart,
+          onSetRotationSteps = viewModel::setSelectedVehiclePartRotation,
           onDeleteSelected = viewModel::deleteSelectedVehiclePart,
           onUpdateWheelWedged = viewModel::updateSelectedWheelWedged,
+          onUpdateWheelFlipWedge = viewModel::updateSelectedWheelFlipWedge,
           onPan = viewModel::panVehicleCanvas,
           onZoom = viewModel::zoomVehicleCanvas,
           modifier = Modifier.fillMaxSize(),
@@ -499,7 +506,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         },
         onExportLog = { logText ->
           pendingBugLogText = logText
-          createBugLogLauncher.launch("circuitry_v22_debugger_log.txt")
+          createBugLogLauncher.launch("circuitry_v23_debugger_log.txt")
         },
         onClose = viewModel::closeBugTester,
         onStepTick = viewModel::stepSimulationOnce,

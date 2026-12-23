@@ -16,7 +16,9 @@ import com.example.circuit.engine.CircuitSimulator
 import com.example.circuit.engine.DebuggerCategory
 import com.example.circuit.engine.GroundsPhysicsEngine
 import com.example.circuit.engine.WireValidationResult
+import com.example.circuit.engine.physics.BodyCluster
 import com.example.circuit.model.AppMode
+import com.example.circuit.model.BuildToolMode
 import com.example.circuit.model.CategoryUiStyle
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentCategory
@@ -35,6 +37,7 @@ import com.example.circuit.model.VehicleConnectionDirection
 import com.example.circuit.model.VehiclePart
 import com.example.circuit.model.VehiclePartType
 import com.example.circuit.model.VehicleTelemetrySource
+import com.example.circuit.model.VehicleWeld
 import com.example.circuit.model.Wire
 import com.example.circuit.model.generateUniqueConnectionTag
 import com.example.circuit.model.normalizeHexColor
@@ -62,6 +65,9 @@ data class CircuitUiState(
   val wires: List<Wire> = emptyList(),
   val vehicleParts: List<VehiclePart> = emptyList(),
   val vehicleConnections: List<VehicleConnection> = emptyList(),
+  val vehicleWelds: List<VehicleWeld> = emptyList(),
+  val buildToolMode: BuildToolMode = BuildToolMode.MOVE,
+  val pendingWeldPartId: String? = null,
   val activeVehicleCategory: VehicleCategory = VehicleCategory.STRUCTURE,
   val selectedVehiclePartType: VehiclePartType = VehiclePartType.BLOCK_1X1,
   val selectedVehiclePartId: String? = null,
@@ -128,6 +134,9 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   val uiState: StateFlow<CircuitUiState> = _uiState.asStateFlow()
 
   private var bugTesterJob: Job? = null
+  private var cachedClusterSource: List<VehiclePart>? = null
+  private var cachedClusters: List<BodyCluster> = emptyList()
+  private var lastNodeSyncKey: Triple<Int, Int, Int>? = null
 
   init {
     saveStorage.loadAutoSave()?.getOrNull()?.let { snapshot ->
@@ -248,22 +257,45 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
+  private fun getCachedClusters(parts: List<VehiclePart>): List<BodyCluster> {
+    if (parts !== cachedClusterSource) {
+      cachedClusterSource = parts
+      cachedClusters = GroundsPhysicsEngine.clusterParts(parts)
+    }
+    return cachedClusters
+  }
+
   private fun tickSimulation() {
     val now = System.currentTimeMillis()
     _uiState.update { state ->
+      val syncKey =
+        Triple(
+          state.components.hashCode(),
+          state.vehicleParts.hashCode(),
+          state.vehicleConnections.hashCode(),
+        )
       val withNodeTypes =
-        syncVehicleConnectionNodeTypes(
-          components = state.components,
-          vehicleParts = state.vehicleParts,
-          vehicleConnections = state.vehicleConnections,
-        )
+        if (syncKey != lastNodeSyncKey) {
+          lastNodeSyncKey = syncKey
+          syncVehicleConnectionNodeTypes(
+            components = state.components,
+            vehicleParts = state.vehicleParts,
+            vehicleConnections = state.vehicleConnections,
+          )
+        } else {
+          state.components
+        }
       val withTelemetry =
-        applyVehicleTelemetryInputs(
-          components = withNodeTypes,
-          vehicleConnections = state.vehicleConnections,
-          groundsState = state.groundsState,
-          vehicleParts = state.vehicleParts,
-        )
+        if (state.vehicleConnections.any { it.direction == VehicleConnectionDirection.VEHICLE_TO_LOGICS }) {
+          applyVehicleTelemetryInputs(
+            components = withNodeTypes,
+            vehicleConnections = state.vehicleConnections,
+            groundsState = state.groundsState,
+            vehicleParts = state.vehicleParts,
+          )
+        } else {
+          withNodeTypes
+        }
       val updated = CircuitSimulator.step(withTelemetry, state.wires, now)
       val anyModalBlockingPhysics =
         state.isUpdateLogOpen ||
@@ -280,6 +312,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
             connections = state.vehicleConnections,
             components = updated,
             dtSec = 0.05f,
+            cachedClusters = getCachedClusters(state.vehicleParts),
           )
         } else {
           state.groundsState
@@ -437,6 +470,19 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
+  fun setSelectedVehiclePartRotation(rotationSteps: Int) {
+    val normalized = ((rotationSteps % 4) + 4) % 4
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id) part.copy(rotationSteps = normalized) else part
+          },
+      )
+    }
+  }
+
   fun deleteSelectedVehiclePart() {
     _uiState.update { state ->
       val id = state.selectedVehiclePartId ?: return@update state
@@ -445,11 +491,14 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         state.vehicleConnections.filterNot {
           it.toVehiclePartId == id || it.fromVehiclePartId == id
         }
+      val nextWelds = state.vehicleWelds.filterNot { it.references(id) }
       val synced = syncVehicleConnectionNodeTypes(state.components, nextParts, nextConns)
       state.copy(
         components = synced,
         vehicleParts = nextParts,
         vehicleConnections = nextConns,
+        vehicleWelds = nextWelds,
+        pendingWeldPartId = if (state.pendingWeldPartId == id) null else state.pendingWeldPartId,
         selectedVehiclePartId = null,
       )
     }
@@ -462,12 +511,61 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         vehicleParts =
           state.vehicleParts.map { part ->
             if (part.id == id && part.type == VehiclePartType.WHEEL_2X2) {
-              part.copy(wedged = wedged)
+              part.copy(wedged = wedged, flipWedge = if (wedged) part.flipWedge else false)
             } else {
               part
             }
           },
       )
+    }
+  }
+
+  fun updateSelectedWheelFlipWedge(flipWedge: Boolean) {
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.WHEEL_2X2 && part.wedged) {
+              part.copy(flipWedge = flipWedge)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun setBuildToolMode(mode: BuildToolMode) {
+    _uiState.update {
+      it.copy(
+        buildToolMode = mode,
+        pendingWeldPartId = null,
+      )
+    }
+  }
+
+  fun handleWeldTap(partId: String) {
+    _uiState.update { state ->
+      if (state.vehicleParts.none { it.id == partId }) return@update state
+      val first = state.pendingWeldPartId
+      when {
+        first == null -> state.copy(pendingWeldPartId = partId)
+        first == partId -> state.copy(pendingWeldPartId = null)
+        else -> {
+          val existing = state.vehicleWelds.find { it.connects(first, partId) }
+          val nextWelds =
+            if (existing != null) {
+              state.vehicleWelds.filterNot { it.id == existing.id }
+            } else {
+              state.vehicleWelds + VehicleWeld(partAId = first, partBId = partId)
+            }
+          state.copy(
+            vehicleWelds = nextWelds,
+            pendingWeldPartId = null,
+          )
+        }
+      }
     }
   }
 
@@ -905,6 +1003,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       wires = state.wires,
       vehicleParts = state.vehicleParts,
       vehicleConnections = state.vehicleConnections,
+      vehicleWelds = state.vehicleWelds,
       vehicleCameraOffsetX = state.vehicleCameraOffset.x,
       vehicleCameraOffsetY = state.vehicleCameraOffset.y,
       vehicleZoom = state.vehicleZoom,
@@ -1017,6 +1116,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         wires = snapshot.wires,
         vehicleParts = taggedParts,
         vehicleConnections = snapshot.vehicleConnections,
+        vehicleWelds = snapshot.vehicleWelds,
+        pendingWeldPartId = null,
         selectedVehiclePartId = null,
         cameraOffset = Offset(snapshot.cameraOffsetX, snapshot.cameraOffsetY),
         zoom = snapshot.zoom.coerceIn(0.45f, 2.2f),

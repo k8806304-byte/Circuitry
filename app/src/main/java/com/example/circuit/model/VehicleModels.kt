@@ -93,6 +93,7 @@ data class VehiclePart(
   val wheelSpeed: Double = 10.0,
   val wheelTorque: Double = 20.0,
   val wedged: Boolean = false,
+  val flipWedge: Boolean = false,
   val tag: String = "",
 ) {
   val centerX: Float
@@ -183,6 +184,48 @@ data class VehicleConnection(
   val toPortId: String = "in",
 )
 
+enum class BuildToolMode {
+  MOVE,
+  WELD,
+}
+
+data class VehicleWeld(
+  val id: String = UUID.randomUUID().toString(),
+  val partAId: String,
+  val partBId: String,
+) {
+  fun connects(a: String, b: String): Boolean =
+    (partAId == a && partBId == b) || (partAId == b && partBId == a)
+
+  fun references(partId: String): Boolean = partAId == partId || partBId == partId
+}
+
+data class RigidBodyState(
+  val bodyId: String,
+  val partIds: List<String>,
+  val comX: Float,
+  val comY: Float,
+  val vx: Float = 0f,
+  val vy: Float = 0f,
+  val angleRad: Float = 0f,
+  val angularVelocity: Float = 0f,
+  val wheelAngleRad: Float = 0f,
+  val totalMass: Float = 1f,
+  val totalWeight: Float = 22f,
+  val inertia: Float = 1f,
+  val comGridX: Float = 0f,
+  val comGridY: Float = 0f,
+  val netForceX: Float = 0f,
+  val frictionForce: Float = 0f,
+  val netTorque: Float = 0f,
+  val groundedContacts: Int = 0,
+  val wheelCountGrounded: Int = 0,
+  val isBalanced: Boolean = true,
+  val isTipping: Boolean = false,
+  val activeSpeedCmd: Float = 0f,
+  val activeTorqueCmd: Float = 0f,
+)
+
 data class GroundsPhysicsState(
   val vehicleX: Float = 0f,
   val vehicleY: Float = 0f,
@@ -204,4 +247,5 @@ data class GroundsPhysicsState(
   val isBalanced: Boolean = true,
   val isTipping: Boolean = false,
   val wheelCountGrounded: Int = 0,
+  val bodies: List<RigidBodyState> = emptyList(),
 )

@@ -1025,7 +1025,7 @@ class CircuitSimulatorTest {
     val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
 
-    assertEquals("2.2", decoded.appVersion)
+    assertEquals("2.3", decoded.appVersion)
     val decTouch = decoded.components.first { it.id == "t1" }
     val decSplit = decoded.components.first { it.id == "v1" }
     val decMem = decoded.components.first { it.id == "m1" }
@@ -1413,7 +1413,7 @@ class CircuitSimulatorTest {
         "V1.8 Color & 8MEM",
       )
     val dec = CircuitSaveCodec.decode(json).getOrThrow()
-    assertEquals("2.2", dec.appVersion)
+    assertEquals("2.3", dec.appVersion)
     assertEquals("#A855F7", dec.components.first { it.id == "rgb1" }.config.rgbSourceHex)
     assertEquals(22, dec.components.first { it.id == "hex1" }.config.hexEncoderG)
     assertEquals("#22D3EE", dec.components.first { it.id == "lamp1" }.config.lampDefaultHex)
@@ -1456,7 +1456,7 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals("2.2", report.appVersion)
+      assertEquals("2.3", report.appVersion)
       assertEquals(62, ComponentType.entries.size)
       val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 248 = 263
       assertEquals(ComponentType.entries.size * expectedPerComponent, expectedCombos)
@@ -1486,7 +1486,7 @@ class CircuitSimulatorTest {
 
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V2.2 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V2.3 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("CATEGORY: COLOR"))
       assertTrue(logText.contains("CATEGORY: UI"))
@@ -1674,7 +1674,7 @@ class CircuitSimulatorTest {
   @Test
   fun `v2_0 update logs expose present and historical versions and open on build mode`() {
     val versions = com.example.circuit.data.UpdateLogsRepository.versions
-    assertTrue(versions.any { it.isPresent && it.version.contains("2.2") })
+    assertTrue(versions.any { it.isPresent && it.version.contains("2.3") })
     assertTrue(versions.any { !it.isPresent && it.version.contains("2.1") })
     assertTrue(versions.count { !it.isPresent } >= 8)
 
@@ -1802,13 +1802,17 @@ class CircuitSimulatorTest {
         type = com.example.circuit.model.VehiclePartType.BLOCK_1X1,
         gridX = 0f,
         gridY = -1f,
+        width = 5f,
       )
+    val wheelRear =
+      wheel.copy(id = "wh2", gridX = 3f)
+    val chassisParts = listOf(block, wheel, wheelRear)
     val conn = com.example.circuit.model.VehicleConnection(id = "vc1", fromComponentId = "spd", fromPortId = "out", toVehiclePartId = "wh1")
 
     var comps = CircuitSimulator.step(listOf(fwdConst), emptyList(), 100L)
     var phys = com.example.circuit.model.GroundsPhysicsState()
     repeat(10) {
-      phys = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(phys, listOf(block, wheel), listOf(conn), comps, 0.05f)
+      phys = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(phys, chassisParts, listOf(conn), comps, 0.05f)
     }
     assertTrue("Expected positive forward velocity", phys.vx > 0f)
     assertTrue("Expected forward vehicleX displacement", phys.vehicleX > 0f)
@@ -1822,7 +1826,7 @@ class CircuitSimulatorTest {
       )
     var revPhys = com.example.circuit.model.GroundsPhysicsState()
     repeat(10) {
-      revPhys = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(revPhys, listOf(block, wheel), listOf(conn), comps, 0.05f)
+      revPhys = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(revPhys, chassisParts, listOf(conn), comps, 0.05f)
     }
     assertTrue("Expected negative reverse velocity", revPhys.vx < 0f)
     assertTrue("Expected backward vehicleX displacement", revPhys.vehicleX < 0f)
@@ -1834,13 +1838,13 @@ class CircuitSimulatorTest {
           appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
           components = comps,
           wires = emptyList(),
-          vehicleParts = listOf(block, wheel),
+          vehicleParts = chassisParts,
           vehicleConnections = listOf(conn),
         ),
         "Rover Build",
       )
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
-    assertEquals(2, decoded.vehicleParts.size)
+    assertEquals(3, decoded.vehicleParts.size)
     assertEquals(1, decoded.vehicleConnections.size)
     assertEquals("wh1", decoded.vehicleConnections.first().toVehiclePartId)
   }
@@ -2208,12 +2212,12 @@ class CircuitSimulatorTest {
       tempDir.deleteRecursively()
     }
 
-    // Physics overhaul: unbalanced heavy tower on one wheel tips over; balanced vehicle drives with torque & speed
+    // Physics overhaul: connected unbalanced heavy overhang on one wheel tips over naturally!
     val baseWheel = com.example.circuit.model.VehiclePart(id = "wl", type = com.example.circuit.model.VehiclePartType.WHEEL_2X2, gridX = 0f, gridY = 0f, tag = "001")
     val overhang = listOf(
       baseWheel,
-      com.example.circuit.model.VehiclePart(id = "b1", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 4f, gridY = 1f, width = 3f, height = 2f),
-      com.example.circuit.model.VehiclePart(id = "b2", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 5f, gridY = 3f, width = 3f, height = 2f),
+      com.example.circuit.model.VehiclePart(id = "b1", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 1.8f, gridY = 0f, width = 3f, height = 1.5f),
+      com.example.circuit.model.VehiclePart(id = "b2", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 4.5f, gridY = -1f, width = 3f, height = 2f),
     )
     var tipState = com.example.circuit.model.GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f)
     repeat(20) {
@@ -2255,5 +2259,91 @@ class CircuitSimulatorTest {
     }
     assertTrue("Expected vehicle to accelerate forward with Torque + Speed", driveState.vehicleX > 0.5f && driveState.vx > 0f)
     assertTrue("Expected non-zero wheel torque readout", driveState.activeTorqueCmd > 0f)
+  }
+
+  @Test
+  fun `v2_3 upside down wedged wheel flipWedge welds persistence multi body and free 360 physics`() {
+    // 1. Remodeled upside-down wedge cap: flat top edge (both vertices share min Y), 3rd vertex below it
+    val unflipped =
+      com.example.circuit.model.VehiclePart(
+        id = "wu",
+        type = com.example.circuit.model.VehiclePartType.WHEEL_2X2,
+        gridX = 0f,
+        gridY = 0f,
+        wedged = true,
+        flipWedge = false,
+        rotationSteps = 0,
+      )
+    val flipped = unflipped.copy(id = "wf", flipWedge = true)
+    val polyU = com.example.circuit.engine.physics.VehicleHitboxes.wheelCapGridPolygon(unflipped)
+    val polyF = com.example.circuit.engine.physics.VehicleHitboxes.wheelCapGridPolygon(flipped)
+    assertEquals(3, polyU.size)
+    assertEquals(3, polyF.size)
+    // Both have flat top edge at y == 0f and 3rd vertex deeper (y > 0.8f)
+    assertEquals(2, polyU.count { kotlin.math.abs(it.y - 0f) < 1e-4f })
+    assertEquals(2, polyF.count { kotlin.math.abs(it.y - 0f) < 1e-4f })
+    assertTrue("Unflipped deep corner on left", polyU.maxBy { it.y }.x < 0.1f)
+    assertTrue("Flipped deep corner on right", polyF.maxBy { it.y }.x > 1.9f)
+
+    // 2. 4-way rotation changes wedge vertices cleanly
+    val wRot0 = com.example.circuit.model.VehiclePart(id = "wdg", type = com.example.circuit.model.VehiclePartType.WEDGE_1X1, gridX = 0f, gridY = 0f, rotationSteps = 0)
+    val wRot2 = wRot0.copy(rotationSteps = 2)
+    val p0 = com.example.circuit.engine.physics.VehicleHitboxes.partGridPolygon(wRot0)
+    val p2 = com.example.circuit.engine.physics.VehicleHitboxes.partGridPolygon(wRot2)
+    assertTrue(p0 != p2)
+
+    // 3. Save/load round-trip preserves flipWedge & vehicleWelds (standalone, not connected to physics yet)
+    val bA = com.example.circuit.model.VehiclePart(id = "ba", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = 0f)
+    val bB = com.example.circuit.model.VehiclePart(id = "bb", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 6f, gridY = -4f)
+    val weld = com.example.circuit.model.VehicleWeld(id = "wld1", partAId = "ba", partBId = "bb")
+    val encoded =
+      CircuitSaveCodec.encode(
+        SavedCircuitSnapshot(
+          appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+          components = emptyList(),
+          wires = emptyList(),
+          vehicleParts = listOf(flipped, bA, bB),
+          vehicleWelds = listOf(weld),
+        ),
+      )
+    val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
+    assertTrue(decoded.vehicleParts.first { it.id == "wf" }.flipWedge)
+    assertEquals(1, decoded.vehicleWelds.size)
+    assertTrue(decoded.vehicleWelds.first().connects("ba", "bb"))
+
+    // 4. Multi-body clustering: detached floating block drops as its own independent rigid body
+    val clusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(bA, bB))
+    assertEquals(2, clusters.size)
+    var mbState = com.example.circuit.model.GroundsPhysicsState()
+    mbState = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(mbState, listOf(bA, bB), emptyList(), emptyList(), 0.05f, clusters)
+    assertEquals(2, mbState.bodies.size)
+    val startHighY = mbState.bodies.maxOf { it.comY }
+    repeat(12) {
+      mbState = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(mbState, listOf(bA, bB), emptyList(), emptyList(), 0.05f, clusters)
+    }
+    val endHighY = mbState.bodies.maxOf { it.comY }
+    assertTrue("Detached elevated block should fall under gravity", endHighY < startHighY - 0.5f)
+
+    // 5. Free-will 360° tumbling: strong angular velocity surpasses old scripted 1.92f clamp
+    val blockClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(bA))
+    var spinState =
+      com.example.circuit.model.GroundsPhysicsState(
+        bodies =
+          listOf(
+            com.example.circuit.model.RigidBodyState(
+              bodyId = blockClusters.first().bodyId,
+              partIds = listOf("ba"),
+              comX = 0f,
+              comY = 20f,
+              vy = 5f,
+              angleRad = 1.8f,
+              angularVelocity = 12f,
+              comGridX = bA.centerX,
+              comGridY = bA.centerY,
+            ),
+          ),
+      )
+    spinState = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(spinState, listOf(bA), emptyList(), emptyList(), 0.05f, blockClusters)
+    assertTrue("Angle must not be clamped to 1.92f during free airborne rotation", spinState.angleRad > 2.0f)
   }
 }

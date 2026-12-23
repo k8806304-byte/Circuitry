@@ -11,9 +11,24 @@ object UpdateLogsRepository {
   val versions: List<UpdateLogVersion> =
     listOf(
       UpdateLogVersion(
+        version = "2.3",
+        title = "Free-Will Physics, Weld Tool, 4-Way Rotate & Smooth Grounds",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Overhauled Ingrounds physics with exact per-part hitboxes (blocks, wedges, tires, and caps), true impulse bounces, reaction pitch torque, multi-body drops, and free 360° tumbling with zero scripted angle clamps.",
+            "Remodeled Wedged Wheel into an upside-down wedge half cap and added Flip Wedge checkbox (visible only when Wedged is enabled).",
+            "Removed size/scale sliders from the Ingrounds Configuration panel — scaling stays directly on the red and blue canvas handles.",
+            "Added free 4-way rotation controls (Up / Right / Down / Left) in Ingrounds Build with matching visuals and hitboxes.",
+            "Added standalone Weld tool in Ingrounds Build (tap two parts to link/unlink weld visuals; saved with workspace for upcoming features).",
+            "Split backend physics and save storage into focused modular packages for cleaner maintenance and faster access.",
+            "Fixed Ingrounds gameplay lag by reusing draw paths, caching brushes, lightening terrain rendering, and caching physics clusters.",
+          ),
+      ),
+      UpdateLogVersion(
         version = "2.2",
         title = "Tag Connections, Live Physics, Clamp & Auto-Save",
-        isPresent = true,
+        isPresent = false,
         highlights =
           listOf(
             "Added automatic save & restore for both Circuitry (Components) and Ingrounds (Contents) when closing or minimizing.",
