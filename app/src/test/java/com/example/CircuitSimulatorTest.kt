@@ -1025,7 +1025,7 @@ class CircuitSimulatorTest {
     val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
 
-    assertEquals("1.9", decoded.appVersion)
+    assertEquals("2.0", decoded.appVersion)
     val decTouch = decoded.components.first { it.id == "t1" }
     val decSplit = decoded.components.first { it.id == "v1" }
     val decMem = decoded.components.first { it.id == "m1" }
@@ -1413,7 +1413,7 @@ class CircuitSimulatorTest {
         "V1.8 Color & 8MEM",
       )
     val dec = CircuitSaveCodec.decode(json).getOrThrow()
-    assertEquals("1.9", dec.appVersion)
+    assertEquals("2.0", dec.appVersion)
     assertEquals("#A855F7", dec.components.first { it.id == "rgb1" }.config.rgbSourceHex)
     assertEquals(22, dec.components.first { it.id == "hex1" }.config.hexEncoderG)
     assertEquals("#22D3EE", dec.components.first { it.id == "lamp1" }.config.lampDefaultHex)
@@ -1426,7 +1426,7 @@ class CircuitSimulatorTest {
   }
 
   @Test
-  fun `debugger audits backend deep accuracy all 58 components and 1xNx4 cross matrix`() = runTest {
+  fun `debugger audits backend deep accuracy all 59 components and 1xNx4 cross matrix`() = runTest {
     val tempSavesDir = Files.createTempDirectory("circuitry_dbg_saves").toFile()
     try {
       val progressUpdates = mutableListOf<Int>()
@@ -1456,16 +1456,19 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals("1.9", report.appVersion)
-      assertEquals(58, ComponentType.entries.size)
-      val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 232 = 247
+      assertEquals("2.0", report.appVersion)
+      assertEquals(59, ComponentType.entries.size)
+      val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 236 = 251
       assertEquals(ComponentType.entries.size * expectedPerComponent, expectedCombos)
-      assertEquals(14326, finalComboCount)
+      assertEquals(14809, finalComboCount)
       assertTrue(report.entries.size >= ComponentType.entries.size + 9)
       assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.BACKEND })
       assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.COLOR })
       assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.VECTOR2 })
-      assertTrue(report.entries.any { it.id == "backend_deep_accuracy" && it.passed })
+      assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.UI })
+      val backendEntry = report.entries.first { it.id == "backend_deep_accuracy" }
+      assertTrue(backendEntry.passed)
+      assertTrue(backendEntry.traces.any { it.stepLabel.contains("V2.0 Grounds") && it.passed })
 
       // Every single component must have 10 randomized Proper & Improper wiring combos, 5 Config combos, and Cross-Matrix traces
       for (type in ComponentType.entries) {
@@ -1483,9 +1486,10 @@ class CircuitSimulatorTest {
 
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V1.9 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V2.0 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("CATEGORY: COLOR"))
+      assertTrue(logText.contains("CATEGORY: UI"))
       assertTrue(logText.contains("Full 64x64 Matrix Sweep"))
     } finally {
       tempSavesDir.deleteRecursively()
@@ -1668,16 +1672,175 @@ class CircuitSimulatorTest {
   }
 
   @Test
-  fun `v1_9 plus update logs expose present and historical versions and default open per session`() {
+  fun `v2_0 update logs expose present and historical versions and open on build mode`() {
     val versions = com.example.circuit.data.UpdateLogsRepository.versions
-    assertTrue(versions.any { it.isPresent && it.version.contains("1.9") })
-    assertTrue(versions.count { !it.isPresent } >= 5)
+    assertTrue(versions.any { it.isPresent && it.version.contains("2.0") })
+    assertTrue(versions.count { !it.isPresent } >= 6)
 
     val initialState = com.example.circuit.viewmodel.CircuitUiState()
+    assertEquals(com.example.circuit.model.AppMode.BUILD, initialState.appMode)
     assertTrue(initialState.isUpdateLogOpen)
     val dismissed = initialState.copy(isUpdateLogOpen = false)
     assertFalse(dismissed.isUpdateLogOpen)
     val reopened = dismissed.copy(isUpdateLogOpen = true)
     assertTrue(reopened.isUpdateLogOpen)
+  }
+
+  @Test
+  fun `v2_0 ui placer outputs live bool and round-trips hud placement through save codec`() {
+    val placerOff =
+      CircuitComponent(
+        id = "uip1",
+        type = ComponentType.UI_PLACER,
+        gridX = 0,
+        gridY = 0,
+        config =
+          ComponentConfig(
+            uiPlacerToggleable = true,
+            uiPlacerX = 0.25f,
+            uiPlacerY = 0.72f,
+            uiPlacerWidthDp = 128f,
+            uiPlacerHeightDp = 76f,
+            uiPlacerSize = 102.0,
+            uiPlacerLabel = "DRIVE",
+          ),
+        runtime = ComponentRuntime(uiButtonActive = false),
+      )
+    val steppedOff = CircuitSimulator.step(listOf(placerOff), emptyList(), 100L).first()
+    assertEquals(SignalValue.BoolVal(false), steppedOff.runtime.outputs["out"])
+
+    val steppedOn =
+      CircuitSimulator.step(
+        listOf(steppedOff.copy(runtime = steppedOff.runtime.copy(uiButtonActive = true))),
+        emptyList(),
+        200L,
+      ).first()
+    assertEquals(SignalValue.BoolVal(true), steppedOn.runtime.outputs["out"])
+
+    val encoded =
+      CircuitSaveCodec.encode(
+        SavedCircuitSnapshot(
+          appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+          components = listOf(steppedOn),
+          wires = emptyList(),
+        ),
+        "UI Placer HUD",
+      )
+    val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
+    val dec = decoded.components.first()
+    assertEquals(ComponentType.UI_PLACER, dec.type)
+    assertEquals(0.25f, dec.config.uiPlacerX, 1e-4f)
+    assertEquals(0.72f, dec.config.uiPlacerY, 1e-4f)
+    assertEquals(128f, dec.config.uiPlacerWidthDp, 1e-4f)
+    assertEquals(76f, dec.config.uiPlacerHeightDp, 1e-4f)
+    assertEquals("DRIVE", dec.config.uiPlacerLabel)
+    assertTrue(dec.config.uiPlacerToggleable)
+    assertTrue(dec.runtime.uiButtonActive)
+  }
+
+  @Test
+  fun `v2_0 vehicle parts support uniform 1x1 to 5x5 wheel scaling and free block scaling`() {
+    val wheel =
+      com.example.circuit.model.VehiclePart(
+        id = "w1",
+        type = com.example.circuit.model.VehiclePartType.WHEEL_2X2,
+        gridX = 0f,
+        gridY = 0f,
+      )
+    val scaledUp = wheel.scaledHorizontally(4.6f, anchorRight = false)
+    assertEquals(5f, scaledUp.width, 1e-6f)
+    assertEquals(5f, scaledUp.height, 1e-6f)
+    val scaledDown = wheel.scaledVertically(0.2f, anchorBottom = false)
+    assertEquals(1f, scaledDown.width, 1e-6f)
+    assertEquals(1f, scaledDown.height, 1e-6f)
+
+    val block =
+      com.example.circuit.model.VehiclePart(
+        id = "b1",
+        type = com.example.circuit.model.VehiclePartType.BLOCK_1X1,
+        gridX = 0f,
+        gridY = 0f,
+      )
+    val stretchedBlock = block.scaledHorizontally(3.5f, anchorRight = false)
+    assertEquals(3.5f, stretchedBlock.width, 1e-6f)
+    assertEquals(1f, stretchedBlock.height, 1e-6f)
+  }
+
+  @Test
+  fun `v2_0 grounds baseplate terrain vehicle drive physics and save codec`() {
+    // 50-width spawn baseplate spans [-25, +25] flat at y = 0
+    assertTrue(com.example.circuit.engine.GroundsPhysicsEngine.isOnBaseplate(0f))
+    assertTrue(com.example.circuit.engine.GroundsPhysicsEngine.isOnBaseplate(25f))
+    assertFalse(com.example.circuit.engine.GroundsPhysicsEngine.isOnBaseplate(26f))
+    assertEquals(0f, com.example.circuit.engine.GroundsPhysicsEngine.terrainHeightAt(-25f), 1e-6f)
+    assertEquals(0f, com.example.circuit.engine.GroundsPhysicsEngine.terrainHeightAt(25f), 1e-6f)
+    // Infinite volumetric terrain generates outside [-25, +25]
+    val hFar = com.example.circuit.engine.GroundsPhysicsEngine.terrainHeightAt(65f)
+    assertTrue(hFar.isFinite())
+
+    val fwdConst =
+      CircuitComponent(
+        id = "spd",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 0,
+        config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 25.0),
+      )
+    val wheel =
+      com.example.circuit.model.VehiclePart(
+        id = "wh1",
+        type = com.example.circuit.model.VehiclePartType.WHEEL_2X2,
+        gridX = 0f,
+        gridY = 0f,
+        wheelSpeed = 30.0,
+        wheelTorque = 40.0,
+      )
+    val block =
+      com.example.circuit.model.VehiclePart(
+        id = "bl1",
+        type = com.example.circuit.model.VehiclePartType.BLOCK_1X1,
+        gridX = 0f,
+        gridY = -1f,
+      )
+    val conn = com.example.circuit.model.VehicleConnection(id = "vc1", fromComponentId = "spd", fromPortId = "out", toVehiclePartId = "wh1")
+
+    var comps = CircuitSimulator.step(listOf(fwdConst), emptyList(), 100L)
+    var phys = com.example.circuit.model.GroundsPhysicsState()
+    repeat(10) {
+      phys = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(phys, listOf(block, wheel), listOf(conn), comps, 0.05f)
+    }
+    assertTrue("Expected positive forward velocity", phys.vx > 0f)
+    assertTrue("Expected forward vehicleX displacement", phys.vehicleX > 0f)
+
+    // Reverse negative speed drives backward
+    comps =
+      CircuitSimulator.step(
+        listOf(fwdConst.copy(config = fwdConst.config.copy(constantNumber = -25.0))),
+        emptyList(),
+        200L,
+      )
+    var revPhys = com.example.circuit.model.GroundsPhysicsState()
+    repeat(10) {
+      revPhys = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(revPhys, listOf(block, wheel), listOf(conn), comps, 0.05f)
+    }
+    assertTrue("Expected negative reverse velocity", revPhys.vx < 0f)
+    assertTrue("Expected backward vehicleX displacement", revPhys.vehicleX < 0f)
+
+    // Vehicle parts & connections round-trip cleanly in SaveCodec
+    val encoded =
+      CircuitSaveCodec.encode(
+        SavedCircuitSnapshot(
+          appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+          components = comps,
+          wires = emptyList(),
+          vehicleParts = listOf(block, wheel),
+          vehicleConnections = listOf(conn),
+        ),
+        "Rover Build",
+      )
+    val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
+    assertEquals(2, decoded.vehicleParts.size)
+    assertEquals(1, decoded.vehicleConnections.size)
+    assertEquals("wh1", decoded.vehicleConnections.first().toVehiclePartId)
   }
 }

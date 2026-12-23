@@ -1789,6 +1789,65 @@ private fun DrawScope.drawCircuitComponent(
           ),
       )
     }
+
+    ComponentType.UI_PLACER -> {
+      val active = comp.runtime.uiButtonActive
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color = if (isSelected) AccentCyan else if (active) NodeBoolOrange else AccentCyan.copy(alpha = 0.72f),
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected || active) 2.2f else 1.4f),
+      )
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      val hudBoxSize = Size(rectSize.width * 0.56f, rectSize.height * 0.34f)
+      val hudTopLeft = Offset(center.x - hudBoxSize.width / 2f, center.y - rectSize.height * 0.24f)
+      drawRoundRect(
+        color = if (active) NodeBoolOrange.copy(alpha = 0.25f) else AmoledBlack,
+        topLeft = hudTopLeft,
+        size = hudBoxSize,
+        cornerRadius = CornerRadius(compSize * 0.05f),
+      )
+      drawRoundRect(
+        color = if (active) NodeBoolOrange else AccentCyan,
+        topLeft = hudTopLeft,
+        size = hudBoxSize,
+        cornerRadius = CornerRadius(compSize * 0.05f),
+        style = Stroke(width = 1.5f),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = "UI",
+        center = Offset(center.x, hudTopLeft.y + hudBoxSize.height / 2f),
+        maxWidth = hudBoxSize.width * 0.9f,
+        style =
+          TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.125f).coerceIn(8f, 14f).sp / density,
+            color = if (active) NodeBoolOrange else AccentCyan,
+          ),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = if (comp.config.uiPlacerToggleable) "TOGGLE" else "HUD",
+        center = Offset(center.x, center.y + rectSize.height * 0.24f),
+        maxWidth = rectSize.width * 0.9f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.105f).coerceIn(7f, 12f).sp / density,
+            color = if (active) NodeBoolOrange else TextSecondary,
+          ),
+      )
+    }
   }
 }
 

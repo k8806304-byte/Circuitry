@@ -760,6 +760,9 @@ object CircuitSimulator {
         val len = if (hypot(vx, vy) > 1e-9) 1.0 else 0.0
         mapOf("out" to SignalValue.NumberVal(len)) to false
       }
+
+      ComponentType.UI_PLACER ->
+        mapOf("out" to SignalValue.BoolVal(comp.runtime.uiButtonActive)) to false
     }
   }
 

@@ -389,10 +389,15 @@ fun describeComponentBackend(
       ComponentType.VECTOR2_MAGNITUDE -> "Out = √(X²+Y²) magnitude"
       ComponentType.TOUCHSCREEN -> "Screen tap (wx, wy) -> Vector2"
       ComponentType.TOUCHSCREEN_COMPONENT -> "Component-only tap (wx, wy) -> Vector2"
+      ComponentType.UI_PLACER -> "On-screen Grounds HUD button (${comp.config.uiPlacerLabel}) -> Bool"
     }
 
   val fallbacksList = buildList {
     when (comp.type) {
+      ComponentType.UI_PLACER -> {
+        add("Mode=${if (comp.config.uiPlacerToggleable) "Toggle" else "Hold"}")
+        add("HUD=(${comp.config.uiPlacerWidthDp.toInt()}x${comp.config.uiPlacerHeightDp.toInt()})")
+      }
       ComponentType.SCREEN ->
         if (comp.config.customDisplayText.isNotEmpty()) add("Text=\"${comp.config.customDisplayText}\"")
       ComponentType.SCREEN_8X8 -> {

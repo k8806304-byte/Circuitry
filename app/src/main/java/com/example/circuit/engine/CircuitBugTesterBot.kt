@@ -40,6 +40,7 @@ enum class DebuggerCategory(val label: String, val accentHex: Long) {
   COLOR("Color", 0xFFFF5E14L),
   VECTOR2("Vector2", 0xFFA855F7L),
   SENSORS("Sensors", 0xFF4ADE80L),
+  UI("UI", 0xFF38BDF8L),
   SUBSYSTEMS("Subsystems & Tools", 0xFF4ADE80L),
 }
 
@@ -54,6 +55,7 @@ fun ComponentCategory.toDebuggerCategory(): DebuggerCategory =
     ComponentCategory.COLOR -> DebuggerCategory.COLOR
     ComponentCategory.VECTOR2 -> DebuggerCategory.VECTOR2
     ComponentCategory.SENSORS -> DebuggerCategory.SENSORS
+    ComponentCategory.UI -> DebuggerCategory.UI
   }
 
 data class BugTestTickTrace(
@@ -2124,6 +2126,29 @@ object CircuitBugTesterBot {
           ok to "Out=${out?.formatShort()}"
         }
       }
+
+      ComponentType.UI_PLACER -> {
+        val dut =
+          CircuitComponent(
+            id = "dut",
+            type = type,
+            gridX = 0,
+            gridY = 0,
+            config = ComponentConfig(uiPlacerToggleable = true, uiPlacerSize = 72.0, uiPlacerX = 0.25f, uiPlacerY = 0.70f),
+            runtime = ComponentRuntime(uiButtonActive = false),
+          )
+        val s1 = runSim("Idle Grounds HUD button outputs Rel=FALSE", 100L, listOf(dut), emptyList(), "dut", "Out=FALSE", "Core") {
+          (it.runtime.outputs["out"] == SignalValue.BoolVal(false)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val pressed = s1.map { it.copy(runtime = it.runtime.copy(uiButtonActive = true)) }
+        val s2 = runSim("Active HUD tap latches Toggleable Rel=TRUE", 200L, pressed, emptyList(), "dut", "Out=TRUE", "Reaction") {
+          (it.runtime.outputs["out"] == SignalValue.BoolVal(true)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val released = s2.map { it.copy(runtime = it.runtime.copy(uiButtonActive = false)) }
+        runSim("Release / Second toggle returns Rel=FALSE", 300L, released, emptyList(), "dut", "Out=FALSE", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.BoolVal(false)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+      }
     }
 
     return traces to ticks
@@ -2361,6 +2386,8 @@ object CircuitBugTesterBot {
               ComponentType.TOUCHSCREEN,
               ComponentType.TOUCHSCREEN_COMPONENT ->
                 base.copy(runtime = ComponentRuntime(touchX = 1.234, touchY = -5.678))
+              ComponentType.UI_PLACER ->
+                base.copy(config = base.config.copy(uiPlacerToggleable = true, uiPlacerSize = 84.0, uiPlacerX = 0.22f, uiPlacerY = 0.72f), runtime = ComponentRuntime(uiButtonActive = true))
               else ->
                 base.copy(config = base.config.copy(constA = 6.25, constB = 2.5, constIn = 3.0, constStrA = "CFG", constStrB = "TEST", constStrIn = "Circuitry"))
             }
@@ -2376,6 +2403,7 @@ object CircuitBugTesterBot {
                 ComponentType.MEMORY_8BIT -> c.runtime.outputs["out"] == SignalValue.NumberVal(6.5)
                 ComponentType.TOUCHSCREEN,
                 ComponentType.TOUCHSCREEN_COMPONENT -> c.runtime.outputs["out"] == SignalValue.Vector2Val(1.234, -5.678)
+                ComponentType.UI_PLACER -> c.runtime.outputs["out"] == SignalValue.BoolVal(true)
                 else -> true
               }
             (ok && specificOk) to "out=${formatPortMap(c).second}"
@@ -2947,6 +2975,33 @@ object CircuitBugTesterBot {
         expected = "#A855F7 propagated cleanly without overwriting Screen In",
         actual = "HexOut=${hexOut?.formatShort()}, ScrIn=${scrIn?.formatShort()}",
         passed = colorPipeOk,
+        taskAspect = "Accuracy",
+      ),
+    )
+
+    // 5. V2.0 Grounds Baseplate & Procedural Terrain + Driven Wheel Vehicle Physics
+    val baseFlat = GroundsPhysicsEngine.terrainHeightAt(0f) == 0f && GroundsPhysicsEngine.terrainHeightAt(25f) == 0f
+    val worldXBeyond = GroundsPhysicsEngine.terrainHeightAt(62f)
+    val wheelPart = com.example.circuit.model.VehiclePart(id = "v_whl", type = com.example.circuit.model.VehiclePartType.WHEEL_2X2, gridX = 0f, gridY = 0f, width = 2f, height = 2f)
+    val speedConst = numConst("v_spd", 20.0)
+    val steppedConst = CircuitSimulator.step(listOf(speedConst), emptyList(), 100L)
+    val vConn = com.example.circuit.model.VehicleConnection(id = "vc_1", fromComponentId = "v_spd", fromPortId = "out", toVehiclePartId = "v_whl")
+    var phys = com.example.circuit.model.GroundsPhysicsState()
+    repeat(12) {
+      phys = GroundsPhysicsEngine.stepVehicle(phys, listOf(wheelPart), listOf(vConn), steppedConst, 0.05f)
+      ticks++
+    }
+    val groundsOk = baseFlat && !worldXBeyond.isNaN() && phys.vehicleX > 0.2f && !phys.vehicleY.isNaN()
+    traces.add(
+      BugTestTickTrace(
+        stepLabel = "V2.0 Grounds 50-Width Baseplate + Procedural Terrain & Driven 2x2 Wheel",
+        tickMs = 600L,
+        inputsSnapshot = "Baseplate[-25..25], Wheel 2x2 wired to Constant(20)",
+        outputsSnapshot = "vehicleX=${formatNumberClean(phys.vehicleX.toDouble())}, vx=${formatNumberClean(phys.vx.toDouble())}",
+        internalState = "baseFlat=$baseFlat, hill62=${formatNumberClean(worldXBeyond.toDouble())}",
+        expected = "Flat baseplate & forward vehicle displacement > 0.2",
+        actual = "vehicleX=${formatNumberClean(phys.vehicleX.toDouble())}",
+        passed = groundsOk,
         taskAspect = "Accuracy",
       ),
     )

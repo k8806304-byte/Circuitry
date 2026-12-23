@@ -11,9 +11,23 @@ object UpdateLogsRepository {
   val versions: List<UpdateLogVersion> =
     listOf(
       UpdateLogVersion(
+        version = "2.0",
+        title = "Ingrounds Build: Live Vehicles & Infinite Terrain",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Locked app to Landscape Fullscreen with Top-Left navigation across Grounds, Build, Logics, and Connections.",
+            "Added Grounds: 2D open world featuring a 50-width spawn Baseplate into infinite volumetric Grass and Dirt terrain.",
+            "Added Vehicle Build mode with drag-and-drop 1x1 Block, 1x1 Wedge, and 1x1..5x5 uniform-scaling 2x2 Wheel + fender.",
+            "Added red/blue opposite-side scale dots, corner Configuration with Rotate, and Val Changer defaulting to step 10 on wheels.",
+            "Added Connections to wire Logics Number outputs directly into vehicle wheels (positive forward, negative reverse).",
+            "Added UI -> UI Placer component with Toggleable, Size, and live Grounds HUD Placement mode with red/blue resize arrows.",
+          ),
+      ),
+      UpdateLogVersion(
         version = "1.9+",
         title = "Update Logs, Val Changer & Clean Panels",
-        isPresent = true,
+        isPresent = false,
         highlights =
           listOf(
             "Added per-launch Update Logs viewer covering Present and past versions.",

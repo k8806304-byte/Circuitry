@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.SdCard
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -743,6 +744,7 @@ private fun categoryAccent(category: ComponentCategory): Color =
     ComponentCategory.COLOR -> NodeHexOrange
     ComponentCategory.VECTOR2 -> NodeVectorPurple
     ComponentCategory.SENSORS -> NodeNumberGreen
+    ComponentCategory.UI -> AccentCyan
   }
 
 private fun categoryIcon(category: ComponentCategory) =
@@ -756,4 +758,5 @@ private fun categoryIcon(category: ComponentCategory) =
     ComponentCategory.COLOR -> Icons.Rounded.Palette
     ComponentCategory.VECTOR2 -> Icons.Rounded.Explore
     ComponentCategory.SENSORS -> Icons.Rounded.Sensors
+    ComponentCategory.UI -> Icons.Rounded.Widgets
   }

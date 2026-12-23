@@ -6,6 +6,9 @@ import com.example.circuit.model.ComponentRuntime
 import com.example.circuit.model.ComponentType
 import com.example.circuit.model.ConstantMode
 import com.example.circuit.model.SignalValue
+import com.example.circuit.model.VehicleConnection
+import com.example.circuit.model.VehiclePart
+import com.example.circuit.model.VehiclePartType
 import com.example.circuit.model.Wire
 import com.example.circuit.model.normalizeHexColor
 import com.example.circuit.model.parseHexToRgb
@@ -23,18 +26,20 @@ data class SaveSlotInfo(
 )
 
 data class SavedCircuitSnapshot(
-  val appVersion: String = "1.9",
+  val appVersion: String = "2.0",
   val savedAtMs: Long = 0L,
   val cameraOffsetX: Float = 0f,
   val cameraOffsetY: Float = 0f,
   val zoom: Float = 1f,
   val components: List<CircuitComponent>,
   val wires: List<Wire>,
+  val vehicleParts: List<VehiclePart> = emptyList(),
+  val vehicleConnections: List<VehicleConnection> = emptyList(),
 )
 
 object CircuitSaveCodec {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "1.9"
+  const val CURRENT_APP_VERSION = "2.0"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)
@@ -77,6 +82,38 @@ object CircuitSaveCodec {
       sb.append("\"toPortId\": ").append(jsonString(wire.toPortId))
       sb.append("}")
       if (idx < snapshot.wires.lastIndex) sb.append(",")
+      sb.append("\n")
+    }
+    sb.append("  ],\n")
+
+    sb.append("  \"vehicleParts\": [\n")
+    snapshot.vehicleParts.forEachIndexed { idx, part ->
+      sb.append("    {")
+      sb.append("\"id\": ").append(jsonString(part.id)).append(", ")
+      sb.append("\"type\": ").append(jsonString(part.type.name)).append(", ")
+      sb.append("\"gridX\": ").append(safeNumber(part.gridX.toDouble())).append(", ")
+      sb.append("\"gridY\": ").append(safeNumber(part.gridY.toDouble())).append(", ")
+      sb.append("\"width\": ").append(safeNumber(part.width.toDouble())).append(", ")
+      sb.append("\"height\": ").append(safeNumber(part.height.toDouble())).append(", ")
+      sb.append("\"rotationSteps\": ").append(part.rotationSteps).append(", ")
+      sb.append("\"wheelSpeed\": ").append(safeNumber(part.wheelSpeed)).append(", ")
+      sb.append("\"wheelTorque\": ").append(safeNumber(part.wheelTorque))
+      sb.append("}")
+      if (idx < snapshot.vehicleParts.lastIndex) sb.append(",")
+      sb.append("\n")
+    }
+    sb.append("  ],\n")
+
+    sb.append("  \"vehicleConnections\": [\n")
+    snapshot.vehicleConnections.forEachIndexed { idx, conn ->
+      sb.append("    {")
+      sb.append("\"id\": ").append(jsonString(conn.id)).append(", ")
+      sb.append("\"fromComponentId\": ").append(jsonString(conn.fromComponentId)).append(", ")
+      sb.append("\"fromPortId\": ").append(jsonString(conn.fromPortId)).append(", ")
+      sb.append("\"toVehiclePartId\": ").append(jsonString(conn.toVehiclePartId)).append(", ")
+      sb.append("\"toInputId\": ").append(jsonString(conn.toInputId))
+      sb.append("}")
+      if (idx < snapshot.vehicleConnections.lastIndex) sb.append(",")
       sb.append("\n")
     }
     sb.append("  ]\n")
@@ -153,6 +190,55 @@ object CircuitSaveCodec {
           )
         }
 
+      val compIds = components.map { it.id }.toSet()
+      val rawVehicleParts = root["vehicleParts"] as? List<*> ?: emptyList<Any>()
+      val vehicleParts =
+        rawVehicleParts.mapNotNull { item ->
+          val map = item as? Map<*, *> ?: return@mapNotNull null
+          val id = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+          val typeName = map["type"] as? String ?: return@mapNotNull null
+          val type = VehiclePartType.entries.find { it.name == typeName } ?: return@mapNotNull null
+          val gx = (map["gridX"] as? Number)?.toFloat() ?: 0f
+          val gy = (map["gridY"] as? Number)?.toFloat() ?: 0f
+          val rawW = ((map["width"] as? Number)?.toFloat() ?: type.defaultWidth).coerceIn(type.minSize, type.maxSize)
+          val rawH = ((map["height"] as? Number)?.toFloat() ?: type.defaultHeight).coerceIn(type.minSize, type.maxSize)
+          val w = if (type.uniformScale) rawW else rawW
+          val h = if (type.uniformScale) w else rawH
+          val rot = ((map["rotationSteps"] as? Number)?.toInt() ?: 0) % 4
+          val spd = (map["wheelSpeed"] as? Number)?.toDouble() ?: 10.0
+          val trq = (map["wheelTorque"] as? Number)?.toDouble() ?: 20.0
+          VehiclePart(
+            id = id,
+            type = type,
+            gridX = gx,
+            gridY = gy,
+            width = w,
+            height = h,
+            rotationSteps = rot,
+            wheelSpeed = spd,
+            wheelTorque = trq,
+          )
+        }
+      val partIds = vehicleParts.map { it.id }.toSet()
+      val rawVehicleConns = root["vehicleConnections"] as? List<*> ?: emptyList<Any>()
+      val vehicleConnections =
+        rawVehicleConns.mapNotNull { item ->
+          val map = item as? Map<*, *> ?: return@mapNotNull null
+          val id = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+          val fromComp = map["fromComponentId"] as? String ?: return@mapNotNull null
+          val fromPort = map["fromPortId"] as? String ?: return@mapNotNull null
+          val toPart = map["toVehiclePartId"] as? String ?: return@mapNotNull null
+          val toInput = map["toInputId"] as? String ?: "speed"
+          if (!compIds.contains(fromComp) || !partIds.contains(toPart)) return@mapNotNull null
+          VehicleConnection(
+            id = id,
+            fromComponentId = fromComp,
+            fromPortId = fromPort,
+            toVehiclePartId = toPart,
+            toInputId = toInput,
+          )
+        }
+
       SavedCircuitSnapshot(
         appVersion = appVersion,
         savedAtMs = savedAtMs,
@@ -161,6 +247,8 @@ object CircuitSaveCodec {
         zoom = zoom,
         components = components,
         wires = wires,
+        vehicleParts = vehicleParts,
+        vehicleConnections = vehicleConnections,
       )
     }
 
@@ -210,7 +298,14 @@ object CircuitSaveCodec {
     sb.append("\"hexEncoderR\": ").append(cfg.hexEncoderR.coerceIn(0, 255)).append(", ")
     sb.append("\"hexEncoderG\": ").append(cfg.hexEncoderG.coerceIn(0, 255)).append(", ")
     sb.append("\"hexEncoderB\": ").append(cfg.hexEncoderB.coerceIn(0, 255)).append(", ")
-    sb.append("\"lampDefaultHex\": ").append(jsonString(normalizeHexColor(cfg.lampDefaultHex)))
+    sb.append("\"lampDefaultHex\": ").append(jsonString(normalizeHexColor(cfg.lampDefaultHex))).append(", ")
+    sb.append("\"uiPlacerToggleable\": ").append(cfg.uiPlacerToggleable).append(", ")
+    sb.append("\"uiPlacerSize\": ").append(safeNumber(cfg.uiPlacerSize)).append(", ")
+    sb.append("\"uiPlacerX\": ").append(safeNumber(cfg.uiPlacerX.toDouble())).append(", ")
+    sb.append("\"uiPlacerY\": ").append(safeNumber(cfg.uiPlacerY.toDouble())).append(", ")
+    sb.append("\"uiPlacerWidthDp\": ").append(safeNumber(cfg.uiPlacerWidthDp.toDouble())).append(", ")
+    sb.append("\"uiPlacerHeightDp\": ").append(safeNumber(cfg.uiPlacerHeightDp.toDouble())).append(", ")
+    sb.append("\"uiPlacerLabel\": ").append(jsonString(cfg.uiPlacerLabel))
     sb.append("}")
   }
 
@@ -268,6 +363,13 @@ object CircuitSaveCodec {
       hexEncoderG = ((map["hexEncoderG"] as? Number)?.toInt() ?: 145).coerceIn(0, 255),
       hexEncoderB = ((map["hexEncoderB"] as? Number)?.toInt() ?: 0).coerceIn(0, 255),
       lampDefaultHex = normalizeHexColor(map["lampDefaultHex"] as? String ?: "#FF9100"),
+      uiPlacerToggleable = map["uiPlacerToggleable"] as? Boolean ?: false,
+      uiPlacerSize = ((map["uiPlacerSize"] as? Number)?.toDouble() ?: 64.0).coerceIn(36.0, 220.0),
+      uiPlacerX = ((map["uiPlacerX"] as? Number)?.toFloat() ?: 0.80f).coerceIn(0.05f, 0.95f),
+      uiPlacerY = ((map["uiPlacerY"] as? Number)?.toFloat() ?: 0.65f).coerceIn(0.08f, 0.92f),
+      uiPlacerWidthDp = ((map["uiPlacerWidthDp"] as? Number)?.toFloat() ?: 76f).coerceIn(48f, 240f),
+      uiPlacerHeightDp = ((map["uiPlacerHeightDp"] as? Number)?.toFloat() ?: 56f).coerceIn(48f, 200f),
+      uiPlacerLabel = map["uiPlacerLabel"] as? String ?: "ACT",
     )
   }
 
@@ -299,6 +401,7 @@ object CircuitSaveCodec {
     sb.append("}")
     sb.append(", \"touchX\": ").append(safeNumber(rt.touchX))
     sb.append(", \"touchY\": ").append(safeNumber(rt.touchY))
+    sb.append(", \"uiButtonActive\": ").append(comp.config.uiPlacerToggleable && rt.uiButtonActive)
     sb.append("}")
   }
 
@@ -342,6 +445,7 @@ object CircuitSaveCodec {
       }
     val touchX = (map["touchX"] as? Number)?.toDouble() ?: 0.0
     val touchY = (map["touchY"] as? Number)?.toDouble() ?: 0.0
+    val uiButtonActive = config.uiPlacerToggleable && (map["uiButtonActive"] as? Boolean ?: false)
     return ComponentRuntime(
       counterValue = counterVal,
       buttonActive = buttonActive,
@@ -353,6 +457,7 @@ object CircuitSaveCodec {
       memory8Slots = mem8Slots,
       touchX = touchX,
       touchY = touchY,
+      uiButtonActive = uiButtonActive,
       outputs =
         when {
           type == ComponentType.MEMORY_1BIT && releasedMem != SignalValue.Unconnected ->
@@ -369,6 +474,8 @@ object CircuitSaveCodec {
             mapOf("out" to SignalValue.HexColorVal(rgbToHex(config.hexEncoderR, config.hexEncoderG, config.hexEncoderB)))
           type == ComponentType.TOUCHSCREEN || type == ComponentType.TOUCHSCREEN_COMPONENT ->
             mapOf("out" to SignalValue.Vector2Val(touchX, touchY))
+          type == ComponentType.UI_PLACER ->
+            mapOf("out" to SignalValue.BoolVal(uiButtonActive))
           else -> emptyMap()
         },
     )

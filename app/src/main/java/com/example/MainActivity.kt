@@ -25,13 +25,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.circuit.data.CircuitSaveCodec
+import com.example.circuit.model.AppMode
 import com.example.circuit.model.ToolMode
 import com.example.circuit.ui.BottomCircuitDock
 import com.example.circuit.ui.BugTesterOverlay
 import com.example.circuit.ui.CircuitCanvas
+import com.example.circuit.ui.GroundsScreen
 import com.example.circuit.ui.ManualBookOverlay
 import com.example.circuit.ui.OverviewDisplayInspectorModal
 import com.example.circuit.ui.OverviewDistancePlaneModal
@@ -39,7 +44,10 @@ import com.example.circuit.ui.OverviewTipsModal
 import com.example.circuit.ui.RightBuildControls
 import com.example.circuit.ui.SavesOverlay
 import com.example.circuit.ui.TopComponentInfoBar
+import com.example.circuit.ui.TopLeftModeNavigationBar
 import com.example.circuit.ui.UpdateLogsOverlay
+import com.example.circuit.ui.VehicleBuildWorkspace
+import com.example.circuit.ui.VehicleConnectionsOverlay
 import com.example.circuit.viewmodel.CircuitViewModel
 import com.example.circuit.viewmodel.OverviewInspectTarget
 import com.example.ui.theme.AmoledBlack
@@ -52,11 +60,26 @@ class MainActivity : ComponentActivity() {
       statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
     )
+    applyImmersiveFullscreen()
     setContent {
       CircuitryTheme {
         CircuitryGameScreen()
       }
     }
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) {
+      applyImmersiveFullscreen()
+    }
+  }
+
+  private fun applyImmersiveFullscreen() {
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    controller.systemBarsBehavior =
+      WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    controller.hide(WindowInsetsCompat.Type.systemBars())
   }
 }
 
@@ -129,148 +152,236 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         !uiState.isManualOpen &&
         !uiState.isSavesOpen &&
         !uiState.isBugTesterOpen &&
-        (uiState.overviewTipStep != null ||
+        (uiState.isConnectionsOpen ||
+          uiState.placingUiComponentId != null ||
+          (uiState.appMode == AppMode.BUILD && uiState.selectedVehiclePartId != null) ||
+          uiState.overviewTipStep != null ||
           uiState.overviewInspectTarget != null ||
           uiState.pendingPlacement != null ||
-          uiState.activeTool != ToolMode.INTERACT),
+          (uiState.appMode == AppMode.LOGICS && uiState.activeTool != ToolMode.INTERACT)),
   ) {
     when {
+      uiState.isConnectionsOpen -> viewModel.toggleConnectionsPanel(false)
+      uiState.placingUiComponentId != null -> viewModel.finishUiPlacement()
+      uiState.appMode == AppMode.BUILD && uiState.selectedVehiclePartId != null ->
+        viewModel.selectVehiclePart(null)
       uiState.overviewTipStep != null -> viewModel.skipOverviewTips()
       uiState.overviewInspectTarget != null -> viewModel.dismissOverviewInspector()
       uiState.pendingPlacement != null -> viewModel.cancelPendingPlacement()
-      uiState.activeTool != ToolMode.INTERACT -> viewModel.selectTool(uiState.activeTool)
+      uiState.appMode == AppMode.LOGICS && uiState.activeTool != ToolMode.INTERACT ->
+        viewModel.selectTool(uiState.activeTool)
     }
   }
 
   Box(
     modifier = Modifier.fillMaxSize().background(AmoledBlack),
   ) {
-    // 1. Pure Black AMOLED Grid Canvas with unconditional panning
-    CircuitCanvas(
-      uiState = uiState,
-      onPan = viewModel::panBy,
-      onZoom = viewModel::zoomBy,
-      onGridTap = viewModel::onGridTap,
-      onNodeTapped = viewModel::onNodeTapped,
-      onConnectNodes = viewModel::connectNodes,
-      modifier = Modifier.fillMaxSize(),
-    )
+    when (uiState.appMode) {
+      AppMode.GROUNDS -> {
+        GroundsScreen(
+          groundsState = uiState.groundsState,
+          vehicleParts = uiState.vehicleParts,
+          components = uiState.components,
+          placingComponent = uiState.placingUiComponent,
+          onUiPlacerPressed = viewModel::setUiPlacerPressed,
+          onUpdateUiPlacementRect = viewModel::updateUiPlacementRect,
+          onFinishPlacement = viewModel::finishUiPlacement,
+          onRespawn = viewModel::respawnGroundsVehicle,
+          modifier = Modifier.fillMaxSize(),
+        )
+      }
 
-    // 2. Clear Top: ONLY informational component (supports Build Panel selection & placed selection)
-    TopComponentInfoBar(
-      activeTool = uiState.activeTool,
-      selectedBuildType = uiState.selectedBuildType,
-      pendingPlacement = uiState.pendingPlacement,
-      selectedComponent = uiState.selectedComponent,
-      wires = uiState.wires,
-      modifier = Modifier.align(Alignment.TopCenter),
-    )
+      AppMode.BUILD -> {
+        VehicleBuildWorkspace(
+          parts = uiState.vehicleParts,
+          selectedPartId = uiState.selectedVehiclePartId,
+          activeCategory = uiState.activeVehicleCategory,
+          selectedPartType = uiState.selectedVehiclePartType,
+          cameraOffset = uiState.vehicleCameraOffset,
+          zoom = uiState.vehicleZoom,
+          hasUnreadBugReport = uiState.hasUnreadBugReport,
+          isBugTesterRunning = uiState.isBugTesterRunning,
+          onSelectCategory = viewModel::selectVehicleCategory,
+          onSelectPartType = viewModel::selectVehiclePartType,
+          onPlacePart = viewModel::placeVehiclePartAt,
+          onMovePart = viewModel::moveVehiclePart,
+          onSelectPart = viewModel::selectVehiclePart,
+          onScaleHorizontally = viewModel::scaleSelectedVehiclePartHorizontally,
+          onScaleVertically = viewModel::scaleSelectedVehiclePartVertically,
+          onRotateSelected = viewModel::rotateSelectedVehiclePart,
+          onDeleteSelected = viewModel::deleteSelectedVehiclePart,
+          onUpdateWheelConfig = viewModel::updateSelectedWheelConfig,
+          onPan = viewModel::panVehicleCanvas,
+          onZoom = viewModel::zoomVehicleCanvas,
+          onOpenManual = viewModel::openManual,
+          onOpenSaves = viewModel::openSaves,
+          onOpenBugTester = viewModel::openBugTester,
+          onOpenUpdateLogs = viewModel::openUpdateLogs,
+          modifier = Modifier.fillMaxSize(),
+        )
+      }
 
-    // 3. Side Right: Double-step build Confirm (Green), Cancel (Gray), Rotate
-    RightBuildControls(
-      pendingPlacement = uiState.pendingPlacement,
-      onConfirm = viewModel::confirmPendingPlacement,
-      onCancel = viewModel::cancelPendingPlacement,
-      onRotate = viewModel::rotatePendingPlacement,
-      modifier = Modifier.align(Alignment.CenterEnd),
-    )
+      AppMode.LOGICS -> {
+        // 1. Pure Black AMOLED Grid Canvas with unconditional panning
+        CircuitCanvas(
+          uiState = uiState,
+          onPan = viewModel::panBy,
+          onZoom = viewModel::zoomBy,
+          onGridTap = viewModel::onGridTap,
+          onNodeTapped = viewModel::onNodeTapped,
+          onConnectNodes = viewModel::connectNodes,
+          modifier = Modifier.fillMaxSize(),
+        )
 
-    // 4. Bottom: Build panel, Config partial panel, Overview panel, Tool Dock, Manual Book & Saves buttons
-    BottomCircuitDock(
-      activeTool = uiState.activeTool,
-      activeCategory = uiState.activeCategory,
-      selectedBuildType = uiState.selectedBuildType,
-      selectedComponent = uiState.selectedComponent,
-      components = uiState.components,
-      wires = uiState.wires,
-      statusHint = uiState.statusHint,
-      statusHintIsError = uiState.statusHintIsError,
-      onSelectTool = viewModel::selectTool,
-      onSelectCategory = viewModel::selectCategory,
-      onSelectBuildType = viewModel::selectBuildComponent,
-      onRotateSelected = viewModel::rotateSelectedComponent,
-      onDeleteSelected = viewModel::deleteSelectedComponent,
-      onClearWiresSelected = viewModel::clearWiresForSelected,
-      onUpdateCounterStep = viewModel::updateCounterStep,
-      onUpdateCounterDefault = viewModel::updateCounterDefault,
-      onResetCounter = viewModel::resetCounterValue,
-      onResetMemory = viewModel::resetMemoryValue,
-      onUpdateMemoryStoredValue = viewModel::updateMemoryStoredValue,
-      onUpdateMemoryDefaultConfig = viewModel::updateMemoryDefaultConfig,
-      onUpdateMemory8Address = viewModel::updateMemory8Address,
-      onUpdateMemory8SlotValue = viewModel::updateMemory8SlotValue,
-      onClearMemory8Slot = viewModel::clearMemory8Slot,
-      onResetAllMemory8Slots = viewModel::resetAllMemory8Slots,
-      onUpdateConstantConfig = viewModel::updateConstantConfig,
-      onUpdateRgbSourceHex = viewModel::updateRgbSourceHex,
-      onUpdateHexEncoderRgb = viewModel::updateHexEncoderRgb,
-      onUpdateLampDefaultHex = viewModel::updateLampDefaultHex,
-      onUpdateButtonToggleable = viewModel::updateButtonToggleable,
-      onUpdateDualButtonToggleable = viewModel::updateDualButtonToggleable,
-      onUpdateScreenCustomText = viewModel::updateScreenCustomText,
-      onUpdate8x8Config = viewModel::update8x8Config,
-      onUpdateRoundDecimals = viewModel::updateRoundDecimals,
-      onUpdateConstA = viewModel::updateConstA,
-      onUpdateConstB = viewModel::updateConstB,
-      onUpdateConstIn = viewModel::updateConstIn,
-      onUpdateConstVecBX = viewModel::updateConstVecBX,
-      onUpdateConstVecBY = viewModel::updateConstVecBY,
-      onUpdateConstStrA = viewModel::updateConstStrA,
-      onUpdateConstStrB = viewModel::updateConstStrB,
-      onUpdateConstStrIn = viewModel::updateConstStrIn,
-      onUpdateTouchscreenCoords = viewModel::updateTouchscreenCoords,
-      onClear8x8Pixels = viewModel::clear8x8Pixels,
-      onOpenOverviewInspector = viewModel::openOverviewInspector,
-      onReplayOverviewTips = viewModel::replayOverviewTips,
-      onOpenManual = viewModel::openManual,
-      onOpenSaves = viewModel::openSaves,
-      onOpenBugTester = viewModel::openBugTester,
-      onOpenUpdateLogs = viewModel::openUpdateLogs,
-      isBugTesterOpen = uiState.isBugTesterOpen,
-      isBugTesterRunning = uiState.isBugTesterRunning,
-      bugTestProgress = uiState.bugTestProgress,
-      hasUnreadBugReport = uiState.hasUnreadBugReport,
-      bugTestReportPassed = uiState.bugTestReport?.allPassed,
-      onStopBugTester = viewModel::cancelBugTester,
-      onDismissUnreadBugReport = viewModel::dismissUnreadBugReport,
-      modifier = Modifier.align(Alignment.BottomCenter),
-    )
+        // 2. Top Informational Banner (cleared on left for TopLeftModeNavigationBar)
+        TopComponentInfoBar(
+          activeTool = uiState.activeTool,
+          selectedBuildType = uiState.selectedBuildType,
+          pendingPlacement = uiState.pendingPlacement,
+          selectedComponent = uiState.selectedComponent,
+          wires = uiState.wires,
+          modifier = Modifier.align(Alignment.TopCenter),
+        )
 
-    // 4b. Overview Centered Display / Cartesian Distance Plane Modals
-    val inspectTarget = uiState.overviewInspectTarget
-    if (uiState.activeTool == ToolMode.OVERVIEW && inspectTarget != null) {
-      when (inspectTarget) {
-        is OverviewInspectTarget.Display -> {
-          val targetComp = uiState.components.find { it.id == inspectTarget.componentId }
-          if (targetComp != null) {
-            OverviewDisplayInspectorModal(
-              comp = targetComp,
-              wires = uiState.wires,
-              onDismiss = viewModel::dismissOverviewInspector,
-            )
+        // 3. Side Right: Double-step build Confirm (Green), Cancel (Gray), Rotate
+        RightBuildControls(
+          pendingPlacement = uiState.pendingPlacement,
+          onConfirm = viewModel::confirmPendingPlacement,
+          onCancel = viewModel::cancelPendingPlacement,
+          onRotate = viewModel::rotatePendingPlacement,
+          modifier = Modifier.align(Alignment.CenterEnd),
+        )
+
+        // 4. Bottom: Build panel, Config partial panel, Overview panel, Tool Dock, Manual Book & Saves buttons
+        BottomCircuitDock(
+          activeTool = uiState.activeTool,
+          activeCategory = uiState.activeCategory,
+          selectedBuildType = uiState.selectedBuildType,
+          selectedComponent = uiState.selectedComponent,
+          components = uiState.components,
+          wires = uiState.wires,
+          statusHint = uiState.statusHint,
+          statusHintIsError = uiState.statusHintIsError,
+          onSelectTool = viewModel::selectTool,
+          onSelectCategory = viewModel::selectCategory,
+          onSelectBuildType = viewModel::selectBuildComponent,
+          onRotateSelected = viewModel::rotateSelectedComponent,
+          onDeleteSelected = viewModel::deleteSelectedComponent,
+          onClearWiresSelected = viewModel::clearWiresForSelected,
+          onUpdateCounterStep = viewModel::updateCounterStep,
+          onUpdateCounterDefault = viewModel::updateCounterDefault,
+          onResetCounter = viewModel::resetCounterValue,
+          onResetMemory = viewModel::resetMemoryValue,
+          onUpdateMemoryStoredValue = viewModel::updateMemoryStoredValue,
+          onUpdateMemoryDefaultConfig = viewModel::updateMemoryDefaultConfig,
+          onUpdateMemory8Address = viewModel::updateMemory8Address,
+          onUpdateMemory8SlotValue = viewModel::updateMemory8SlotValue,
+          onClearMemory8Slot = viewModel::clearMemory8Slot,
+          onResetAllMemory8Slots = viewModel::resetAllMemory8Slots,
+          onUpdateConstantConfig = viewModel::updateConstantConfig,
+          onUpdateRgbSourceHex = viewModel::updateRgbSourceHex,
+          onUpdateHexEncoderRgb = viewModel::updateHexEncoderRgb,
+          onUpdateLampDefaultHex = viewModel::updateLampDefaultHex,
+          onUpdateButtonToggleable = viewModel::updateButtonToggleable,
+          onUpdateDualButtonToggleable = viewModel::updateDualButtonToggleable,
+          onUpdateScreenCustomText = viewModel::updateScreenCustomText,
+          onUpdate8x8Config = viewModel::update8x8Config,
+          onUpdateRoundDecimals = viewModel::updateRoundDecimals,
+          onUpdateConstA = viewModel::updateConstA,
+          onUpdateConstB = viewModel::updateConstB,
+          onUpdateConstIn = viewModel::updateConstIn,
+          onUpdateConstVecBX = viewModel::updateConstVecBX,
+          onUpdateConstVecBY = viewModel::updateConstVecBY,
+          onUpdateConstStrA = viewModel::updateConstStrA,
+          onUpdateConstStrB = viewModel::updateConstStrB,
+          onUpdateConstStrIn = viewModel::updateConstStrIn,
+          onUpdateTouchscreenCoords = viewModel::updateTouchscreenCoords,
+          onUpdateUiPlacerConfig = viewModel::updateUiPlacerConfig,
+          onStartUiPlacement = viewModel::startUiPlacement,
+          onClear8x8Pixels = viewModel::clear8x8Pixels,
+          onOpenOverviewInspector = viewModel::openOverviewInspector,
+          onReplayOverviewTips = viewModel::replayOverviewTips,
+          onOpenManual = viewModel::openManual,
+          onOpenSaves = viewModel::openSaves,
+          onOpenBugTester = viewModel::openBugTester,
+          onOpenUpdateLogs = viewModel::openUpdateLogs,
+          isBugTesterOpen = uiState.isBugTesterOpen,
+          isBugTesterRunning = uiState.isBugTesterRunning,
+          bugTestProgress = uiState.bugTestProgress,
+          hasUnreadBugReport = uiState.hasUnreadBugReport,
+          bugTestReportPassed = uiState.bugTestReport?.allPassed,
+          onStopBugTester = viewModel::cancelBugTester,
+          onDismissUnreadBugReport = viewModel::dismissUnreadBugReport,
+          modifier = Modifier.align(Alignment.BottomCenter),
+        )
+
+        // 4b. Overview Centered Display / Cartesian Distance Plane Modals
+        val inspectTarget = uiState.overviewInspectTarget
+        if (uiState.activeTool == ToolMode.OVERVIEW && inspectTarget != null) {
+          when (inspectTarget) {
+            is OverviewInspectTarget.Display -> {
+              val targetComp = uiState.components.find { it.id == inspectTarget.componentId }
+              if (targetComp != null) {
+                OverviewDisplayInspectorModal(
+                  comp = targetComp,
+                  wires = uiState.wires,
+                  onDismiss = viewModel::dismissOverviewInspector,
+                )
+              }
+            }
+            is OverviewInspectTarget.DistancePlane -> {
+              val targetComp = uiState.components.find { it.id == inspectTarget.componentId }
+              if (targetComp != null) {
+                OverviewDistancePlaneModal(
+                  comp = targetComp,
+                  wires = uiState.wires,
+                  onDismiss = viewModel::dismissOverviewInspector,
+                )
+              }
+            }
           }
         }
-        is OverviewInspectTarget.DistancePlane -> {
-          val targetComp = uiState.components.find { it.id == inspectTarget.componentId }
-          if (targetComp != null) {
-            OverviewDistancePlaneModal(
-              comp = targetComp,
-              wires = uiState.wires,
-              onDismiss = viewModel::dismissOverviewInspector,
-            )
-          }
+
+        // 4c. Overview First-Visit / Replayable Interactive Tips (Tip 0/3 .. 3/3)
+        val tipStep = uiState.overviewTipStep
+        if (uiState.activeTool == ToolMode.OVERVIEW && tipStep != null) {
+          OverviewTipsModal(
+            step = tipStep,
+            onBack = viewModel::prevOverviewTip,
+            onNext = viewModel::advanceOverviewTip,
+            onSkip = viewModel::skipOverviewTips,
+          )
         }
       }
     }
 
-    // 4c. Overview First-Visit / Replayable Interactive Tips (Tip 0/3 .. 3/3)
-    val tipStep = uiState.overviewTipStep
-    if (uiState.activeTool == ToolMode.OVERVIEW && tipStep != null) {
-      OverviewTipsModal(
-        step = tipStep,
-        onBack = viewModel::prevOverviewTip,
-        onNext = viewModel::advanceOverviewTip,
-        onSkip = viewModel::skipOverviewTips,
+    // Top-Left Mode Navigation (Grounds | Build | Logics + Connections)
+    if (uiState.placingUiComponentId == null) {
+      TopLeftModeNavigationBar(
+        appMode = uiState.appMode,
+        connectionCount = uiState.vehicleConnections.size,
+        showConnectionsButton = uiState.appMode != AppMode.GROUNDS,
+        onSelectMode = viewModel::selectAppMode,
+        onOpenConnections = { viewModel.toggleConnectionsPanel() },
+        modifier = Modifier.align(Alignment.TopStart),
+      )
+    }
+
+    // Vehicle Build <-> Logics Connections Overlay
+    AnimatedVisibility(
+      visible = uiState.isConnectionsOpen,
+      enter = fadeIn(),
+      exit = fadeOut(),
+    ) {
+      VehicleConnectionsOverlay(
+        vehicleParts = uiState.vehicleParts,
+        components = uiState.components,
+        connections = uiState.vehicleConnections,
+        onConnect = { compId, portId, wheelId ->
+          viewModel.connectCircuitOutputToWheel(compId, portId, wheelId)
+        },
+        onDisconnect = viewModel::removeVehicleConnection,
+        onClose = { viewModel.toggleConnectionsPanel(false) },
       )
     }
 
@@ -336,7 +447,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         },
         onExportLog = { logText ->
           pendingBugLogText = logText
-          createBugLogLauncher.launch("circuitry_v19_debugger_log.txt")
+          createBugLogLauncher.launch("circuitry_v20_debugger_log.txt")
         },
         onClose = viewModel::closeBugTester,
         onStepTick = viewModel::stepSimulationOnce,

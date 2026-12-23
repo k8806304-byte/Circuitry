@@ -291,6 +291,8 @@ fun BottomCircuitDock(
   onUpdateConstStrB: (String, String) -> Unit,
   onUpdateConstStrIn: (String, String) -> Unit,
   onUpdateTouchscreenCoords: (String, Double, Double) -> Unit,
+  onUpdateUiPlacerConfig: (String, Boolean?, Double?, String?) -> Unit = { _, _, _, _ -> },
+  onStartUiPlacement: (String) -> Unit = {},
   onClear8x8Pixels: (String) -> Unit,
   onOpenOverviewInspector: (String) -> Unit,
   onReplayOverviewTips: () -> Unit,
@@ -411,6 +413,8 @@ fun BottomCircuitDock(
         onUpdateConstStrB = onUpdateConstStrB,
         onUpdateConstStrIn = onUpdateConstStrIn,
         onUpdateTouchscreenCoords = onUpdateTouchscreenCoords,
+        onUpdateUiPlacerConfig = onUpdateUiPlacerConfig,
+        onStartUiPlacement = onStartUiPlacement,
         onClear8x8Pixels = onClear8x8Pixels,
         onShowHint = { /* optional inline feedback */ },
       )
@@ -783,6 +787,7 @@ private fun BuildPanelWithConnectedCategories(
             ComponentCategory.COLOR -> Icons.Rounded.Palette
             ComponentCategory.VECTOR2 -> Icons.Rounded.Explore
             ComponentCategory.SENSORS -> Icons.Rounded.Sensors
+            ComponentCategory.UI -> Icons.Rounded.TouchApp
           }
         val accent = categoryAccentColor(category)
 
@@ -867,6 +872,7 @@ private fun BuildPanelWithConnectedCategories(
             ComponentCategory.COLOR -> "Color"
             ComponentCategory.VECTOR2 -> "Vector2"
             ComponentCategory.SENSORS -> "Sensors"
+            ComponentCategory.UI -> "HUD Controls"
             else -> "General"
           }
         val ungrouped = items.filter { it.miniCategory == null }
@@ -894,7 +900,7 @@ private fun BuildPanelWithConnectedCategories(
         Modifier
           .widthIn(max = 600.dp)
           .fillMaxWidth()
-          .height(176.dp)
+          .height(148.dp)
           .clip(RoundedCornerShape(16.dp))
           .background(SurfacePanel)
           .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
@@ -1075,6 +1081,7 @@ private fun categoryAccentColor(category: ComponentCategory): Color {
     ComponentCategory.COLOR -> NodeHexOrange
     ComponentCategory.VECTOR2 -> NodeVectorPurple
     ComponentCategory.SENSORS -> ActionConfirmGreen
+    ComponentCategory.UI -> AccentCyan
   }
 }
 
@@ -1189,6 +1196,8 @@ private fun ConfigurationPartialPanel(
   onUpdateConstStrB: (String, String) -> Unit,
   onUpdateConstStrIn: (String, String) -> Unit,
   onUpdateTouchscreenCoords: (String, Double, Double) -> Unit,
+  onUpdateUiPlacerConfig: (String, Boolean?, Double?, String?) -> Unit,
+  onStartUiPlacement: (String) -> Unit,
   onClear8x8Pixels: (String) -> Unit,
   onShowHint: (String) -> Unit,
 ) {
@@ -1701,6 +1710,13 @@ private fun ConfigurationPartialPanel(
             TouchscreenConfigSection(
               comp = comp,
               onUpdateCoords = { x, y -> onUpdateTouchscreenCoords(comp.id, x, y) },
+            )
+          }
+          ComponentType.UI_PLACER -> {
+            UiPlacerConfigSection(
+              comp = comp,
+              onUpdateConfig = { tog, sz, lbl -> onUpdateUiPlacerConfig(comp.id, tog, sz, lbl) },
+              onStartPlacement = { onStartUiPlacement(comp.id) },
             )
           }
           else -> {
@@ -3982,5 +3998,111 @@ private fun TouchscreenConfigSection(
     )
   }
 }
+
+@Composable
+private fun UiPlacerConfigSection(
+  comp: CircuitComponent,
+  onUpdateConfig: (Boolean?, Double?, String?) -> Unit,
+  onStartPlacement: () -> Unit,
+) {
+  val isActive = comp.runtime.uiButtonActive
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .heightIn(min = 48.dp)
+          .clip(RoundedCornerShape(10.dp))
+          .background(SurfaceCard)
+          .padding(horizontal = 12.dp, vertical = 6.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "Toggleable",
+          style = MaterialTheme.typography.titleSmall,
+          color = TextPrimary,
+        )
+        Text(
+          text = if (comp.config.uiPlacerToggleable) "Tap toggles Rel latch" else "Hold active while pressed",
+          style = MaterialTheme.typography.labelSmall,
+          color = TextMuted,
+        )
+      }
+      Switch(
+        checked = comp.config.uiPlacerToggleable,
+        onCheckedChange = { onUpdateConfig(it, null, null) },
+        colors =
+          SwitchDefaults.colors(
+            checkedThumbColor = AmoledBlack,
+            checkedTrackColor = NodeBoolOrange,
+            uncheckedThumbColor = TextSecondary,
+            uncheckedTrackColor = SurfaceElevated,
+          ),
+        modifier = Modifier.testTag("ui_placer_toggleable_switch"),
+      )
+    }
+
+    OutlinedTextField(
+      value = comp.config.uiPlacerLabel,
+      onValueChange = { onUpdateConfig(null, null, it.take(8)) },
+      label = { Text("HUD Label") },
+      singleLine = true,
+      textStyle =
+        MaterialTheme.typography.bodyMedium.copy(
+          fontFamily = JetBrainsMonoFontFamily,
+          color = AccentCyan,
+        ),
+      colors =
+        OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = AccentCyan,
+          unfocusedBorderColor = BorderSubtle,
+          focusedContainerColor = AmoledBlack,
+          unfocusedContainerColor = AmoledBlack,
+        ),
+      modifier = Modifier.fillMaxWidth().testTag("ui_placer_label_input"),
+    )
+
+    ConnectedValueChanger(
+      label = "Size",
+      subtitle = "HUD button size (dp)",
+      value = comp.config.uiPlacerSize,
+      onValueChanged = { onUpdateConfig(null, it.coerceIn(36.0, 200.0), null) },
+      testTagPrefix = "ui_placer_size",
+      accentColor = AccentCyan,
+      stateKey = comp.id,
+      initialStep = 10.0,
+    )
+
+    Button(
+      onClick = onStartPlacement,
+      colors =
+        ButtonDefaults.buttonColors(
+          containerColor = AccentCyan,
+          contentColor = AmoledBlack,
+        ),
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .heightIn(min = 48.dp)
+          .testTag("ui_placer_placement_button"),
+    ) {
+      Icon(Icons.Rounded.GridOn, contentDescription = "Placement on Grounds", modifier = Modifier.size(18.dp))
+      Spacer(Modifier.width(8.dp))
+      Text(
+        text = "Placement",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+      )
+    }
+
+    CurrentOutputCard(
+      outText = "Rel: ${if (isActive) "TRUE" else "FALSE"}",
+      valueColor = if (isActive) NodeBoolOrange else TextSecondary,
+    )
+  }
+}
+
 
 

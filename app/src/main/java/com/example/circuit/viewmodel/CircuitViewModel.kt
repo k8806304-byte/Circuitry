@@ -14,16 +14,23 @@ import com.example.circuit.engine.BugTestReport
 import com.example.circuit.engine.CircuitBugTesterBot
 import com.example.circuit.engine.CircuitSimulator
 import com.example.circuit.engine.DebuggerCategory
+import com.example.circuit.engine.GroundsPhysicsEngine
 import com.example.circuit.engine.WireValidationResult
+import com.example.circuit.model.AppMode
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentCategory
 import com.example.circuit.model.ComponentConfig
 import com.example.circuit.model.ComponentType
 import com.example.circuit.model.ConstantMode
+import com.example.circuit.model.GroundsPhysicsState
 import com.example.circuit.model.NodeRef
 import com.example.circuit.model.PendingBuildPlacement
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.ToolMode
+import com.example.circuit.model.VehicleCategory
+import com.example.circuit.model.VehicleConnection
+import com.example.circuit.model.VehiclePart
+import com.example.circuit.model.VehiclePartType
 import com.example.circuit.model.Wire
 import com.example.circuit.model.normalizeHexColor
 import com.example.circuit.model.rotateNormCoords
@@ -45,8 +52,19 @@ sealed interface OverviewInspectTarget {
 }
 
 data class CircuitUiState(
+  val appMode: AppMode = AppMode.BUILD,
   val components: List<CircuitComponent> = emptyList(),
   val wires: List<Wire> = emptyList(),
+  val vehicleParts: List<VehiclePart> = emptyList(),
+  val vehicleConnections: List<VehicleConnection> = emptyList(),
+  val activeVehicleCategory: VehicleCategory = VehicleCategory.STRUCTURE,
+  val selectedVehiclePartType: VehiclePartType = VehiclePartType.BLOCK_1X1,
+  val selectedVehiclePartId: String? = null,
+  val vehicleCameraOffset: Offset = Offset.Zero,
+  val vehicleZoom: Float = 1f,
+  val isConnectionsOpen: Boolean = false,
+  val placingUiComponentId: String? = null,
+  val groundsState: GroundsPhysicsState = GroundsPhysicsState(),
   val activeTool: ToolMode = ToolMode.INTERACT,
   val activeCategory: ComponentCategory = ComponentCategory.DISPLAYS,
   val selectedBuildType: ComponentType = ComponentType.SCREEN,
@@ -72,6 +90,12 @@ data class CircuitUiState(
 ) {
   val selectedComponent: CircuitComponent?
     get() = components.find { it.id == selectedComponentId }
+
+  val selectedVehiclePart: VehiclePart?
+    get() = vehicleParts.find { it.id == selectedVehiclePartId }
+
+  val placingUiComponent: CircuitComponent?
+    get() = components.find { it.id == placingUiComponentId }
 }
 
 class CircuitViewModel(application: Application) : AndroidViewModel(application) {
@@ -104,12 +128,343 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     val now = System.currentTimeMillis()
     _uiState.update { state ->
       val updated = CircuitSimulator.step(state.components, state.wires, now)
-      if (updated == state.components) state else state.copy(components = updated)
+      val anyModalBlockingPhysics =
+        state.isUpdateLogOpen || state.isManualOpen || state.isSavesOpen || state.isBugTesterOpen || state.isConnectionsOpen
+      val nextGrounds =
+        if (state.appMode == AppMode.GROUNDS && state.placingUiComponentId == null && !anyModalBlockingPhysics) {
+          GroundsPhysicsEngine.stepVehicle(
+            state = state.groundsState,
+            parts = state.vehicleParts,
+            connections = state.vehicleConnections,
+            components = updated,
+            dtSec = 0.05f,
+          )
+        } else {
+          state.groundsState
+        }
+      if (updated == state.components && nextGrounds == state.groundsState) {
+        state
+      } else {
+        state.copy(components = updated, groundsState = nextGrounds)
+      }
     }
   }
 
   fun stepSimulationOnce() {
     tickSimulation()
+  }
+
+  fun selectAppMode(mode: AppMode) {
+    _uiState.update { state ->
+      val nextGrounds =
+        if (mode == AppMode.GROUNDS && state.appMode != AppMode.GROUNDS) {
+          GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f)
+        } else {
+          state.groundsState
+        }
+      state.copy(
+        appMode = mode,
+        placingUiComponentId = if (mode == AppMode.GROUNDS) state.placingUiComponentId else null,
+        isConnectionsOpen = false,
+        groundsState = nextGrounds,
+        statusHint = null,
+        statusHintIsError = false,
+      )
+    }
+  }
+
+  fun respawnGroundsVehicle() {
+    _uiState.update { state ->
+      state.copy(groundsState = GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f))
+    }
+  }
+
+  fun toggleConnectionsPanel(open: Boolean? = null) {
+    _uiState.update { state ->
+      val target = open ?: !state.isConnectionsOpen
+      state.copy(
+        isConnectionsOpen = target,
+        isManualOpen = false,
+        isSavesOpen = false,
+        isBugTesterOpen = false,
+        isUpdateLogOpen = false,
+      )
+    }
+  }
+
+  fun selectVehicleCategory(category: VehicleCategory) {
+    _uiState.update { state ->
+      val defaultPart = VehiclePartType.entries.firstOrNull { it.category == category }
+      state.copy(
+        activeVehicleCategory = category,
+        selectedVehiclePartType =
+          if (state.selectedVehiclePartType.category == category) state.selectedVehiclePartType
+          else defaultPart ?: state.selectedVehiclePartType,
+      )
+    }
+  }
+
+  fun selectVehiclePartType(partType: VehiclePartType) {
+    _uiState.update {
+      it.copy(
+        activeVehicleCategory = partType.category,
+        selectedVehiclePartType = partType,
+      )
+    }
+  }
+
+  fun placeVehiclePartAt(type: VehiclePartType, gridX: Float, gridY: Float) {
+    val snapX = (kotlin.math.round(gridX * 2f) / 2f).coerceIn(-30f, 30f)
+    val snapY = (kotlin.math.round(gridY * 2f) / 2f).coerceIn(-20f, 20f)
+    val created =
+      VehiclePart(
+        type = type,
+        gridX = snapX,
+        gridY = snapY,
+        width = type.defaultWidth,
+        height = type.defaultHeight,
+      )
+    _uiState.update { state ->
+      state.copy(
+        vehicleParts = state.vehicleParts + created,
+        selectedVehiclePartId = null, // Drag & drop does not auto-select until clicked
+      )
+    }
+  }
+
+  fun moveVehiclePart(partId: String, newGridX: Float, newGridY: Float) {
+    val snapX = (kotlin.math.round(newGridX * 2f) / 2f).coerceIn(-30f, 30f)
+    val snapY = (kotlin.math.round(newGridY * 2f) / 2f).coerceIn(-20f, 20f)
+    _uiState.update { state ->
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == partId) part.copy(gridX = snapX, gridY = snapY) else part
+          },
+      )
+    }
+  }
+
+  fun selectVehiclePart(partId: String?) {
+    _uiState.update { state ->
+      state.copy(selectedVehiclePartId = partId)
+    }
+  }
+
+  fun scaleSelectedVehiclePartHorizontally(newWidth: Float, anchorRight: Boolean) {
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id) part.scaledHorizontally(newWidth, anchorRight) else part
+          },
+      )
+    }
+  }
+
+  fun scaleSelectedVehiclePartVertically(newHeight: Float, anchorBottom: Boolean) {
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id) part.scaledVertically(newHeight, anchorBottom) else part
+          },
+      )
+    }
+  }
+
+  fun rotateSelectedVehiclePart() {
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id) part.copy(rotationSteps = (part.rotationSteps + 1) % 4) else part
+          },
+      )
+    }
+  }
+
+  fun deleteSelectedVehiclePart() {
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts = state.vehicleParts.filterNot { it.id == id },
+        vehicleConnections = state.vehicleConnections.filterNot { it.toVehiclePartId == id },
+        selectedVehiclePartId = null,
+      )
+    }
+  }
+
+  fun updateSelectedWheelConfig(speed: Double? = null, torque: Double? = null) {
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.WHEEL_2X2) {
+              part.copy(
+                wheelSpeed =
+                  if (speed != null) roundMax3Decimals(speed).coerceIn(-120.0, 120.0)
+                  else part.wheelSpeed,
+                wheelTorque =
+                  if (torque != null) roundMax3Decimals(torque).coerceIn(1.0, 200.0)
+                  else part.wheelTorque,
+              )
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun panVehicleCanvas(delta: Offset) {
+    _uiState.update { it.copy(vehicleCameraOffset = it.vehicleCameraOffset + delta) }
+  }
+
+  fun zoomVehicleCanvas(factor: Float) {
+    _uiState.update { it.copy(vehicleZoom = (it.vehicleZoom * factor).coerceIn(0.45f, 2.2f)) }
+  }
+
+  fun connectCircuitOutputToWheel(
+    fromComponentId: String,
+    fromPortId: String,
+    wheelPartId: String,
+    inputId: String = "speed",
+  ) {
+    _uiState.update { state ->
+      val filtered =
+        state.vehicleConnections.filterNot {
+          it.toVehiclePartId == wheelPartId && it.toInputId == inputId
+        }
+      val added =
+        VehicleConnection(
+          fromComponentId = fromComponentId,
+          fromPortId = fromPortId,
+          toVehiclePartId = wheelPartId,
+          toInputId = inputId,
+        )
+      state.copy(vehicleConnections = filtered + added)
+    }
+  }
+
+  fun removeVehicleConnection(connectionId: String) {
+    _uiState.update { state ->
+      state.copy(
+        vehicleConnections = state.vehicleConnections.filterNot { it.id == connectionId },
+      )
+    }
+  }
+
+  fun updateUiPlacerConfig(
+    componentId: String,
+    toggleable: Boolean? = null,
+    size: Double? = null,
+    label: String? = null,
+  ) {
+    _uiState.update { state ->
+      val updated =
+        state.components.map { comp ->
+          if (comp.id != componentId || comp.type != ComponentType.UI_PLACER) {
+            comp
+          } else {
+            val nextToggle = toggleable ?: comp.config.uiPlacerToggleable
+            val nextSize =
+              if (size != null) roundMax3Decimals(size).coerceIn(36.0, 200.0)
+              else comp.config.uiPlacerSize
+            val ratio = (nextSize.toFloat() / comp.config.uiPlacerSize.toFloat().coerceAtLeast(1f))
+            comp.copy(
+              config =
+                comp.config.copy(
+                  uiPlacerToggleable = nextToggle,
+                  uiPlacerSize = nextSize,
+                  uiPlacerWidthDp = (comp.config.uiPlacerWidthDp * ratio).coerceIn(48f, 240f),
+                  uiPlacerHeightDp = (comp.config.uiPlacerHeightDp * ratio).coerceIn(48f, 200f),
+                  uiPlacerLabel = label?.take(8) ?: comp.config.uiPlacerLabel,
+                ),
+              runtime =
+                if (toggleable == false) comp.runtime.copy(uiButtonActive = false)
+                else comp.runtime,
+            )
+          }
+        }
+      val stepped = CircuitSimulator.step(updated, state.wires, System.currentTimeMillis())
+      state.copy(components = stepped)
+    }
+  }
+
+  fun setUiPlacerPressed(componentId: String, pressed: Boolean) {
+    val now = System.currentTimeMillis()
+    _uiState.update { state ->
+      val updated =
+        state.components.map { comp ->
+          if (comp.id != componentId || comp.type != ComponentType.UI_PLACER) {
+            comp
+          } else if (comp.config.uiPlacerToggleable) {
+            if (pressed) {
+              comp.copy(runtime = comp.runtime.copy(uiButtonActive = !comp.runtime.uiButtonActive))
+            } else {
+              comp
+            }
+          } else {
+            comp.copy(runtime = comp.runtime.copy(uiButtonActive = pressed))
+          }
+        }
+      val stepped = CircuitSimulator.step(updated, state.wires, now)
+      state.copy(components = stepped)
+    }
+  }
+
+  fun startUiPlacement(componentId: String) {
+    _uiState.update { state ->
+      if (state.components.none { it.id == componentId && it.type == ComponentType.UI_PLACER }) {
+        return@update state
+      }
+      state.copy(
+        appMode = AppMode.GROUNDS,
+        placingUiComponentId = componentId,
+        isConnectionsOpen = false,
+        statusHint = "Drag HUD button or Red/Blue resize arrows",
+        statusHintIsError = false,
+      )
+    }
+  }
+
+  fun updateUiPlacementRect(
+    componentId: String,
+    normX: Float? = null,
+    normY: Float? = null,
+    widthDp: Float? = null,
+    heightDp: Float? = null,
+  ) {
+    updateComponentConfig(componentId) { cfg ->
+      val w = (widthDp ?: cfg.uiPlacerWidthDp).coerceIn(48f, 240f)
+      val h = (heightDp ?: cfg.uiPlacerHeightDp).coerceIn(48f, 200f)
+      cfg.copy(
+        uiPlacerX = (normX ?: cfg.uiPlacerX).coerceIn(0.06f, 0.94f),
+        uiPlacerY = (normY ?: cfg.uiPlacerY).coerceIn(0.12f, 0.90f),
+        uiPlacerWidthDp = w,
+        uiPlacerHeightDp = h,
+        uiPlacerSize = roundMax3Decimals(((w + h) * 0.5).toDouble()),
+      )
+    }
+  }
+
+  fun finishUiPlacement() {
+    _uiState.update { state ->
+      val placedId = state.placingUiComponentId
+      state.copy(
+        appMode = AppMode.LOGICS,
+        activeTool = ToolMode.CONFIGURE,
+        selectedComponentId = placedId ?: state.selectedComponentId,
+        placingUiComponentId = null,
+        statusHint = "UI Placer HUD position saved",
+        statusHintIsError = false,
+      )
+    }
   }
 
   fun openUpdateLogs() {
@@ -182,7 +537,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
             completedTests = 0,
             totalTests = CircuitBugTesterBot.expectedTotalSuites(snapshot.components.isNotEmpty()),
             currentCategory = DebuggerCategory.BACKEND,
-            currentPhase = "Starting V1.9 Debugger",
+            currentPhase = "Starting V2.0 Debugger",
             currentTarget =
               "Auditing backend & ${CircuitBugTesterBot.totalConnectionCombinations()} wiring combos...",
             currentTaskDetail =
@@ -298,6 +653,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         zoom = state.zoom,
         components = state.components,
         wires = state.wires,
+        vehicleParts = state.vehicleParts,
+        vehicleConnections = state.vehicleConnections,
       )
     saveStorage
       .saveToSlot(slotIndex, snapshot)
@@ -361,6 +718,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         zoom = state.zoom,
         components = state.components,
         wires = state.wires,
+        vehicleParts = state.vehicleParts,
+        vehicleConnections = state.vehicleConnections,
       )
     return CircuitSaveCodec.encode(snapshot, slotName = slotName)
   }
@@ -391,6 +750,9 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       state.copy(
         components = stepped,
         wires = snapshot.wires,
+        vehicleParts = snapshot.vehicleParts,
+        vehicleConnections = snapshot.vehicleConnections,
+        selectedVehiclePartId = null,
         cameraOffset = Offset(snapshot.cameraOffsetX, snapshot.cameraOffsetY),
         zoom = snapshot.zoom.coerceIn(0.45f, 2.2f),
         pendingPlacement = null,
@@ -712,6 +1074,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       val remainingComponents = state.components.filterNot { it.id == componentId }
       val remainingWires =
         state.wires.filterNot { it.fromComponentId == componentId || it.toComponentId == componentId }
+      val remainingVehicleConns =
+        state.vehicleConnections.filterNot { it.fromComponentId == componentId }
       val stepped =
         CircuitSimulator.step(remainingComponents, remainingWires, System.currentTimeMillis())
       val inspectId =
@@ -723,6 +1087,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       state.copy(
         components = stepped,
         wires = remainingWires,
+        vehicleConnections = remainingVehicleConns,
         selectedComponentId = if (state.selectedComponentId == componentId) null else state.selectedComponentId,
         overviewInspectTarget = if (inspectId == componentId) null else state.overviewInspectTarget,
       )

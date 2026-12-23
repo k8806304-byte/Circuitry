@@ -964,5 +964,20 @@ object ManualRepository {
           futureUseTitle = "Isolated Control Pad Zone",
           futureUseRecipe = "Use Touchscreen (Component) alongside regular Buttons so tapping buttons or blank grid never overwrites this sensor's coordinates.",
         )
+
+      ComponentType.UI_PLACER ->
+        ManualEntry(
+          type = type,
+          explanation = "UI Placer creates a live interactive HUD control overlay inside Grounds. Configure Toggleable, Size, and press Placement to position & resize the button on the Grounds HUD grid, then connect its Bool Rel output to drive vehicle wheels.",
+          formula = "Grounds HUD Button Press/Toggle -> Bool (Rel)",
+          computations =
+            listOf(
+              ComputationRow("Momentary (Toggleable = OFF)", "Rel = TRUE while held on Grounds; FALSE on release"),
+              ComputationRow("Toggleable = ON", "Tap alternates Rel between TRUE and FALSE"),
+              ComputationRow("Wire Rel -> Mux -> Wheel", "Switches forward (+Speed) or reverse (-Speed) live while driving"),
+            ),
+          futureUseTitle = "On-Screen Vehicle Throttle & Reverse Controls",
+          futureUseRecipe = "Place two UI Placers (Left & Right), route them through Mux components with +25 / -25 Constants, and bind via Connections to your 2x2 Wheels.",
+        )
     }
 }

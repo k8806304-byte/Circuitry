@@ -10,6 +10,12 @@ import com.example.ui.theme.NodeUniversalWhite
 import com.example.ui.theme.NodeVectorPurple
 import java.util.UUID
 
+enum class AppMode {
+  GROUNDS,
+  BUILD,
+  LOGICS,
+}
+
 enum class ToolMode {
   INTERACT,
   BUILD,
@@ -28,6 +34,7 @@ enum class ComponentCategory(val displayName: String, val isUpcoming: Boolean = 
   COLOR("Color"),
   VECTOR2("Vector2(X,Y)"),
   SENSORS("Sensors"),
+  UI("UI"),
 }
 
 enum class SignalType(val displayName: String, val color: Color) {
@@ -926,6 +933,19 @@ enum class ComponentType(
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.VECTOR2, 1f, 0.50f),
       ),
   ),
+
+  // --- UI ---
+  UI_PLACER(
+    displayName = "UI Placer",
+    shortLabel = "UI",
+    category = ComponentCategory.UI,
+    gridSpan = 2,
+    description = "Places an interactive HUD button on Grounds (with Toggleable, Size, and Placement config) that outputs a Bool signal.",
+    ports =
+      listOf(
+        PortSpec("out", "Rel", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
+      ),
+  ),
 }
 
 data class ComponentConfig(
@@ -974,6 +994,13 @@ data class ComponentConfig(
   val hexEncoderG: Int = 145,
   val hexEncoderB: Int = 0,
   val lampDefaultHex: String = "#FF9100",
+  val uiPlacerToggleable: Boolean = false,
+  val uiPlacerSize: Double = 64.0,
+  val uiPlacerX: Float = 0.80f,
+  val uiPlacerY: Float = 0.65f,
+  val uiPlacerWidthDp: Float = 76f,
+  val uiPlacerHeightDp: Float = 56f,
+  val uiPlacerLabel: String = "ACT",
 ) {
   fun memoryDefaultSignal(): SignalValue =
     when (memoryDefaultMode) {
@@ -1034,6 +1061,7 @@ data class ComponentRuntime(
   val touchX: Double = 0.0,
   val touchY: Double = 0.0,
   val divideByZero: Boolean = false,
+  val uiButtonActive: Boolean = false,
 )
 
 data class CircuitComponent(

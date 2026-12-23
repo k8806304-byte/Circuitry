@@ -1,0 +1,129 @@
+package com.example.circuit.model
+
+import java.util.UUID
+import kotlin.math.round
+
+enum class VehicleCategory(val displayName: String) {
+  STRUCTURE("Structure"),
+  MOVEMENT("Movement"),
+}
+
+enum class VehiclePartType(
+  val displayName: String,
+  val shortLabel: String,
+  val category: VehicleCategory,
+  val defaultWidth: Float,
+  val defaultHeight: Float,
+  val uniformScale: Boolean,
+  val minSize: Float,
+  val maxSize: Float,
+  val hasWheelConfig: Boolean = false,
+) {
+  BLOCK_1X1(
+    displayName = "1x1 Block",
+    shortLabel = "BLK",
+    category = VehicleCategory.STRUCTURE,
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 8f,
+  ),
+  WEDGE_1X1(
+    displayName = "1x1 Wedge",
+    shortLabel = "WDG",
+    category = VehicleCategory.STRUCTURE,
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 8f,
+  ),
+  WHEEL_2X2(
+    displayName = "2x2 Wheel",
+    shortLabel = "WHL",
+    category = VehicleCategory.MOVEMENT,
+    defaultWidth = 2f,
+    defaultHeight = 2f,
+    uniformScale = true,
+    minSize = 1f,
+    maxSize = 5f,
+    hasWheelConfig = true,
+  ),
+}
+
+data class VehiclePart(
+  val id: String = UUID.randomUUID().toString(),
+  val type: VehiclePartType,
+  val gridX: Float,
+  val gridY: Float,
+  val width: Float = type.defaultWidth,
+  val height: Float = type.defaultHeight,
+  val rotationSteps: Int = 0, // 0, 1, 2, 3
+  val wheelSpeed: Double = 10.0,
+  val wheelTorque: Double = 20.0,
+) {
+  val centerX: Float
+    get() = gridX + width * 0.5f
+
+  val centerY: Float
+    get() = gridY + height * 0.5f
+
+  fun containsPoint(worldX: Float, worldY: Float, padding: Float = 0.12f): Boolean =
+    worldX >= gridX - padding &&
+      worldX <= gridX + width + padding &&
+      worldY >= gridY - padding &&
+      worldY <= gridY + height + padding
+
+  fun scaledHorizontally(newWidth: Float, anchorRight: Boolean): VehiclePart {
+    return if (type.uniformScale) {
+      val snapped = snapUniformWheel(newWidth)
+      val nextX = if (anchorRight) gridX + width - snapped else gridX
+      val dy = (snapped - height) * 0.5f
+      copy(gridX = nextX, gridY = gridY - dy, width = snapped, height = snapped)
+    } else {
+      val clampedW = clampDim(newWidth)
+      val nextX = if (anchorRight) gridX + width - clampedW else gridX
+      copy(gridX = nextX, width = clampedW)
+    }
+  }
+
+  fun scaledVertically(newHeight: Float, anchorBottom: Boolean): VehiclePart {
+    return if (type.uniformScale) {
+      val snapped = snapUniformWheel(newHeight)
+      val nextY = if (anchorBottom) gridY + height - snapped else gridY
+      val dx = (snapped - width) * 0.5f
+      copy(gridX = gridX - dx, gridY = nextY, width = snapped, height = snapped)
+    } else {
+      val clampedH = clampDim(newHeight)
+      val nextY = if (anchorBottom) gridY + height - clampedH else gridY
+      copy(gridY = nextY, height = clampedH)
+    }
+  }
+
+  private fun clampDim(value: Float): Float {
+    val clamped = value.coerceIn(type.minSize, type.maxSize)
+    return (round(clamped * 2f) / 2f).coerceIn(type.minSize, type.maxSize)
+  }
+
+  private fun snapUniformWheel(value: Float): Float =
+    round(value).coerceIn(type.minSize, type.maxSize)
+}
+
+data class VehicleConnection(
+  val id: String = UUID.randomUUID().toString(),
+  val fromComponentId: String,
+  val fromPortId: String,
+  val toVehiclePartId: String,
+  val toInputId: String = "speed",
+)
+
+data class GroundsPhysicsState(
+  val vehicleX: Float = 0f,
+  val vehicleY: Float = 0f,
+  val vx: Float = 0f,
+  val vy: Float = 0f,
+  val angleRad: Float = 0f,
+  val wheelAngleRad: Float = 0f,
+  val activeSpeedCmd: Float = 0f,
+)

@@ -75,7 +75,7 @@ fun TopComponentInfoBar(
   val shouldShow = isBuildInfo || selectedComponent != null
 
   Box(
-    modifier = modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+    modifier = modifier.fillMaxWidth().statusBarsPadding().padding(start = 240.dp, top = 8.dp, end = 12.dp, bottom = 8.dp),
     contentAlignment = Alignment.TopCenter,
   ) {
     AnimatedVisibility(
@@ -480,5 +480,10 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
     ComponentType.TOUCHSCREEN,
     ComponentType.TOUCHSCREEN_COMPONENT ->
       "(${formatNumberClean(comp.runtime.touchX)}, ${formatNumberClean(comp.runtime.touchY)})"
+    ComponentType.UI_PLACER -> {
+      val mode = if (comp.config.uiPlacerToggleable) "TOG" else "HOLD"
+      val act = if (comp.runtime.uiButtonActive) "TRUE" else "FALSE"
+      "$mode • $act • ${formatNumberClean(comp.config.uiPlacerSize)}dp"
+    }
   }
 }

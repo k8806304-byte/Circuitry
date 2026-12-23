@@ -90,8 +90,9 @@ fun ConnectedValueChanger(
   subtitle: String? = null,
   accentColor: Color = NodeNumberGreen,
   stateKey: Any? = value,
+  initialStep: Double = 1.0,
 ) {
-  var stepAmount by rememberSaveable(testTagPrefix) { mutableDoubleStateOf(1.0) }
+  var stepAmount by rememberSaveable(testTagPrefix) { mutableDoubleStateOf(initialStep) }
   var stepText by remember(testTagPrefix, stepAmount) {
     mutableStateOf(formatNumberClean(stepAmount))
   }
@@ -168,8 +169,9 @@ fun ConnectedDualValueChanger(
   modifier: Modifier = Modifier,
   accentColor: Color = AccentCyan,
   stateKey: Any? = Unit,
+  initialStep: Double = 1.0,
 ) {
-  var stepAmount by rememberSaveable("${testTagPrefixX}_$testTagPrefixY") { mutableDoubleStateOf(1.0) }
+  var stepAmount by rememberSaveable("${testTagPrefixX}_$testTagPrefixY") { mutableDoubleStateOf(initialStep) }
   var stepText by remember("${testTagPrefixX}_$testTagPrefixY", stepAmount) {
     mutableStateOf(formatNumberClean(stepAmount))
   }

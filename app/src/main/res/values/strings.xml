@@ -20,4 +20,9 @@
     <string name="action_rotate">Rotate</string>
     <string name="action_delete">Delete</string>
     <string name="action_reset">Reset</string>
+    <string name="mode_grounds">Grounds</string>
+    <string name="mode_build">Build</string>
+    <string name="mode_logics">Logics</string>
+    <string name="action_connections">Connections</string>
+    <string name="cat_ui">UI</string>
 </resources>
