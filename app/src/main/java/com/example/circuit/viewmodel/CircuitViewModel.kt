@@ -27,7 +27,7 @@ import com.example.circuit.model.ToolMode
 import com.example.circuit.model.Wire
 import com.example.circuit.model.normalizeHexColor
 import com.example.circuit.model.rotateNormCoords
-import com.example.circuit.model.roundMax4Decimals
+import com.example.circuit.model.roundMax3Decimals
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,6 +57,7 @@ data class CircuitUiState(
   val statusHintIsError: Boolean = false,
   val cameraOffset: Offset = Offset.Zero,
   val zoom: Float = 1f,
+  val isUpdateLogOpen: Boolean = true,
   val isManualOpen: Boolean = false,
   val isSavesOpen: Boolean = false,
   val isBugTesterOpen: Boolean = false,
@@ -111,8 +112,25 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     tickSimulation()
   }
 
+  fun openUpdateLogs() {
+    _uiState.update {
+      it.copy(
+        isUpdateLogOpen = true,
+        isManualOpen = false,
+        isSavesOpen = false,
+        isBugTesterOpen = false,
+      )
+    }
+  }
+
+  fun dismissUpdateLogs() {
+    _uiState.update { it.copy(isUpdateLogOpen = false) }
+  }
+
   fun openManual() {
-    _uiState.update { it.copy(isManualOpen = true, isSavesOpen = false, isBugTesterOpen = false) }
+    _uiState.update {
+      it.copy(isManualOpen = true, isSavesOpen = false, isBugTesterOpen = false, isUpdateLogOpen = false)
+    }
   }
 
   fun closeManual() {
@@ -125,6 +143,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         isSavesOpen = true,
         isManualOpen = false,
         isBugTesterOpen = false,
+        isUpdateLogOpen = false,
         saveSlots = saveStorage.listSlots(),
       )
     }
@@ -141,6 +160,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         isBugTesterOpen = true,
         isManualOpen = false,
         isSavesOpen = false,
+        isUpdateLogOpen = false,
         hasUnreadBugReport = false,
       )
     }
@@ -162,7 +182,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
             completedTests = 0,
             totalTests = CircuitBugTesterBot.expectedTotalSuites(snapshot.components.isNotEmpty()),
             currentCategory = DebuggerCategory.BACKEND,
-            currentPhase = "Starting V1.8 Debugger",
+            currentPhase = "Starting V1.9 Debugger",
             currentTarget =
               "Auditing backend & ${CircuitBugTesterBot.totalConnectionCombinations()} wiring combos...",
             currentTaskDetail =
@@ -572,8 +592,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       ToolMode.INTERACT -> {
         val now = System.currentTimeMillis()
         val hit = findComponentAt(state.components, gridX, gridY)
-        val roundedX = roundMax4Decimals(worldX.toDouble())
-        val roundedY = roundMax4Decimals(worldY.toDouble())
+        val roundedX = roundMax3Decimals(worldX.toDouble())
+        val roundedY = roundMax3Decimals(worldY.toDouble())
         _uiState.update { current ->
           val hasTouchUpdate =
             current.components.any { comp ->
@@ -825,9 +845,9 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   fun connectNodes(first: NodeRef, second: NodeRef) {
     _uiState.update { state ->
       val compA = state.components.find { it.id == first.componentId } ?: return@update state
-      val portA = compA.type.ports.find { it.id == first.portId } ?: return@update state
+      val portA = compA.effectivePorts().find { it.id == first.portId } ?: return@update state
       val compB = state.components.find { it.id == second.componentId } ?: return@update state
-      val portB = compB.type.ports.find { it.id == second.portId } ?: return@update state
+      val portB = compB.effectivePorts().find { it.id == second.portId } ?: return@update state
 
       when (val result = CircuitSimulator.validateWire(compA, portA, compB, portB)) {
         is WireValidationResult.Invalid -> {
@@ -894,11 +914,11 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun updateCounterStep(componentId: String, stepAmount: Double) {
-    updateComponentConfig(componentId) { it.copy(counterStep = roundMax4Decimals(stepAmount)) }
+    updateComponentConfig(componentId) { it.copy(counterStep = roundMax3Decimals(stepAmount)) }
   }
 
   fun updateCounterDefault(componentId: String, defaultValue: Double) {
-    updateComponentConfig(componentId) { it.copy(counterDefault = roundMax4Decimals(defaultValue)) }
+    updateComponentConfig(componentId) { it.copy(counterDefault = roundMax3Decimals(defaultValue)) }
   }
 
   fun resetCounterValue(componentId: String) {
@@ -963,21 +983,25 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     vecXVal: Double? = null,
     vecYVal: Double? = null,
     hexVal: String? = null,
+    rgbVal: Triple<Int, Int, Int>? = null,
   ) {
     updateComponentConfig(componentId) { current ->
       current.copy(
         memoryDefaultMode = mode ?: current.memoryDefaultMode,
         memoryDefaultNumber =
-          if (numberVal != null) roundMax4Decimals(numberVal) else current.memoryDefaultNumber,
+          if (numberVal != null) roundMax3Decimals(numberVal) else current.memoryDefaultNumber,
         memoryDefaultString = stringVal ?: current.memoryDefaultString,
         memoryDefaultBool = boolVal ?: current.memoryDefaultBool,
         memoryDefaultVecX =
-          if (vecXVal != null) roundMax4Decimals(vecXVal) else current.memoryDefaultVecX,
+          if (vecXVal != null) roundMax3Decimals(vecXVal) else current.memoryDefaultVecX,
         memoryDefaultVecY =
-          if (vecYVal != null) roundMax4Decimals(vecYVal) else current.memoryDefaultVecY,
+          if (vecYVal != null) roundMax3Decimals(vecYVal) else current.memoryDefaultVecY,
         memoryDefaultHexColor =
           if (hexVal != null) normalizeHexColor(hexVal, current.memoryDefaultHexColor)
           else current.memoryDefaultHexColor,
+        memoryDefaultRgbR = rgbVal?.first?.coerceIn(0, 255) ?: current.memoryDefaultRgbR,
+        memoryDefaultRgbG = rgbVal?.second?.coerceIn(0, 255) ?: current.memoryDefaultRgbG,
+        memoryDefaultRgbB = rgbVal?.third?.coerceIn(0, 255) ?: current.memoryDefaultRgbB,
       )
     }
   }
@@ -1036,21 +1060,25 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     vecXVal: Double? = null,
     vecYVal: Double? = null,
     hexVal: String? = null,
+    rgbVal: Triple<Int, Int, Int>? = null,
   ) {
     updateComponentConfig(componentId) { current ->
       current.copy(
         constantMode = mode ?: current.constantMode,
         constantNumber =
-          if (numberVal != null) roundMax4Decimals(numberVal) else current.constantNumber,
+          if (numberVal != null) roundMax3Decimals(numberVal) else current.constantNumber,
         constantString = stringVal ?: current.constantString,
         constantBool = boolVal ?: current.constantBool,
         constantVecX =
-          if (vecXVal != null) roundMax4Decimals(vecXVal) else current.constantVecX,
+          if (vecXVal != null) roundMax3Decimals(vecXVal) else current.constantVecX,
         constantVecY =
-          if (vecYVal != null) roundMax4Decimals(vecYVal) else current.constantVecY,
+          if (vecYVal != null) roundMax3Decimals(vecYVal) else current.constantVecY,
         constantHexColor =
           if (hexVal != null) normalizeHexColor(hexVal, current.constantHexColor)
           else current.constantHexColor,
+        constantRgbR = rgbVal?.first?.coerceIn(0, 255) ?: current.constantRgbR,
+        constantRgbG = rgbVal?.second?.coerceIn(0, 255) ?: current.constantRgbG,
+        constantRgbB = rgbVal?.third?.coerceIn(0, 255) ?: current.constantRgbB,
       )
     }
   }
@@ -1142,38 +1170,69 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     colorArgb: Long? = null,
     keepTrail: Boolean? = null,
     resolution: Int? = null,
+    useVector2Input: Boolean? = null,
   ) {
-    updateComponentConfig(componentId) { current ->
-      val validRes =
-        if (resolution != null && resolution in setOf(8, 16, 32, 64)) {
-          resolution
-        } else {
-          current.screen8x8Resolution
+    _uiState.update { state ->
+      val updated =
+        state.components.map { comp ->
+          if (comp.id != componentId) {
+            comp
+          } else {
+            val current = comp.config
+            val validRes =
+              if (resolution != null && resolution in setOf(8, 16, 32, 64)) {
+                resolution
+              } else {
+                current.screen8x8Resolution
+              }
+            comp.copy(
+              config =
+                current.copy(
+                  screen8x8ColorArgb = colorArgb ?: current.screen8x8ColorArgb,
+                  screen8x8KeepTrail = keepTrail ?: current.screen8x8KeepTrail,
+                  screen8x8Resolution = validRes,
+                  screen8x8UseVector2Input = useVector2Input ?: current.screen8x8UseVector2Input,
+                ),
+            )
+          }
         }
-      current.copy(
-        screen8x8ColorArgb = colorArgb ?: current.screen8x8ColorArgb,
-        screen8x8KeepTrail = keepTrail ?: current.screen8x8KeepTrail,
-        screen8x8Resolution = validRes,
-      )
+      val targetComp = updated.find { it.id == componentId }
+      val validTargetPorts = targetComp?.effectivePorts()?.map { it.id }?.toSet()
+      val nextWires =
+        if (useVector2Input != null && validTargetPorts != null) {
+          state.wires.filterNot { it.toComponentId == componentId && it.toPortId !in validTargetPorts }
+        } else {
+          state.wires
+        }
+      val stepped = CircuitSimulator.step(updated, nextWires, System.currentTimeMillis())
+      state.copy(components = stepped, wires = nextWires)
     }
   }
 
   fun updateRoundDecimals(componentId: String, decimals: Int) {
     updateComponentConfig(componentId) { current ->
-      current.copy(roundDecimals = decimals.coerceIn(0, 4))
+      current.copy(roundDecimals = decimals.coerceIn(0, 3))
     }
   }
 
   fun updateConstA(componentId: String, value: Double) {
-    updateComponentConfig(componentId) { it.copy(constA = roundMax4Decimals(value)) }
+    updateComponentConfig(componentId) { it.copy(constA = roundMax3Decimals(value)) }
   }
 
   fun updateConstB(componentId: String, value: Double) {
-    updateComponentConfig(componentId) { it.copy(constB = roundMax4Decimals(value)) }
+    updateComponentConfig(componentId) { it.copy(constB = roundMax3Decimals(value)) }
   }
 
   fun updateConstIn(componentId: String, value: Double) {
-    updateComponentConfig(componentId) { it.copy(constIn = roundMax4Decimals(value)) }
+    updateComponentConfig(componentId) { it.copy(constIn = roundMax3Decimals(value)) }
+  }
+
+  fun updateConstVecBX(componentId: String, value: Double) {
+    updateComponentConfig(componentId) { it.copy(constVecBX = roundMax3Decimals(value)) }
+  }
+
+  fun updateConstVecBY(componentId: String, value: Double) {
+    updateComponentConfig(componentId) { it.copy(constVecBY = roundMax3Decimals(value)) }
   }
 
   fun updateConstStrA(componentId: String, value: String) {
@@ -1204,8 +1263,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   fun updateTouchscreenCoords(componentId: String, x: Double, y: Double) {
     val now = System.currentTimeMillis()
-    val rx = roundMax4Decimals(x)
-    val ry = roundMax4Decimals(y)
+    val rx = roundMax3Decimals(x)
+    val ry = roundMax3Decimals(y)
     _uiState.update { state ->
       val updated =
         state.components.map { comp ->

@@ -24,14 +24,27 @@ val NodeNumberGreen = Color(0xFF00E676)
 val NodeNumberGreenDim = Color(0xFF004D28)
 val NodeUniversalWhite = Color(0xFFFFFFFF)
 val NodeUniversalDim = Color(0xFF5A6270)
-val NodeStringViolet = Color(0xFFC084FC)
-val NodeStringVioletDim = Color(0xFF4C1D95)
+val NodeStringAmber = Color(0xFFFFC107)
+val NodeStringAmberDim = Color(0xFF5C4300)
 val NodeVectorPurple = Color(0xFFA855F7)
 val NodeVectorPurpleDim = Color(0xFF4A1D7A)
 val NodeRgbCyan = Color(0xFF22D3EE)
 val NodeRgbCyanDim = Color(0xFF0E4D5A)
-val NodeHexOrange = Color(0xFFFF5E14)
+val NodeHexOrange = Color(0xFFFF5500)
 val NodeHexOrangeDim = Color(0xFF5E2000)
+
+val RainbowColors =
+  listOf(
+    Color(0xFFFF3B30),
+    Color(0xFFFF9500),
+    Color(0xFFFFCC00),
+    Color(0xFF34C759),
+    Color(0xFF22D3EE),
+    Color(0xFF3B82F6),
+    Color(0xFFA855F7),
+  )
+
+val RainbowDimColors = RainbowColors.map { it.copy(alpha = 0.38f) }
 
 // Tool & action accents
 val AccentCyan = Color(0xFF38BDF8)

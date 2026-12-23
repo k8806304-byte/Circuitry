@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -74,12 +75,14 @@ import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeNumberGreenDim
 import com.example.ui.theme.NodeRgbCyan
 import com.example.ui.theme.NodeRgbCyanDim
-import com.example.ui.theme.NodeStringViolet
-import com.example.ui.theme.NodeStringVioletDim
+import com.example.ui.theme.NodeStringAmber
+import com.example.ui.theme.NodeStringAmberDim
 import com.example.ui.theme.NodeUniversalDim
 import com.example.ui.theme.NodeUniversalWhite
 import com.example.ui.theme.NodeVectorPurple
 import com.example.ui.theme.NodeVectorPurpleDim
+import com.example.ui.theme.RainbowColors
+import com.example.ui.theme.RainbowDimColors
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.SurfacePanel
 import com.example.ui.theme.TextMuted
@@ -150,7 +153,7 @@ fun CircuitCanvas(
       val topLeftX = center.x + state.cameraOffset.x + comp.gridX * cellPx
       val topLeftY = center.y + state.cameraOffset.y + comp.gridY * cellPx
       val compSizePx = comp.span * cellPx
-      for (port in comp.type.ports) {
+      for (port in comp.effectivePorts()) {
         val (rx, ry) = rotateNormCoords(port.normX, port.normY, comp.rotationSteps)
         val pos = Offset(topLeftX + rx * compSizePx, topLeftY + ry * compSizePx)
         val normal =
@@ -484,7 +487,7 @@ private fun DrawScope.drawWires(
         }
         SignalType.STRING -> {
           val strVal = (signal as? SignalValue.StringVal)?.value
-          if (!strVal.isNullOrEmpty()) NodeStringViolet else NodeStringVioletDim
+          if (!strVal.isNullOrEmpty()) NodeStringAmber else NodeStringAmberDim
         }
         SignalType.VECTOR2 -> {
           val vec = signal as? SignalValue.Vector2Val
@@ -523,19 +526,43 @@ private fun DrawScope.drawWires(
         signal is SignalValue.RgbVal ||
         signal is SignalValue.HexColorVal
 
-    if (isLive) {
+    if (fromPort.port.signalType == SignalType.RGB) {
+      val gradEnd = if (dist < 1f) Offset(start.x + 1f, start.y + 1f) else end
+      val rainbowBrush =
+        Brush.linearGradient(
+          colors = if (isLive) RainbowColors else RainbowDimColors,
+          start = start,
+          end = gradEnd,
+        )
+      if (isLive) {
+        drawPath(
+          path = path,
+          brush = rainbowBrush,
+          alpha = 0.25f,
+          style = Stroke(width = 7f, cap = StrokeCap.Round),
+        )
+      }
       drawPath(
         path = path,
-        color = wireColor.copy(alpha = 0.25f),
-        style = Stroke(width = 7f, cap = StrokeCap.Round),
+        brush = rainbowBrush,
+        alpha = if (isWiringMode) 1f else 0.88f,
+        style = Stroke(width = if (isLive) 3.2f else 2.2f, cap = StrokeCap.Round),
+      )
+    } else {
+      if (isLive) {
+        drawPath(
+          path = path,
+          color = wireColor.copy(alpha = 0.25f),
+          style = Stroke(width = 7f, cap = StrokeCap.Round),
+        )
+      }
+
+      drawPath(
+        path = path,
+        color = if (isWiringMode) wireColor else wireColor.copy(alpha = 0.88f),
+        style = Stroke(width = if (isLive) 3.2f else 2.2f, cap = StrokeCap.Round),
       )
     }
-
-    drawPath(
-      path = path,
-      color = if (isWiringMode) wireColor else wireColor.copy(alpha = 0.88f),
-      style = Stroke(width = if (isLive) 3.2f else 2.2f, cap = StrokeCap.Round),
-    )
   }
 }
 
@@ -597,7 +624,7 @@ private fun DrawScope.drawCircuitComponent(
           }
           is SignalValue.StringVal -> {
             displayText = inSignal.value.ifEmpty { "\"\"" }.take(12)
-            baseColor = NodeStringViolet
+            baseColor = NodeStringAmber
           }
           is SignalValue.Vector2Val -> {
             displayText = "(${formatNumberClean(inSignal.x)}, ${formatNumberClean(inSignal.y)})"
@@ -717,8 +744,14 @@ private fun DrawScope.drawCircuitComponent(
         resolveHexSignalColor(comp.runtime.inputs["color"])
           ?: hexToComposeColor(fallbackHex, NodeHexOrange)
       val resolvedHexText =
-        (comp.runtime.inputs["color"] as? SignalValue.HexColorVal)?.let { normalizeHexColor(it.hex) }
-          ?: fallbackHex
+        when (val colorIn = comp.runtime.inputs["color"]) {
+          is SignalValue.HexColorVal -> normalizeHexColor(colorIn.hex)
+          is SignalValue.RgbVal -> {
+            val c = colorIn.clamped()
+            rgbToHex(c.r, c.g, c.b)
+          }
+          else -> fallbackHex
+        }
 
       drawRoundRect(
         color = AmoledBlack,
@@ -1042,12 +1075,15 @@ private fun DrawScope.drawCircuitComponent(
           ConstantMode.UNDEFINED -> "UNDEF" to TextMuted
           ConstantMode.NUMBER -> formatNumberClean(comp.config.constantNumber) to NodeNumberGreen
           ConstantMode.STRING ->
-            "\"${comp.config.constantString.take(6)}\"" to NodeStringViolet
+            "\"${comp.config.constantString.take(6)}\"" to NodeStringAmber
           ConstantMode.BOOL ->
             (if (comp.config.constantBool) "TRUE" else "FALSE") to NodeBoolOrange
           ConstantMode.VECTOR2 ->
             "(${formatNumberClean(comp.config.constantVecX)},${formatNumberClean(comp.config.constantVecY)})" to
               NodeVectorPurple
+          ConstantMode.RGB ->
+            "${comp.config.constantRgbR},${comp.config.constantRgbG},${comp.config.constantRgbB}" to
+              NodeRgbCyan
           ConstantMode.HEX_COLOR -> {
             val hex = normalizeHexColor(comp.config.constantHexColor)
             hex to hexToComposeColor(hex, NodeHexOrange)
@@ -1126,7 +1162,7 @@ private fun DrawScope.drawCircuitComponent(
         color =
           when {
             isSelected -> AccentCyan
-            isActive -> NodeStringViolet.copy(alpha = 0.78f)
+            isActive -> NodeStringAmber.copy(alpha = 0.78f)
             else -> BorderSubtle
           },
         topLeft = rectTopLeft,
@@ -1158,7 +1194,7 @@ private fun DrawScope.drawCircuitComponent(
             fontFamily = JetBrainsMonoFontFamily,
             fontWeight = FontWeight.Bold,
             fontSize = (compSize * 0.15f).coerceIn(9f, 17f).sp / density,
-            color = if (isActive) NodeStringViolet else TextMuted,
+            color = if (isActive) NodeStringAmber else TextMuted,
           ),
       )
     }
@@ -1171,7 +1207,7 @@ private fun DrawScope.drawCircuitComponent(
         when (saved) {
           is SignalValue.BoolVal -> NodeBoolOrange
           is SignalValue.NumberVal -> NodeNumberGreen
-          is SignalValue.StringVal -> NodeStringViolet
+          is SignalValue.StringVal -> NodeStringAmber
           is SignalValue.Vector2Val -> NodeVectorPurple
           is SignalValue.RgbVal -> NodeRgbCyan
           is SignalValue.HexColorVal -> hexToComposeColor(saved.hex, NodeHexOrange)
@@ -1238,7 +1274,7 @@ private fun DrawScope.drawCircuitComponent(
         when (outSig) {
           is SignalValue.BoolVal -> NodeBoolOrange
           is SignalValue.NumberVal -> NodeNumberGreen
-          is SignalValue.StringVal -> NodeStringViolet
+          is SignalValue.StringVal -> NodeStringAmber
           is SignalValue.Vector2Val -> NodeVectorPurple
           is SignalValue.RgbVal -> NodeRgbCyan
           is SignalValue.HexColorVal -> hexToComposeColor(outSig.hex, NodeHexOrange)
@@ -1319,10 +1355,10 @@ private fun DrawScope.drawCircuitComponent(
       val wheelR = rectSize.width * 0.21f
       drawCircle(color = swatchColor, radius = wheelR, center = wheelCenter)
       drawCircle(
-        color = NodeRgbCyan,
+        brush = Brush.sweepGradient(colors = RainbowColors, center = wheelCenter),
         radius = wheelR,
         center = wheelCenter,
-        style = Stroke(width = 1.6f),
+        style = Stroke(width = 2.0f),
       )
       drawCenteredText(
         textMeasurer = textMeasurer,
@@ -1389,7 +1425,7 @@ private fun DrawScope.drawCircuitComponent(
         when (outSig) {
           is SignalValue.BoolVal -> if (outSig.value) NodeBoolOrange else TextSecondary
           is SignalValue.NumberVal -> NodeNumberGreen
-          is SignalValue.StringVal -> NodeStringViolet
+          is SignalValue.StringVal -> NodeStringAmber
           is SignalValue.Vector2Val -> NodeVectorPurple
           is SignalValue.RgbVal -> NodeRgbCyan
           is SignalValue.HexColorVal -> hexToComposeColor(outSig.hex, NodeHexOrange)
@@ -1513,6 +1549,58 @@ private fun DrawScope.drawCircuitComponent(
             fontWeight = FontWeight.Bold,
             fontSize = (compSize * 0.12f).coerceIn(8f, 14f).sp / density,
             color = NodeNumberGreen,
+          ),
+      )
+    }
+
+    ComponentType.VECTOR2_COMBINER -> {
+      val outVec = comp.runtime.outputs["out"] as? SignalValue.Vector2Val
+      val vx = outVec?.x ?: comp.config.constA
+      val vy = outVec?.y ?: comp.config.constB
+      val isActive = vx != 0.0 || vy != 0.0
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color =
+          when {
+            isSelected -> AccentCyan
+            isActive -> NodeVectorPurple.copy(alpha = 0.85f)
+            else -> BorderSubtle
+          },
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected) 2.2f else 1.4f),
+      )
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = comp.type.shortLabel,
+        center = Offset(center.x, center.y - rectSize.height * 0.17f),
+        maxWidth = rectSize.width * 0.86f,
+        style =
+          TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.135f).coerceIn(8f, 15f).sp / density,
+            color = TextSecondary,
+          ),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = "(${formatNumberClean(vx)},${formatNumberClean(vy)})",
+        center = Offset(center.x, center.y + rectSize.height * 0.17f),
+        maxWidth = rectSize.width * 0.9f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.125f).coerceIn(8f, 15f).sp / density,
+            color = NodeVectorPurple,
           ),
       )
     }
@@ -1804,11 +1892,39 @@ private fun DrawScope.drawPendingPreview(
   for (port in pending.type.ports) {
     val (rx, ry) = rotateNormCoords(port.normX, port.normY, pending.rotationSteps)
     val pos = Offset(topLeft.x + rx * spanPx, topLeft.y + ry * spanPx)
+    val isRainbow = port.signalType == SignalType.RGB
+    val isDualRgbHex = port.extraAcceptedTypes.contains(SignalType.RGB)
     if (port.direction == NodeDirection.INPUT) {
-      drawCircle(color = port.signalType.color, radius = 6f, center = pos)
+      when {
+        isRainbow ->
+          drawCircle(
+            brush = Brush.sweepGradient(colors = RainbowColors, center = pos),
+            radius = 6f,
+            center = pos,
+          )
+        isDualRgbHex -> {
+          drawCircle(color = NodeHexOrange, radius = 6f, center = pos)
+          drawCircle(
+            brush = Brush.sweepGradient(colors = RainbowColors, center = pos),
+            radius = 6f,
+            center = pos,
+            style = Stroke(width = 2.2f),
+          )
+        }
+        else -> drawCircle(color = port.signalType.color, radius = 6f, center = pos)
+      }
     } else {
       drawCircle(color = AmoledBlack, radius = 6f, center = pos)
-      drawCircle(color = port.signalType.color, radius = 6f, center = pos, style = Stroke(width = 2f))
+      if (isRainbow) {
+        drawCircle(
+          brush = Brush.sweepGradient(colors = RainbowColors, center = pos),
+          radius = 6f,
+          center = pos,
+          style = Stroke(width = 2f),
+        )
+      } else {
+        drawCircle(color = port.signalType.color, radius = 6f, center = pos, style = Stroke(width = 2f))
+      }
     }
   }
 }
@@ -1851,36 +1967,73 @@ private fun DrawScope.drawWiringNodes(
         }
 
       val endPoint = hoveredTarget?.screenPos ?: dragCurrentPos
+      val useRainbowDrag = isValidHover && startPort.port.signalType == SignalType.RGB
       val lineColor =
         if (!isValidHover) ErrorRed else startPort.port.signalType.color
 
-      drawLine(
-        color = lineColor.copy(alpha = 0.3f),
-        start = startPort.screenPos,
-        end = endPoint,
-        strokeWidth = 7f,
-        cap = StrokeCap.Round,
-      )
-      drawLine(
-        color = lineColor,
-        start = startPort.screenPos,
-        end = endPoint,
-        strokeWidth = 2.8f,
-        cap = StrokeCap.Round,
-      )
+      if (useRainbowDrag) {
+        val gradEnd =
+          if (hypot(endPoint.x - startPort.screenPos.x, endPoint.y - startPort.screenPos.y) < 1f) {
+            Offset(startPort.screenPos.x + 1f, startPort.screenPos.y + 1f)
+          } else {
+            endPoint
+          }
+        val rainbowBrush = Brush.linearGradient(colors = RainbowColors, start = startPort.screenPos, end = gradEnd)
+        drawLine(
+          brush = rainbowBrush,
+          alpha = 0.3f,
+          start = startPort.screenPos,
+          end = endPoint,
+          strokeWidth = 7f,
+          cap = StrokeCap.Round,
+        )
+        drawLine(
+          brush = rainbowBrush,
+          start = startPort.screenPos,
+          end = endPoint,
+          strokeWidth = 2.8f,
+          cap = StrokeCap.Round,
+        )
+      } else {
+        drawLine(
+          color = lineColor.copy(alpha = 0.3f),
+          start = startPort.screenPos,
+          end = endPoint,
+          strokeWidth = 7f,
+          cap = StrokeCap.Round,
+        )
+        drawLine(
+          color = lineColor,
+          start = startPort.screenPos,
+          end = endPoint,
+          strokeWidth = 2.8f,
+          cap = StrokeCap.Round,
+        )
+      }
     }
   }
 
   for (item in ports) {
     val isSelected = item.nodeRef == selectedOrigin || item.nodeRef == dragStart
     val nodeColor = item.port.signalType.color
+    val isRainbow = item.port.signalType == SignalType.RGB
+    val isDualRgbHex = item.port.extraAcceptedTypes.contains(SignalType.RGB)
 
     if (isSelected) {
-      drawCircle(
-        color = nodeColor.copy(alpha = 0.28f),
-        radius = dotRadius * 2.1f,
-        center = item.screenPos,
-      )
+      if (isRainbow) {
+        drawCircle(
+          brush = Brush.sweepGradient(colors = RainbowColors, center = item.screenPos),
+          alpha = 0.28f,
+          radius = dotRadius * 2.1f,
+          center = item.screenPos,
+        )
+      } else {
+        drawCircle(
+          color = nodeColor.copy(alpha = 0.28f),
+          radius = dotRadius * 2.1f,
+          center = item.screenPos,
+        )
+      }
       drawCircle(
         color = AccentCyan,
         radius = dotRadius * 1.6f,
@@ -1891,23 +2044,54 @@ private fun DrawScope.drawWiringNodes(
 
     // Filled dot = Input, Hollow dot = Output
     if (item.port.direction == NodeDirection.INPUT) {
-      drawCircle(
-        color = nodeColor,
-        radius = dotRadius,
-        center = item.screenPos,
-      )
+      when {
+        isRainbow ->
+          drawCircle(
+            brush = Brush.sweepGradient(colors = RainbowColors, center = item.screenPos),
+            radius = dotRadius,
+            center = item.screenPos,
+          )
+        isDualRgbHex -> {
+          drawCircle(
+            color = NodeHexOrange,
+            radius = dotRadius,
+            center = item.screenPos,
+          )
+          drawCircle(
+            brush = Brush.sweepGradient(colors = RainbowColors, center = item.screenPos),
+            radius = dotRadius,
+            center = item.screenPos,
+            style = Stroke(width = 2.5f),
+          )
+        }
+        else ->
+          drawCircle(
+            color = nodeColor,
+            radius = dotRadius,
+            center = item.screenPos,
+          )
+      }
     } else {
       drawCircle(
         color = AmoledBlack,
         radius = dotRadius,
         center = item.screenPos,
       )
-      drawCircle(
-        color = nodeColor,
-        radius = dotRadius,
-        center = item.screenPos,
-        style = Stroke(width = 2.6f),
-      )
+      if (isRainbow) {
+        drawCircle(
+          brush = Brush.sweepGradient(colors = RainbowColors, center = item.screenPos),
+          radius = dotRadius,
+          center = item.screenPos,
+          style = Stroke(width = 2.6f),
+        )
+      } else {
+        drawCircle(
+          color = nodeColor,
+          radius = dotRadius,
+          center = item.screenPos,
+          style = Stroke(width = 2.6f),
+        )
+      }
     }
 
     // Small name beside the dot
@@ -1919,7 +2103,7 @@ private fun DrawScope.drawWiringNodes(
             fontFamily = JetBrainsMonoFontFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 10.sp,
-            color = nodeColor,
+            color = if (isRainbow) NodeRgbCyan else nodeColor,
           ),
       )
     val labelOffset =

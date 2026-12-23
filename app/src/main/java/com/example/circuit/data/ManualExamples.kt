@@ -29,8 +29,8 @@ object ManualRepository {
     listOf(
       ShortenedIoEntry(
         symbol = "Str",
-        meaning = "String",
-        detail = "Text sequence signal used by String components and Universal ports.",
+        meaning = "String (Amber)",
+        detail = "Amber text sequence signal used by String components and Universal ports.",
         example = "\"Hello\"",
       ),
       ShortenedIoEntry(
@@ -54,7 +54,7 @@ object ManualRepository {
       ShortenedIoEntry(
         symbol = "Uni",
         meaning = "Universal",
-        detail = "Multi-type port that accepts or passes Bool, Number, or String values.",
+        detail = "Multi-type port that accepts or passes Bool, Number, String, Vector2, RGB, or Hex values.",
         example = "Screen In / Mux Out / Mem",
       ),
       ShortenedIoEntry(
@@ -73,19 +73,19 @@ object ManualRepository {
         symbol = "Vec2",
         meaning = "Vector2",
         detail = "(X, Y) coordinate pair signal carrying detailed decimals from Sensors and Vector2 blocks.",
-        example = "(2.4375, -1.8125)",
+        example = "(2.438, -1.813)",
       ),
       ShortenedIoEntry(
-        symbol = "RGB",
-        meaning = "Red, Green, Blue",
-        detail = "Three-channel color signal (0–255 each) produced by RGB Source and decoded by HEX Encoder.",
+        symbol = "Rgb",
+        meaning = "RGB Color (Rainbow)",
+        detail = "Rainbow 3-channel color signal (0–255 each) accepted by Screens, 8x8 Displays, Lamps, and HEX Encoder.",
         example = "RGB(56, 189, 248)",
       ),
       ShortenedIoEntry(
-        symbol = "Hex",
-        meaning = "Hex Color",
-        detail = "Orange #RRGGBB color signal that tints Screens, 8x8 pixel displays, and Lamps.",
-        example = "#FF9100",
+        symbol = "Hx",
+        meaning = "Hex Color (Orange)",
+        detail = "Orange #RRGGBB color signal accepted together with Rgb on Display and Lamp color inputs.",
+        example = "#FF5500",
       ),
     )
 
@@ -94,46 +94,46 @@ object ManualRepository {
       ComponentType.SCREEN ->
         ManualEntry(
           type = type,
-          explanation = "Shows any wired Universal signal (or custom text when unwired). Wire the orange Hex Color node to tint the displayed text color.",
-          formula = "Text = In | Color = Hex (if wired)",
+          explanation = "Shows any wired Universal signal (or custom text when unwired). Its Rgb/Hx node accepts BOTH Orange Hex Color and Rainbow RGB signals to tint the displayed text.",
+          formula = "Text = In | Color = Rgb/Hx (if wired)",
           computations =
             listOf(
-              ComputationRow("In = TRUE, Hex = #FF5252", "Displays red TRUE"),
-              ComputationRow("In = 42.5, Hex unwired", "Displays green 42.5"),
-              ComputationRow("In unwired, Custom=\"OK\", Hex=#38BDF8", "Displays cyan OK"),
+              ComputationRow("In = TRUE, Hx = #FF5252", "Displays red TRUE"),
+              ComputationRow("In = 42.5, Rgb = (56,189,248)", "Displays cyan 42.5"),
+              ComputationRow("In unwired, Custom=\"OK\", Hx=#38BDF8", "Displays cyan OK"),
             ),
           futureUseTitle = "Color-Coded Status Display",
-          futureUseRecipe = "Drive Hex from HEX Encoder or a Mux with two Hex Constants (#00E676 vs #FF5252) to tint status readouts.",
+          futureUseRecipe = "Drive Rgb/Hx directly from RGB Source, Constant RGB/Hex, or HEX Encoder to tint status readouts.",
         )
 
       ComponentType.SCREEN_8X8 ->
         ManualEntry(
           type = type,
-          explanation = "Lights pixels on an 8x, 16x, 32x, or 64x matrix at integer X and Y coordinates. Wiring the orange Hex node dynamically controls pixel color.",
-          formula = "Pixel(floor(X), floor(Y)) tinted by Hex",
+          explanation = "Lights pixels on an 8x, 16x, 32x, or 64x matrix. Toggle 'Vector2 Input' in Config to combine X & Y into a single Vector2 node. Its Rgb/Hx input accepts BOTH RGB and Hex Color.",
+          formula = "Pixel(floor(X), floor(Y)) tinted by Rgb/Hx",
           computations =
             listOf(
-              ComputationRow("Res = 8x, X = 0, Y = 0, Hex = #FF9100", "Lights orange pixel (0,0)"),
-              ComputationRow("Res = 16x, X = 12, Y = 15", "Lights (12,15); past pixels stay lit"),
+              ComputationRow("Res = 8x, X = 0, Y = 0, Hx = #FF9100", "Lights orange pixel (0,0)"),
+              ComputationRow("Vector2 Input = TRUE, Vec = (4, 5), Rgb = (0,230,118)", "Lights green pixel (4,5)"),
               ComputationRow("Res = 64x, X = 63, Y = 63", "Lights bottom-right corner (63,63)"),
             ),
-          futureUseTitle = "Dynamic Color Pixel Plotter",
-          futureUseRecipe = "Wire RGB Source -> HEX Encoder -> 8x8 Screen Hex node while Counters sweep X & Y.",
+          futureUseTitle = "One-Wire Vector2 Color Plotter",
+          futureUseRecipe = "Enable Vector2 Input and wire Vector2 Combiner or Touchscreen -> Vec plus RGB Source -> Rgb/Hx.",
         )
 
       ComponentType.LAMP ->
         ManualEntry(
           type = type,
-          explanation = "Illuminating indicator lamp with two inputs: Bool to turn ON/OFF and orange Hex Color to set glow color (falls back to configured default Hex).",
-          formula = "Lit = Bool | Color = Hex (or Default Hex)",
+          explanation = "Illuminating indicator lamp with two inputs: Bool to turn ON/OFF and Rgb/Hx Color (accepts both Rainbow RGB and Orange Hex) to set glow color (falls back to configured default Hex).",
+          formula = "Lit = Bool | Color = Rgb/Hx (or Default Hex)",
           computations =
             listOf(
-              ComputationRow("Bool = TRUE, Hex = #00E676", "Lamp glows bright green"),
-              ComputationRow("Bool = TRUE, Hex unwired", "Glows with Default Hex (#FF9100)"),
+              ComputationRow("Bool = TRUE, Hx = #00E676", "Lamp glows bright green"),
+              ComputationRow("Bool = TRUE, Rgb = (255, 85, 0)", "Lamp glows #FF5500"),
               ComputationRow("Bool = FALSE", "Lamp stays OFF (dimmed)"),
             ),
           futureUseTitle = "Custom Color Alert Indicator",
-          futureUseRecipe = "Connect a Logic Gate -> Bool and HEX Encoder -> Hex so your Lamp turns on in any custom color.",
+          futureUseRecipe = "Connect RGB Source -> Rgb/Hx directly (or via HEX Encoder) and a Logic Gate -> Bool.",
         )
 
       ComponentType.ADD ->
@@ -274,13 +274,13 @@ object ManualRepository {
       ComponentType.ROUND ->
         ManualEntry(
           type = type,
-          explanation = "Rounds a Number to the nearest whole value or configured decimal places (0..4).",
+          explanation = "Rounds a Number to the nearest whole value or configured decimal places (0..3).",
           formula = "Out = round(In)",
           computations =
             listOf(
               ComputationRow("In = 3.6 (dec=0)", "Out = 4"),
               ComputationRow("In = 3.4 (dec=0)", "Out = 3"),
-              ComputationRow("In = 3.14159 (dec=4)", "Out = 3.1416"),
+              ComputationRow("In = 3.14159 (dec=3)", "Out = 3.142"),
             ),
           futureUseTitle = "Clean Readouts After Division",
           futureUseRecipe = "Place Round after Division before sending values to Screen or Numeral Gates.",
@@ -618,18 +618,19 @@ object ManualRepository {
       ComponentType.CONSTANT ->
         ManualEntry(
           type = type,
-          explanation = "Universal signal source that can connect to ANY input. Configure it as Number, String, Bool, Vector2, Hex Color, or Undefined.",
-          formula = "Out = Configured Num / Str / Bool / Vec2 / Hex / Undef",
+          explanation = "Universal signal source that can connect to ANY input. Configure it as Number, String, Bool, Vector2, RGB, Hex Color, or Undefined.",
+          formula = "Out = Configured Num / Str / Bool / Vec2 / RGB / Hex / Undef",
           computations =
             listOf(
               ComputationRow("Mode = Number (42)", "Out = 42 (Universal)"),
               ComputationRow("Mode = String (\"Hi\")", "Out = \"Hi\" (Universal)"),
               ComputationRow("Mode = Bool (TRUE)", "Out = TRUE (Universal)"),
               ComputationRow("Mode = Vector2 (3, 4)", "Out = (3, 4) (Universal)"),
-              ComputationRow("Mode = Hex Color (#FF9100)", "Out = #FF9100 (Universal)"),
+              ComputationRow("Mode = RGB (56, 189, 248)", "Out = RGB(56,189,248) (Universal)"),
+              ComputationRow("Mode = Hex Color (#FF5500)", "Out = #FF5500 (Universal)"),
             ),
           futureUseTitle = "Universal Preset Source",
-          futureUseRecipe = "Feed a Constant Vector2 into Distance, a Constant Hex into Lamp, or String into 8-Bit Memory Set.",
+          futureUseRecipe = "Feed Constant RGB/Hex into Lamp or 8x8 Display, Vector2 into Distance, or String into 8-Bit Memory.",
         )
 
       ComponentType.STRING_CONCAT ->
@@ -844,6 +845,21 @@ object ManualRepository {
           futureUseRecipe = "Place HEX Encoder after RGB Source or 8-Bit Memory to tint Screen text, 8x8 pixels, or Lamp glow.",
         )
 
+      ComponentType.VECTOR2_COMBINER ->
+        ManualEntry(
+          type = type,
+          explanation = "Combines two separate Number inputs X and Y into a single Vector2 (X, Y) output. When unwired, uses configured X and Y fallback numbers.",
+          formula = "Out = Vector2(X, Y)",
+          computations =
+            listOf(
+              ComputationRow("X = 3, Y = 4", "Out = (3, 4)"),
+              ComputationRow("X = -2.5, Y = 1.25", "Out = (-2.5, 1.25)"),
+              ComputationRow("Unwired (Fallback X=1, Y=2)", "Out = (1, 2)"),
+            ),
+          futureUseTitle = "Combine Counters Into Vector2",
+          futureUseRecipe = "Wire two Counters into Vector2 Combiner X & Y, then route Out into Distance or an 8x8 Screen with Vector2 Input enabled.",
+        )
+
       ComponentType.VECTOR2_SPLIT ->
         ManualEntry(
           type = type,
@@ -851,7 +867,7 @@ object ManualRepository {
           formula = "Vec (X, Y) -> Out X = X, Out Y = Y",
           computations =
             listOf(
-              ComputationRow("Vec = (3.4827, -1.6294)", "X = 3.4827, Y = -1.6294"),
+              ComputationRow("Vec = (3.483, -1.629)", "X = 3.483, Y = -1.629"),
               ComputationRow("Vec = (0, 5.25)", "X = 0, Y = 5.25"),
               ComputationRow("Unwired (Const X=2, Y=-4)", "X = 2, Y = -4"),
             ),
@@ -862,31 +878,31 @@ object ManualRepository {
       ComponentType.VECTOR2_DIST_DIAGONAL ->
         ManualEntry(
           type = type,
-          explanation = "Calculates the direct diagonal Euclidean distance √(X² + Y²) from a Vector2 position to the origin (up to 4 decimal places). Tap in Overview to inspect its Cartesian diagonal line.",
-          formula = "Dist = hypot(X, Y) = √(X² + Y²)",
+          explanation = "Calculates the direct diagonal Euclidean distance √((Bx-Ax)² + (By-Ay)²) between two Vector2 positions Pos A and Pos B (up to 3 decimals). Tap in Overview to inspect the Pos A -> Pos B interjecting arrow plane.",
+          formula = "Dist = hypot(Bx - Ax, By - Ay)",
           computations =
             listOf(
-              ComputationRow("Vec = (3, 4)", "Dist = 5"),
-              ComputationRow("Vec = (1, 1)", "Dist = 1.4142"),
-              ComputationRow("Vec = (-2.5, 6)", "Dist = 6.5"),
+              ComputationRow("Pos A = (0, 0), Pos B = (3, 4)", "Dist = 5"),
+              ComputationRow("Pos A = (1, 2), Pos B = (4, 6)", "Dist = 5"),
+              ComputationRow("Pos A = (-2, 1), Pos B = (0, 1)", "Dist = 2"),
             ),
-          futureUseTitle = "Radial Target Rangefinder",
-          futureUseRecipe = "Wire Touchscreen -> Distance (Diagonal) -> Less Than (B = 2) to detect taps within a circular radius of origin (0, 0).",
+          futureUseTitle = "Two-Point Target Rangefinder",
+          futureUseRecipe = "Wire Touchscreen (Screen) -> Pos A and a target Constant/Combiner -> Pos B to measure live distance between them.",
         )
 
       ComponentType.VECTOR2_DIST_STRAIGHT ->
         ManualEntry(
           type = type,
-          explanation = "Calculates shortest straight-line horizontal + vertical pathfinding distance |X| + |Y| without diagonal shortcuts. Tap in Overview to see the X/Y path legs.",
-          formula = "Dist = |X| + |Y|",
+          explanation = "Calculates shortest straight-line horizontal + vertical pathfinding distance |Bx - Ax| + |By - Ay| between Pos A and Pos B. Tap in Overview to see the X/Y interjecting arrow legs.",
+          formula = "Dist = |Bx - Ax| + |By - Ay|",
           computations =
             listOf(
-              ComputationRow("Vec = (3, 4)", "Dist = 7"),
-              ComputationRow("Vec = (-2.25, 1.5)", "Dist = 3.75"),
-              ComputationRow("Vec = (0, 0)", "Dist = 0"),
+              ComputationRow("Pos A = (0, 0), Pos B = (3, 4)", "Dist = 7"),
+              ComputationRow("Pos A = (1, 2), Pos B = (4, 6)", "Dist = 7"),
+              ComputationRow("Pos A = (-1, 2), Pos B = (1, 2)", "Dist = 2"),
             ),
-          futureUseTitle = "Grid Step Budget Calculator",
-          futureUseRecipe = "Measure exact orthogonal grid travel distance from origin (0, 0) to any Touchscreen coordinate.",
+          futureUseTitle = "Two-Point Grid Step Budget",
+          futureUseRecipe = "Compare Touchscreen Pos A against any Position B to measure orthogonal X+Y steps between them.",
         )
 
       ComponentType.VECTOR2_NORMALIZE ->
@@ -907,28 +923,28 @@ object ManualRepository {
       ComponentType.VECTOR2_MAGNITUDE ->
         ManualEntry(
           type = type,
-          explanation = "Outputs the Number magnitude (vector length) of the incoming Vector2 coordinate, rounded accurately to max 4 decimal places.",
+          explanation = "Outputs the Number magnitude (vector length) of the incoming Vector2 coordinate, rounded accurately to max 3 decimal places.",
           formula = "Mag = √(X² + Y²)",
           computations =
             listOf(
               ComputationRow("Vec = (5, 12)", "Mag = 13"),
-              ComputationRow("Vec = (2, 3)", "Mag = 3.6056"),
+              ComputationRow("Vec = (2, 3)", "Mag = 3.606"),
               ComputationRow("Vec = (0, 0)", "Mag = 0"),
             ),
           futureUseTitle = "Touch Strength / Excursion Meter",
-          futureUseRecipe = "Display Magnitude on a Screen or feed into Round to track distance from origin with 4-decimal precision.",
+          futureUseRecipe = "Display Magnitude on a Screen or feed into Round to track distance from origin with 3-decimal precision.",
         )
 
       ComponentType.TOUCHSCREEN ->
         ManualEntry(
           type = type,
-          explanation = "Touchscreen (Screen) captures the exact Cartesian (X, Y) coordinates whenever you tap anywhere on the canvas in Interact mode, outputting a 4-decimal Vector2.",
+          explanation = "Touchscreen (Screen) captures the exact Cartesian (X, Y) coordinates whenever you tap anywhere on the canvas in Interact mode, outputting a 3-decimal Vector2.",
           formula = "Tap Screen (wx, wy) -> Out = Vector2(X, Y)",
           computations =
             listOf(
-              ComputationRow("Tap near (2.4375, -1.8125)", "Out = (2.4375, -1.8125)"),
+              ComputationRow("Tap near (2.438, -1.813)", "Out = (2.438, -1.813)"),
               ComputationRow("Tap origin (0, 0)", "Out = (0, 0)"),
-              ComputationRow("Wire Out -> Screen", "Displays (X, Y) up to 4 decimals"),
+              ComputationRow("Wire Out -> Screen", "Displays (X, Y) up to 3 decimals"),
             ),
           futureUseTitle = "Interactive Canvas Radar",
           futureUseRecipe = "Connect Touchscreen (Screen) Out -> Distance (Diagonal) or Vector2 Split to react to taps anywhere on the grid.",

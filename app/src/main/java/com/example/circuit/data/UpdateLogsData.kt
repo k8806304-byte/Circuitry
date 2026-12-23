@@ -1,0 +1,103 @@
+package com.example.circuit.data
+
+data class UpdateLogVersion(
+  val version: String,
+  val title: String,
+  val isPresent: Boolean = false,
+  val highlights: List<String>,
+)
+
+object UpdateLogsRepository {
+  val versions: List<UpdateLogVersion> =
+    listOf(
+      UpdateLogVersion(
+        version = "1.9+",
+        title = "Update Logs, Val Changer & Clean Panels",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Added per-launch Update Logs viewer covering Present and past versions.",
+            "Revamped Overview into stacked single-input and single-output stats with color squares and literal Hex values.",
+            "Standardized numeric precision to 3 decimals max (e.g. 1.000) across math, vectors, and Round (0..3).",
+            "Added connected Val Changer step bar above every numeric Value Changer (x10, /10, custom steps up to 3 decimals).",
+            "Build palette now keeps a constant height with separate floating Subcategory tabs above Sections.",
+            "Removed component coordinates from info panels and removed Canvas label from Saves while saving version tags.",
+            "Wired inputs in Configure now display WIRED cleanly, and Mux 4:1 / Mux 6:1 info bars stay compact.",
+            "Expanded Debugger with 10 randomized in/out wiring mixes and 5 standalone Config Proper/Improper checks per part.",
+          ),
+      ),
+      UpdateLogVersion(
+        version = "1.9",
+        title = "Vector2 Combiner, Dual Inputs & Hex/RGB Displays",
+        highlights =
+          listOf(
+            "Added Vector2 Combiner (X + Y -> Vector2) and second Pos B input on Distance components.",
+            "Screen, 8x8 Matrix, and Lamp accept both RGB and Hex color nodes on a single color input.",
+            "Added Vector2 Input toggle and pixel picker integration on Display configuration.",
+          ),
+      ),
+      UpdateLogVersion(
+        version = "1.8",
+        title = "Color Logic, 8-Bit Memory & Cross-Component Scan",
+        highlights =
+          listOf(
+            "Added RGB Source circular HSV picker, HEX Encoder, Lamp, and permanent 8-Bit Memory (slots 1..8).",
+            "Added String, Vector2, RGB, and Hex modes to Universal Constant.",
+            "Upgraded Debugger with Proper and Improper cross-component wiring matrix scans.",
+          ),
+      ),
+      UpdateLogVersion(
+        version = "1.75",
+        title = "Background Debugger & 10-Combo Verification",
+        highlights =
+          listOf(
+            "Added background playtest execution with live progress notifications.",
+            "Expanded per-component verification to 10 mixed Proper and Improper connection combinations.",
+          ),
+      ),
+      UpdateLogVersion(
+        version = "1.7",
+        title = "Overview Inspector, Cartesian Plane & Vector2 Tools",
+        highlights =
+          listOf(
+            "Introduced Overview tool with first-visit tips, live Display pixel map, and Distance Cartesian plane.",
+            "Added Distance (Diagonal/Straight), Normalize, Magnitude, Touchscreen (Component), Mux 4:1, and Mux 6:1.",
+          ),
+      ),
+      UpdateLogVersion(
+        version = "1.5",
+        title = "Vector2 Coordinates, Sensors & String Suite",
+        highlights =
+          listOf(
+            "Added Vector2 Split, Touchscreen sensor, String Lowercase, Uppercase, and Insert.",
+            "Expanded Manual Book with node abbreviations and step-by-step examples.",
+          ),
+      ),
+      UpdateLogVersion(
+        version = "1.4",
+        title = "Live Engine Debugger & Mux 2:1",
+        highlights =
+          listOf(
+            "Added live backend inspection and Props/Wiring tools inside the Debugger overlay.",
+            "Added Universal 2-input Multiplexer (Mux) and configurable constant inputs per component.",
+          ),
+      ),
+      UpdateLogVersion(
+        version = "1.3",
+        title = "Memory Latch, Multi-Resolution Matrix & Bot",
+        highlights =
+          listOf(
+            "Added 1-Bit Memory stored/default value configuration and sticky release latching.",
+            "Added 8x8, 16x16, 32x32, and 64x64 Display resolution options plus the automated Bug Tester Bot.",
+          ),
+      ),
+      UpdateLogVersion(
+        version = "1.0",
+        title = "Core Canvas, Gates, Math & Saves",
+        highlights =
+          listOf(
+            "Initial Circuitry grid workbench with Logic Gates, Math operations, Controls, Screens, Manual Book, and 3-Slot JSON Saves.",
+          ),
+      ),
+    )
+}

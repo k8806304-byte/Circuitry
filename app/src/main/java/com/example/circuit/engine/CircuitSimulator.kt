@@ -12,7 +12,7 @@ import com.example.circuit.model.formatNumberClean
 import com.example.circuit.model.normalizeHexColor
 import com.example.circuit.model.parseHexToRgb
 import com.example.circuit.model.rgbToHex
-import com.example.circuit.model.roundMax4Decimals
+import com.example.circuit.model.roundMax3Decimals
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -59,14 +59,15 @@ object CircuitSimulator {
         Quad(compB, portB, compA, portA)
       }
 
-    val compatible =
-      outPort.signalType == inPort.signalType ||
-        outPort.signalType == SignalType.UNIVERSAL ||
-        inPort.signalType == SignalType.UNIVERSAL
-
-    if (!compatible) {
+    if (!inPort.accepts(outPort.signalType)) {
+      val acceptedDesc =
+        if (inPort.extraAcceptedTypes.isEmpty()) {
+          inPort.signalType.displayName
+        } else {
+          (listOf(inPort.signalType) + inPort.extraAcceptedTypes).joinToString("/") { it.displayName }
+        }
       return WireValidationResult.Invalid(
-        "Type mismatch: ${outPort.signalType.displayName} cannot connect to ${inPort.signalType.displayName}",
+        "Type mismatch: ${outPort.signalType.displayName} cannot connect to $acceptedDesc",
       )
     }
 
@@ -170,11 +171,11 @@ object CircuitSimulator {
       val incVal = (resolvedInputs["inc"] as? SignalValue.BoolVal)?.value ?: false
       val rstVal = (resolvedInputs["rst"] as? SignalValue.BoolVal)?.value ?: false
 
-      var newCount = roundMax4Decimals(current.runtime.counterValue)
+      var newCount = roundMax3Decimals(current.runtime.counterValue)
       if (rstVal) {
-        newCount = roundMax4Decimals(current.config.counterDefault)
+        newCount = roundMax3Decimals(current.config.counterDefault)
       } else if (!current.runtime.prevIncSignal && incVal) {
-        newCount = roundMax4Decimals(newCount + current.config.counterStep)
+        newCount = roundMax3Decimals(newCount + current.config.counterStep)
       }
 
       if (
@@ -299,26 +300,47 @@ object CircuitSimulator {
             8, 16, 32, 64 -> current.config.screen8x8Resolution
             else -> 8
           }
-        val hasX = wiresByTarget.containsKey(current.id to "x")
-        val hasY = wiresByTarget.containsKey(current.id to "y")
         val newPixels =
-          if (!hasX && !hasY) {
-            if (current.config.screen8x8KeepTrail) current.runtime.litPixels else emptySet()
-          } else {
-            val rawX = (resolvedInputs["x"] as? SignalValue.NumberVal)?.value ?: 0.0
-            val rawY = (resolvedInputs["y"] as? SignalValue.NumberVal)?.value ?: 0.0
-            val px = floor(rawX).toInt()
-            val py = floor(rawY).toInt()
-            val targetSet =
-              if (current.config.screen8x8KeepTrail) {
-                current.runtime.litPixels.toMutableSet()
-              } else {
-                mutableSetOf()
+          if (current.config.screen8x8UseVector2Input) {
+            val hasVec = wiresByTarget.containsKey(current.id to "vec")
+            val vecVal = resolvedInputs["vec"] as? SignalValue.Vector2Val
+            if (!hasVec || vecVal == null) {
+              if (current.config.screen8x8KeepTrail) current.runtime.litPixels else emptySet()
+            } else {
+              val px = floor(vecVal.x).toInt()
+              val py = floor(vecVal.y).toInt()
+              val targetSet =
+                if (current.config.screen8x8KeepTrail) {
+                  current.runtime.litPixels.toMutableSet()
+                } else {
+                  mutableSetOf()
+                }
+              if (px in 0 until resolution && py in 0 until resolution) {
+                targetSet.add(px to py)
               }
-            if (px in 0 until resolution && py in 0 until resolution) {
-              targetSet.add(px to py)
+              targetSet
             }
-            targetSet
+          } else {
+            val hasX = wiresByTarget.containsKey(current.id to "x")
+            val hasY = wiresByTarget.containsKey(current.id to "y")
+            if (!hasX && !hasY) {
+              if (current.config.screen8x8KeepTrail) current.runtime.litPixels else emptySet()
+            } else {
+              val rawX = (resolvedInputs["x"] as? SignalValue.NumberVal)?.value ?: 0.0
+              val rawY = (resolvedInputs["y"] as? SignalValue.NumberVal)?.value ?: 0.0
+              val px = floor(rawX).toInt()
+              val py = floor(rawY).toInt()
+              val targetSet =
+                if (current.config.screen8x8KeepTrail) {
+                  current.runtime.litPixels.toMutableSet()
+                } else {
+                  mutableSetOf()
+                }
+              if (px in 0 until resolution && py in 0 until resolution) {
+                targetSet.add(px to py)
+              }
+              targetSet
+            }
           }
         stateMap[comp.id] =
           current.copy(
@@ -376,7 +398,7 @@ object CircuitSimulator {
     stateMap: Map<String, CircuitComponent>,
   ): Map<String, SignalValue> {
     val result = mutableMapOf<String, SignalValue>()
-    for (port in comp.type.ports) {
+    for (port in comp.effectivePorts()) {
       if (port.direction != NodeDirection.INPUT) continue
       val wire = wiresByTarget[comp.id to port.id]
       if (wire == null) {
@@ -443,22 +465,28 @@ object CircuitSimulator {
         val outVal: SignalValue =
           when (comp.config.constantMode) {
             ConstantMode.UNDEFINED -> SignalValue.Unconnected
-            ConstantMode.NUMBER -> SignalValue.NumberVal(roundMax4Decimals(comp.config.constantNumber))
+            ConstantMode.NUMBER -> SignalValue.NumberVal(roundMax3Decimals(comp.config.constantNumber))
             ConstantMode.STRING -> SignalValue.StringVal(comp.config.constantString)
             ConstantMode.BOOL -> SignalValue.BoolVal(comp.config.constantBool)
             ConstantMode.VECTOR2 ->
               SignalValue.Vector2Val(
-                roundMax4Decimals(comp.config.constantVecX),
-                roundMax4Decimals(comp.config.constantVecY),
+                roundMax3Decimals(comp.config.constantVecX),
+                roundMax3Decimals(comp.config.constantVecY),
               )
             ConstantMode.HEX_COLOR ->
               SignalValue.HexColorVal(normalizeHexColor(comp.config.constantHexColor))
+            ConstantMode.RGB ->
+              SignalValue.RgbVal(
+                comp.config.constantRgbR.coerceIn(0, 255),
+                comp.config.constantRgbG.coerceIn(0, 255),
+                comp.config.constantRgbB.coerceIn(0, 255),
+              )
           }
         mapOf("out" to outVal) to false
       }
 
       ComponentType.COUNTER ->
-        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(comp.runtime.counterValue))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(comp.runtime.counterValue))) to false
 
       ComponentType.MEMORY_1BIT ->
         mapOf("out" to comp.runtime.releasedMemoryValue) to false
@@ -496,13 +524,13 @@ object CircuitSimulator {
       }
 
       ComponentType.ADD ->
-        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(num("a") + num("b")))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(num("a") + num("b")))) to false
 
       ComponentType.SUBTRACT ->
-        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(num("a") - num("b")))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(num("a") - num("b")))) to false
 
       ComponentType.MULTIPLY ->
-        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(num("a") * num("b")))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(num("a") * num("b")))) to false
 
       ComponentType.DIVIDE -> {
         val divisor = num("b")
@@ -513,7 +541,7 @@ object CircuitSimulator {
           if (q.isNaN() || q.isInfinite()) {
             mapOf("out" to SignalValue.NumberVal(0.0)) to true
           } else {
-            mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(q))) to false
+            mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(q))) to false
           }
         }
       }
@@ -527,7 +555,7 @@ object CircuitSimulator {
           if (rem.isNaN() || rem.isInfinite()) {
             mapOf("out" to SignalValue.NumberVal(0.0)) to true
           } else {
-            mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(rem))) to false
+            mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(rem))) to false
           }
         }
       }
@@ -537,34 +565,34 @@ object CircuitSimulator {
         if (res.isNaN() || res.isInfinite()) {
           mapOf("out" to SignalValue.NumberVal(0.0)) to true
         } else {
-          mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(res))) to false
+          mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(res))) to false
         }
       }
 
       ComponentType.ABSOLUTE ->
-        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(abs(num("in"))))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(abs(num("in"))))) to false
 
       ComponentType.NEGATE ->
-        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(-num("in")))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(-num("in")))) to false
 
       ComponentType.ROUND -> {
-        val decimals = comp.config.roundDecimals.coerceIn(0, 4)
+        val decimals = comp.config.roundDecimals.coerceIn(0, 3)
         val factor = 10.0.pow(decimals)
         val rounded = round(num("in") * factor) / factor
-        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(rounded))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(rounded))) to false
       }
 
       ComponentType.FLOOR ->
-        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(floor(num("in"))))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(floor(num("in"))))) to false
 
       ComponentType.CEILING ->
-        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(ceil(num("in"))))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(ceil(num("in"))))) to false
 
       ComponentType.MIN ->
-        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(minOf(num("a"), num("b"))))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(minOf(num("a"), num("b"))))) to false
 
       ComponentType.MAX ->
-        mapOf("out" to SignalValue.NumberVal(roundMax4Decimals(maxOf(num("a"), num("b"))))) to false
+        mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(maxOf(num("a"), num("b"))))) to false
 
       ComponentType.AND ->
         mapOf("out" to SignalValue.BoolVal(bool("a") && bool("b"))) to false
@@ -685,29 +713,45 @@ object CircuitSimulator {
       ComponentType.TOUCHSCREEN_COMPONENT ->
         mapOf(
           "out" to SignalValue.Vector2Val(
-            roundMax4Decimals(comp.runtime.touchX),
-            roundMax4Decimals(comp.runtime.touchY),
+            roundMax3Decimals(comp.runtime.touchX),
+            roundMax3Decimals(comp.runtime.touchY),
           ),
+        ) to false
+
+      ComponentType.VECTOR2_COMBINER ->
+        mapOf(
+          "out" to
+            SignalValue.Vector2Val(
+              roundMax3Decimals(num("x")),
+              roundMax3Decimals(num("y")),
+            ),
         ) to false
 
       ComponentType.VECTOR2_SPLIT -> {
         val (vx, vy) = resolveVec2(inputs["in"], comp)
         mapOf(
-          "x" to SignalValue.NumberVal(roundMax4Decimals(vx)),
-          "y" to SignalValue.NumberVal(roundMax4Decimals(vy)),
+          "x" to SignalValue.NumberVal(roundMax3Decimals(vx)),
+          "y" to SignalValue.NumberVal(roundMax3Decimals(vy)),
         ) to false
       }
 
-      ComponentType.VECTOR2_DIST_DIAGONAL,
-      ComponentType.VECTOR2_MAGNITUDE -> {
-        val (vx, vy) = resolveVec2(inputs["in"], comp)
-        val dist = roundMax4Decimals(hypot(vx, vy))
+      ComponentType.VECTOR2_DIST_DIAGONAL -> {
+        val (ax, ay) = resolveVec2Fallback(inputs["a"], comp.config.constA, comp.config.constB)
+        val (bx, by) = resolveVec2Fallback(inputs["b"], comp.config.constVecBX, comp.config.constVecBY)
+        val dist = roundMax3Decimals(hypot(bx - ax, by - ay))
         mapOf("out" to SignalValue.NumberVal(dist)) to false
       }
 
       ComponentType.VECTOR2_DIST_STRAIGHT -> {
+        val (ax, ay) = resolveVec2Fallback(inputs["a"], comp.config.constA, comp.config.constB)
+        val (bx, by) = resolveVec2Fallback(inputs["b"], comp.config.constVecBX, comp.config.constVecBY)
+        val dist = roundMax3Decimals(abs(bx - ax) + abs(by - ay))
+        mapOf("out" to SignalValue.NumberVal(dist)) to false
+      }
+
+      ComponentType.VECTOR2_MAGNITUDE -> {
         val (vx, vy) = resolveVec2(inputs["in"], comp)
-        val dist = roundMax4Decimals(abs(vx) + abs(vy))
+        val dist = roundMax3Decimals(hypot(vx, vy))
         mapOf("out" to SignalValue.NumberVal(dist)) to false
       }
 
@@ -720,9 +764,16 @@ object CircuitSimulator {
   }
 
   private fun resolveVec2(signal: SignalValue?, comp: CircuitComponent): Pair<Double, Double> =
+    resolveVec2Fallback(signal, comp.config.constA, comp.config.constB)
+
+  private fun resolveVec2Fallback(
+    signal: SignalValue?,
+    fallbackX: Double,
+    fallbackY: Double,
+  ): Pair<Double, Double> =
     when (signal) {
       is SignalValue.Vector2Val -> signal.x to signal.y
-      SignalValue.Unconnected, null -> comp.config.constA to comp.config.constB
+      SignalValue.Unconnected, null -> fallbackX to fallbackY
       else -> 0.0 to 0.0
     }
 }

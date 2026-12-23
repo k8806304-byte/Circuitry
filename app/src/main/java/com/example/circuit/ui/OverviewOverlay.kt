@@ -49,8 +49,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -72,6 +74,7 @@ import com.example.circuit.model.formatShort
 import com.example.circuit.model.hexToComposeColor
 import com.example.circuit.model.normalizeHexColor
 import com.example.circuit.model.resolveHexSignalColor
+import com.example.circuit.model.rgbToHex
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.AmoledBlack
@@ -83,7 +86,7 @@ import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeHexOrange
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeRgbCyan
-import com.example.ui.theme.NodeStringViolet
+import com.example.ui.theme.NodeStringAmber
 import com.example.ui.theme.NodeUniversalWhite
 import com.example.ui.theme.NodeVectorPurple
 import com.example.ui.theme.SurfaceCard
@@ -93,10 +96,21 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.round
+import kotlin.math.sin
+
+data class OverviewPortStat(
+  val portLabel: String,
+  val valueText: String,
+  val isWired: Boolean = false,
+  val literalColor: Color? = null,
+  val literalHex: String? = null,
+)
 
 data class ComponentBackendOverview(
   val functionSummary: String,
@@ -104,46 +118,199 @@ data class ComponentBackendOverview(
   val outputsSummary: String,
   val fallbacksSummary: String,
   val stateSummary: String,
+  val inputStats: List<OverviewPortStat> = emptyList(),
+  val outputStats: List<OverviewPortStat> = emptyList(),
 )
+
+private fun signalLiteralColor(sig: SignalValue): Color? =
+  when (sig) {
+    is SignalValue.HexColorVal -> hexToComposeColor(sig.hex, NodeHexOrange)
+    is SignalValue.RgbVal -> sig.clamped().let { Color(it.r / 255f, it.g / 255f, it.b / 255f, 1f) }
+    else -> null
+  }
+
+private fun signalLiteralHex(sig: SignalValue): String? =
+  when (sig) {
+    is SignalValue.HexColorVal -> normalizeHexColor(sig.hex)
+    else -> null
+  }
 
 fun describeComponentBackend(
   comp: CircuitComponent,
   wires: List<Wire>,
 ): ComponentBackendOverview {
-  val inPorts = comp.type.ports.filter { it.direction == NodeDirection.INPUT }
-  val outPorts = comp.type.ports.filter { it.direction == NodeDirection.OUTPUT }
+  val effective = comp.effectivePorts()
+  val inPorts = effective.filter { it.direction == NodeDirection.INPUT }
+  val outPorts = effective.filter { it.direction == NodeDirection.OUTPUT }
   val wiredInputs = wires.filter { it.toComponentId == comp.id }.associateBy { it.toPortId }
+
+  val inputStats =
+    inPorts.map { p ->
+      val isWired = wiredInputs.containsKey(p.id)
+      val sig = comp.runtime.inputs[p.id] ?: SignalValue.Unconnected
+      if (isWired) {
+        OverviewPortStat(
+          portLabel = p.label,
+          valueText = sig.formatShort(),
+          isWired = true,
+          literalColor = signalLiteralColor(sig),
+          literalHex = signalLiteralHex(sig),
+        )
+      } else {
+        var litColor: Color? = null
+        var litHex: String? = null
+        val fallbackVal =
+          when {
+            p.signalType == SignalType.NUMBER && comp.type != ComponentType.SCREEN_8X8 ->
+              formatNumberClean(comp.config.constNumberForPort(p.id))
+            p.signalType == SignalType.STRING -> {
+              val s = comp.config.constStringForPort(comp.type, p.id)
+              if (s.isNotEmpty()) "\"$s\"" else "--"
+            }
+            p.signalType == SignalType.VECTOR2 -> {
+              val (vx, vy) =
+                if (p.id == "b" &&
+                  (comp.type == ComponentType.VECTOR2_DIST_DIAGONAL ||
+                    comp.type == ComponentType.VECTOR2_DIST_STRAIGHT)
+                ) {
+                  comp.config.constVecBX to comp.config.constVecBY
+                } else {
+                  comp.config.constA to comp.config.constB
+                }
+              if (vx != 0.0 || vy != 0.0) {
+                "(${formatNumberClean(vx)},${formatNumberClean(vy)})"
+              } else {
+                "--"
+              }
+            }
+            p.signalType == SignalType.HEX_COLOR && comp.type == ComponentType.LAMP -> {
+              val hx = normalizeHexColor(comp.config.lampDefaultHex)
+              litHex = hx
+              litColor = hexToComposeColor(hx, NodeHexOrange)
+              hx
+            }
+            p.signalType == SignalType.HEX_COLOR && comp.type == ComponentType.SCREEN_8X8 -> {
+              val argb = comp.config.screen8x8ColorArgb
+              val hx =
+                rgbToHex(
+                  ((argb shr 16) and 0xFF).toInt(),
+                  ((argb shr 8) and 0xFF).toInt(),
+                  (argb and 0xFF).toInt(),
+                )
+              litHex = hx
+              litColor = Color(argb)
+              hx
+            }
+            p.signalType == SignalType.RGB && comp.type == ComponentType.HEX_ENCODER -> {
+              val r = comp.config.hexEncoderR.coerceIn(0, 255)
+              val g = comp.config.hexEncoderG.coerceIn(0, 255)
+              val b = comp.config.hexEncoderB.coerceIn(0, 255)
+              litColor = Color(r / 255f, g / 255f, b / 255f, 1f)
+              "RGB($r,$g,$b)"
+            }
+            else -> "--"
+          }
+        OverviewPortStat(
+          portLabel = p.label,
+          valueText = fallbackVal,
+          isWired = false,
+          literalColor = litColor,
+          literalHex = litHex,
+        )
+      }
+    }
 
   val inputsSummary =
     if (inPorts.isEmpty()) {
       "None"
     } else {
-      inPorts.joinToString(" | ") { p ->
-        val isWired = wiredInputs.containsKey(p.id)
-        val sig = comp.runtime.inputs[p.id] ?: SignalValue.Unconnected
-        val fallbackVal =
-          if (!isWired) {
-            when {
-              p.signalType == SignalType.NUMBER && comp.type != ComponentType.SCREEN_8X8 ->
-                formatNumberClean(comp.config.constNumberForPort(p.id))
-              p.signalType == SignalType.STRING -> {
-                val s = comp.config.constStringForPort(comp.type, p.id)
-                if (s.isNotEmpty()) "\"$s\"" else "--"
-              }
-              p.signalType == SignalType.VECTOR2 &&
-                (comp.config.constA != 0.0 || comp.config.constB != 0.0) ->
-                "(${formatNumberClean(comp.config.constA)},${formatNumberClean(comp.config.constB)})"
-              p.signalType == SignalType.HEX_COLOR && comp.type == ComponentType.LAMP ->
-                normalizeHexColor(comp.config.lampDefaultHex)
-              p.signalType == SignalType.RGB && comp.type == ComponentType.HEX_ENCODER ->
-                "RGB(${comp.config.hexEncoderR},${comp.config.hexEncoderG},${comp.config.hexEncoderB})"
-              else -> "--"
-            }
+      inPorts.zip(inputStats).joinToString(" | ") { (p, stat) ->
+        val tag = if (stat.isWired) "wired" else "fb"
+        val typeTag =
+          if (p.extraAcceptedTypes.contains(SignalType.RGB)) {
+            "Rgb/Hx"
           } else {
-            sig.formatShort()
+            p.signalType.displayName
           }
-        val tag = if (isWired) "wired" else "fb"
-        "${p.label}(${p.signalType.displayName})[$tag]:$fallbackVal"
+        "${p.label}($typeTag)[$tag]:${stat.valueText}"
+      }
+    }
+
+  val outputStats =
+    if (outPorts.isNotEmpty()) {
+      outPorts.map { p ->
+        val sig = comp.runtime.outputs[p.id] ?: SignalValue.Unconnected
+        val litColor = signalLiteralColor(sig)
+        val litHex = signalLiteralHex(sig)
+        OverviewPortStat(
+          portLabel = p.label,
+          valueText = sig.formatShort(),
+          isWired = true,
+          literalColor = litColor,
+          literalHex = litHex,
+        )
+      }
+    } else {
+      when (comp.type) {
+        ComponentType.SCREEN -> {
+          val wiredIn = wiredInputs.containsKey("in")
+          val sig = comp.runtime.inputs["in"] ?: SignalValue.Unconnected
+          val colorSig = comp.runtime.inputs["color"] ?: SignalValue.Unconnected
+          val text =
+            if (wiredIn) sig.formatShort()
+            else if (comp.config.customDisplayText.isNotEmpty()) "\"${comp.config.customDisplayText}\""
+            else "IDLE"
+          listOf(
+            OverviewPortStat(
+              portLabel = "Display",
+              valueText = text,
+              isWired = wiredIn,
+              literalColor = signalLiteralColor(colorSig) ?: signalLiteralColor(sig),
+              literalHex = signalLiteralHex(colorSig) ?: signalLiteralHex(sig),
+            ),
+          )
+        }
+        ComponentType.SCREEN_8X8 -> {
+          val colorSig = comp.runtime.inputs["color"] ?: SignalValue.Unconnected
+          val argb = comp.config.screen8x8ColorArgb
+          val fallbackColor = Color(argb)
+          val fallbackHex =
+            rgbToHex(
+              ((argb shr 16) and 0xFF).toInt(),
+              ((argb shr 8) and 0xFF).toInt(),
+              (argb and 0xFF).toInt(),
+            )
+          listOf(
+            OverviewPortStat(
+              portLabel = "Matrix",
+              valueText = "${comp.config.screen8x8Resolution}x (${comp.runtime.litPixels.size}px)",
+              isWired = wiredInputs.isNotEmpty(),
+              literalColor = signalLiteralColor(colorSig) ?: fallbackColor,
+              literalHex =
+                if (colorSig is SignalValue.RgbVal) null
+                else signalLiteralHex(colorSig) ?: fallbackHex,
+            ),
+          )
+        }
+        ComponentType.LAMP -> {
+          val on = (comp.runtime.inputs["in"] as? SignalValue.BoolVal)?.value == true
+          val colorSig = comp.runtime.inputs["color"] ?: SignalValue.Unconnected
+          val fallbackHex = normalizeHexColor(comp.config.lampDefaultHex)
+          val litHex =
+            if (colorSig is SignalValue.RgbVal) null
+            else signalLiteralHex(colorSig) ?: fallbackHex
+          val litColor = signalLiteralColor(colorSig) ?: hexToComposeColor(fallbackHex, NodeHexOrange)
+          listOf(
+            OverviewPortStat(
+              portLabel = "Lamp",
+              valueText = if (on) "ON" else "OFF",
+              isWired = wiredInputs.isNotEmpty(),
+              literalColor = litColor,
+              literalHex = litHex,
+            ),
+          )
+        }
+        else -> emptyList()
       }
     }
 
@@ -159,9 +326,14 @@ fun describeComponentBackend(
 
   val functionSummary =
     when (comp.type) {
-      ComponentType.SCREEN -> "Render live Uni signal or custom text tinted by Hex"
-      ComponentType.SCREEN_8X8 -> "Plot pixel(floor(X), floor(Y)) on ${comp.config.screen8x8Resolution}x grid with Hex tint"
-      ComponentType.LAMP -> "Glows on Bool=TRUE using Hex Color (or default Hex)"
+      ComponentType.SCREEN -> "Render live Uni signal or custom text tinted by Rgb/Hx"
+      ComponentType.SCREEN_8X8 ->
+        if (comp.config.screen8x8UseVector2Input) {
+          "Plot pixel(floor(Vec.x), floor(Vec.y)) on ${comp.config.screen8x8Resolution}x grid with Rgb/Hx tint"
+        } else {
+          "Plot pixel(floor(X), floor(Y)) on ${comp.config.screen8x8Resolution}x grid with Rgb/Hx tint"
+        }
+      ComponentType.LAMP -> "Glows on Bool=TRUE using Rgb/Hx Color (or default Hex)"
       ComponentType.ADD -> "Out = A + B"
       ComponentType.SUBTRACT -> "Out = A - B"
       ComponentType.DIVIDE -> "Out = A ÷ B (ERR on B=0)"
@@ -209,9 +381,10 @@ fun describeComponentBackend(
       ComponentType.MEMORY_8BIT -> "Addr(1..8) | Set->Store | Clr->Clear Slot"
       ComponentType.RGB_SOURCE -> "Wheel Hex -> RGB(R, G, B) output"
       ComponentType.HEX_ENCODER -> "RGB(R, G, B) -> #RRGGBB Hex Color"
+      ComponentType.VECTOR2_COMBINER -> "Out = Vector2(X, Y)"
       ComponentType.VECTOR2_SPLIT -> "X = Vec.x, Y = Vec.y"
-      ComponentType.VECTOR2_DIST_DIAGONAL -> "Out = hypot(X, Y) = √(X²+Y²)"
-      ComponentType.VECTOR2_DIST_STRAIGHT -> "Out = |X| + |Y| (grid path)"
+      ComponentType.VECTOR2_DIST_DIAGONAL -> "Out = hypot(Bx - Ax, By - Ay) = √(ΔX²+ΔY²)"
+      ComponentType.VECTOR2_DIST_STRAIGHT -> "Out = |Bx - Ax| + |By - Ay| (grid path)"
       ComponentType.VECTOR2_NORMALIZE -> "Out = 1 if |Vec|>0 else 0"
       ComponentType.VECTOR2_MAGNITUDE -> "Out = √(X²+Y²) magnitude"
       ComponentType.TOUCHSCREEN -> "Screen tap (wx, wy) -> Vector2"
@@ -225,6 +398,7 @@ fun describeComponentBackend(
       ComponentType.SCREEN_8X8 -> {
         add("Res=${comp.config.screen8x8Resolution}x")
         add("Trail=${if (comp.config.screen8x8KeepTrail) "ON" else "OFF"}")
+        add("Vec2In=${if (comp.config.screen8x8UseVector2Input) "TRUE" else "FALSE"}")
       }
       ComponentType.LAMP -> add("Hex=${normalizeHexColor(comp.config.lampDefaultHex)}")
       ComponentType.COUNTER -> {
@@ -264,6 +438,8 @@ fun describeComponentBackend(
           ConstantMode.STRING -> add("Str=\"${comp.config.constantString}\"")
           ConstantMode.BOOL -> add("Bool=${comp.config.constantBool}")
           ConstantMode.VECTOR2 -> add("Vec2=(${formatNumberClean(comp.config.constantVecX)},${formatNumberClean(comp.config.constantVecY)})")
+          ConstantMode.RGB ->
+            add("RGB=(${comp.config.constantRgbR},${comp.config.constantRgbG},${comp.config.constantRgbB})")
           ConstantMode.HEX_COLOR -> add("Hex=${normalizeHexColor(comp.config.constantHexColor)}")
         }
       ComponentType.MEMORY_1BIT -> add("Def=${comp.config.memoryDefaultSignal().formatShort()}")
@@ -296,13 +472,17 @@ fun describeComponentBackend(
         add("Str=\"${comp.config.constStrA}\"")
         add("Src=\"${comp.config.constStrIn}\"")
       }
+      ComponentType.VECTOR2_COMBINER,
       ComponentType.VECTOR2_SPLIT,
-      ComponentType.VECTOR2_DIST_DIAGONAL,
-      ComponentType.VECTOR2_DIST_STRAIGHT,
       ComponentType.VECTOR2_NORMALIZE,
       ComponentType.VECTOR2_MAGNITUDE -> {
         add("X=${formatNumberClean(comp.config.constA)}")
         add("Y=${formatNumberClean(comp.config.constB)}")
+      }
+      ComponentType.VECTOR2_DIST_DIAGONAL,
+      ComponentType.VECTOR2_DIST_STRAIGHT -> {
+        add("A=(${formatNumberClean(comp.config.constA)},${formatNumberClean(comp.config.constB)})")
+        add("B=(${formatNumberClean(comp.config.constVecBX)},${formatNumberClean(comp.config.constVecBY)})")
       }
       ComponentType.BUTTON -> add("Toggle=${comp.config.buttonToggleable}")
       ComponentType.DUAL_BUTTON ->
@@ -317,8 +497,16 @@ fun describeComponentBackend(
         "Res=${comp.config.screen8x8Resolution}x | Lit=${comp.runtime.litPixels.size}px"
       ComponentType.LAMP -> {
         val on = (comp.runtime.inputs["in"] as? SignalValue.BoolVal)?.value == true
-        val hex = (comp.runtime.inputs["color"] as? SignalValue.HexColorVal)?.hex ?: comp.config.lampDefaultHex
-        "${if (on) "LIT" else "OFF"} | ${normalizeHexColor(hex)}"
+        val hex =
+          when (val colorIn = comp.runtime.inputs["color"]) {
+            is SignalValue.HexColorVal -> normalizeHexColor(colorIn.hex)
+            is SignalValue.RgbVal -> {
+              val c = colorIn.clamped()
+              rgbToHex(c.r, c.g, c.b)
+            }
+            else -> normalizeHexColor(comp.config.lampDefaultHex)
+          }
+        "${if (on) "LIT" else "OFF"} | $hex"
       }
       ComponentType.MEMORY_1BIT ->
         "Saved=${comp.runtime.savedMemoryValue.formatShort()} | Rel=${comp.runtime.releasedMemoryValue.formatShort()}"
@@ -338,7 +526,7 @@ fun describeComponentBackend(
         if (comp.runtime.divideByZero) {
           "Fault: divByZero=TRUE"
         } else {
-          "Rot=${(comp.rotationSteps % 4) * 90}° | Grid=(${comp.gridX},${comp.gridY})"
+          "Rot=${(comp.rotationSteps % 4) * 90}°"
         }
     }
 
@@ -348,6 +536,8 @@ fun describeComponentBackend(
     outputsSummary = outputsSummary,
     fallbacksSummary = fallbacksList.joinToString(", ").ifBlank { "None" },
     stateSummary = stateSummary,
+    inputStats = inputStats,
+    outputStats = outputStats,
   )
 }
 
@@ -543,6 +733,7 @@ fun OverviewDisplayInspectorModal(
   modifier: Modifier = Modifier,
 ) {
   val isPixelScreen = comp.type == ComponentType.SCREEN_8X8
+  val isVecInputMode = comp.config.screen8x8UseVector2Input
   val res =
     when (comp.config.screen8x8Resolution) {
       8, 16, 32, 64 -> comp.config.screen8x8Resolution
@@ -550,8 +741,12 @@ fun OverviewDisplayInspectorModal(
     }
   val wiredX = wires.any { it.toComponentId == comp.id && it.toPortId == "x" }
   val wiredY = wires.any { it.toComponentId == comp.id && it.toPortId == "y" }
-  val liveX = (comp.runtime.inputs["x"] as? SignalValue.NumberVal)?.value
-  val liveY = (comp.runtime.inputs["y"] as? SignalValue.NumberVal)?.value
+  val wiredVec = wires.any { it.toComponentId == comp.id && it.toPortId == "vec" }
+  val liveVec = comp.runtime.inputs["vec"] as? SignalValue.Vector2Val
+  val liveX =
+    if (isVecInputMode) liveVec?.x else (comp.runtime.inputs["x"] as? SignalValue.NumberVal)?.value
+  val liveY =
+    if (isVecInputMode) liveVec?.y else (comp.runtime.inputs["y"] as? SignalValue.NumberVal)?.value
 
   var selectedPixel by remember(comp.id, res) {
     val initX = liveX?.let { floor(it).toInt() }?.takeIf { it in 0 until res } ?: (res / 2)
@@ -768,7 +963,12 @@ fun OverviewDisplayInspectorModal(
               color = TextSecondary,
             )
             Text(
-              text = "Wire Number X & Y to hit this pixel square",
+              text =
+                if (isVecInputMode) {
+                  "Wire Vector2 (${selectedPixel.first}, ${selectedPixel.second}) to hit this pixel square"
+                } else {
+                  "Wire Number X & Y to hit this pixel square"
+                },
               style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
               color = TextMuted,
             )
@@ -793,10 +993,22 @@ fun OverviewDisplayInspectorModal(
           }
         }
 
-        val curXStr = if (wiredX && liveX != null) formatNumberClean(liveX) else "Unwired"
-        val curYStr = if (wiredY && liveY != null) formatNumberClean(liveY) else "Unwired"
+        val liveDesc =
+          if (isVecInputMode) {
+            val vecStr =
+              if (wiredVec && liveVec != null) {
+                "(${formatNumberClean(liveVec.x)}, ${formatNumberClean(liveVec.y)})"
+              } else {
+                "Unwired"
+              }
+            "Live Input: Vec=$vecStr"
+          } else {
+            val curXStr = if (wiredX && liveX != null) formatNumberClean(liveX) else "Unwired"
+            val curYStr = if (wiredY && liveY != null) formatNumberClean(liveY) else "Unwired"
+            "Live Inputs: X=$curXStr | Y=$curYStr"
+          }
         Text(
-          text = "Live Inputs: X=$curXStr | Y=$curYStr | Lit=${comp.runtime.litPixels.size}px | Trail=${if (comp.config.screen8x8KeepTrail) "ON" else "OFF"}",
+          text = "$liveDesc | Lit=${comp.runtime.litPixels.size}px | Trail=${if (comp.config.screen8x8KeepTrail) "ON" else "OFF"}",
           style = MaterialTheme.typography.labelSmall,
           fontFamily = JetBrainsMonoFontFamily,
           color = TextMuted,
@@ -807,8 +1019,14 @@ fun OverviewDisplayInspectorModal(
           resolveHexSignalColor(comp.runtime.inputs["color"])
             ?: hexToComposeColor(comp.config.lampDefaultHex)
         val hexLabel =
-          (comp.runtime.inputs["color"] as? SignalValue.HexColorVal)?.hex
-            ?: normalizeHexColor(comp.config.lampDefaultHex)
+          when (val colorIn = comp.runtime.inputs["color"]) {
+            is SignalValue.HexColorVal -> normalizeHexColor(colorIn.hex)
+            is SignalValue.RgbVal -> {
+              val c = colorIn.clamped()
+              rgbToHex(c.r, c.g, c.b)
+            }
+            else -> normalizeHexColor(comp.config.lampDefaultHex)
+          }
         Box(
           modifier =
             Modifier
@@ -933,19 +1151,24 @@ fun OverviewDistancePlaneModal(
   modifier: Modifier = Modifier,
 ) {
   val isDiagonal = comp.type == ComponentType.VECTOR2_DIST_DIAGONAL
-  val isWired = wires.any { it.toComponentId == comp.id && it.toPortId == "in" }
-  val wiredSignal = comp.runtime.inputs["in"]
-  val vecFromWire = wiredSignal as? SignalValue.Vector2Val
-  val hasPosition =
-    if (isWired) {
-      vecFromWire != null
-    } else {
-      comp.config.constA != 0.0 || comp.config.constB != 0.0
-    }
-  val vx = vecFromWire?.x ?: comp.config.constA
-  val vy = vecFromWire?.y ?: comp.config.constB
-  val diagonalDist = hypot(vx, vy)
-  val straightDist = abs(vx) + abs(vy)
+  val wiredA = wires.any { it.toComponentId == comp.id && it.toPortId == "a" }
+  val wiredB = wires.any { it.toComponentId == comp.id && it.toPortId == "b" }
+  val vecA = comp.runtime.inputs["a"] as? SignalValue.Vector2Val
+  val vecB = comp.runtime.inputs["b"] as? SignalValue.Vector2Val
+  val hasPosA =
+    if (wiredA) vecA != null else (comp.config.constA != 0.0 || comp.config.constB != 0.0)
+  val hasPosB =
+    if (wiredB) vecB != null else (comp.config.constVecBX != 0.0 || comp.config.constVecBY != 0.0)
+  val hasPosition = hasPosA || hasPosB
+
+  val ax = vecA?.x ?: comp.config.constA
+  val ay = vecA?.y ?: comp.config.constB
+  val bx = vecB?.x ?: comp.config.constVecBX
+  val by = vecB?.y ?: comp.config.constVecBY
+  val dx = bx - ax
+  val dy = by - ay
+  val diagonalDist = hypot(dx, dy)
+  val straightDist = abs(dx) + abs(dy)
   val activeDist = if (isDiagonal) diagonalDist else straightDist
   val textMeasurer = rememberTextMeasurer()
 
@@ -1005,9 +1228,9 @@ fun OverviewDistancePlaneModal(
             Text(
               text =
                 if (isDiagonal) {
-                  "Cartesian Plane • Diagonal Vector Interjection"
+                  "Cartesian Plane • Pos A → Pos B Diagonal Interjection Arrows"
                 } else {
-                  "Cartesian Plane • Horizontal + Vertical Pathfinding"
+                  "Cartesian Plane • Pos A → Pos B Straight Interjection Arrows"
                 },
               style = MaterialTheme.typography.labelSmall,
               color = TextSecondary,
@@ -1043,7 +1266,7 @@ fun OverviewDistancePlaneModal(
           val origin = Offset(w / 2f, h / 2f)
           val maxCoord =
             if (hasPosition) {
-              maxOf(5.0, ceil(maxOf(abs(vx), abs(vy)) * 1.25)).coerceAtMost(10000.0)
+              maxOf(5.0, ceil(maxOf(abs(ax), abs(ay), abs(bx), abs(by)) * 1.25)).coerceAtMost(10000.0)
             } else {
               5.0
             }
@@ -1083,48 +1306,62 @@ fun OverviewDistancePlaneModal(
           drawText(textMeasurer, "-Y", Offset(origin.x + 6f, h - 24f), axisStyle)
 
           if (hasPosition) {
-            val targetPt = Offset(origin.x + vx.toFloat() * scale, origin.y - vy.toFloat() * scale)
-            val elbowPt = Offset(targetPt.x, origin.y)
+            val ptA = Offset(origin.x + ax.toFloat() * scale, origin.y - ay.toFloat() * scale)
+            val ptB = Offset(origin.x + bx.toFloat() * scale, origin.y - by.toFloat() * scale)
+            val elbowPt = Offset(ptB.x, ptA.y)
+
+            // Faint dashed axis projection lines for both Pos A and Pos B
+            drawLine(
+              color = BorderSubtle.copy(alpha = 0.55f),
+              start = ptA,
+              end = Offset(ptA.x, origin.y),
+              strokeWidth = 1.2f,
+              pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f)),
+            )
+            drawLine(
+              color = BorderSubtle.copy(alpha = 0.55f),
+              start = ptB,
+              end = Offset(ptB.x, origin.y),
+              strokeWidth = 1.2f,
+              pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f)),
+            )
 
             if (isDiagonal) {
-              // Dashed X and Y projection guides
+              // Dashed X and Y interjection legs (ΔX and ΔY)
               drawLine(
-                color = BorderSubtle,
-                start = origin,
+                color = NodeNumberGreen.copy(alpha = 0.65f),
+                start = ptA,
                 end = elbowPt,
-                strokeWidth = 1.5f,
+                strokeWidth = 1.8f,
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
               )
               drawLine(
-                color = BorderSubtle,
+                color = AccentCyan.copy(alpha = 0.65f),
                 start = elbowPt,
-                end = targetPt,
-                strokeWidth = 1.5f,
+                end = ptB,
+                strokeWidth = 1.8f,
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
               )
-              // Diagonal hypotenuse path
-              drawLine(
+              // Diagonal vector arrow Pos A -> Pos B
+              drawInterjectArrow(
+                start = ptA,
+                end = ptB,
                 color = NodeVectorPurple,
-                start = origin,
-                end = targetPt,
                 strokeWidth = 3.8f,
-                cap = StrokeCap.Round,
               )
             } else {
-              // Straight Horizontal + Vertical pathfinding legs
-              drawLine(
-                color = NodeNumberGreen,
-                start = origin,
+              // Straight Horizontal + Vertical interjecting arrows
+              drawInterjectArrow(
+                start = ptA,
                 end = elbowPt,
+                color = NodeNumberGreen,
                 strokeWidth = 3.8f,
-                cap = StrokeCap.Round,
               )
-              drawLine(
-                color = AccentCyan,
+              drawInterjectArrow(
                 start = elbowPt,
-                end = targetPt,
+                end = ptB,
+                color = AccentCyan,
                 strokeWidth = 3.8f,
-                cap = StrokeCap.Round,
               )
               drawCircle(
                 color = ActionConfirmGreen,
@@ -1133,30 +1370,47 @@ fun OverviewDistancePlaneModal(
               )
             }
 
-            // Origin & Target points
-            drawCircle(color = NodeUniversalWhite, radius = 5f, center = origin)
-            drawCircle(color = NodeVectorPurple.copy(alpha = 0.28f), radius = 14f, center = targetPt)
-            drawCircle(color = NodeVectorPurple, radius = 7f, center = targetPt)
+            // Origin & Pos A / Pos B markers
+            drawCircle(color = TextMuted, radius = 3.5f, center = origin)
+            drawCircle(color = ActionConfirmGreen.copy(alpha = 0.28f), radius = 12f, center = ptA)
+            drawCircle(color = ActionConfirmGreen, radius = 6.5f, center = ptA)
 
-            val coordLabel = "(${formatNumberClean(vx)}, ${formatNumberClean(vy)})"
-            val measured =
+            drawCircle(color = NodeVectorPurple.copy(alpha = 0.28f), radius = 14f, center = ptB)
+            drawCircle(color = NodeVectorPurple, radius = 7f, center = ptB)
+
+            val labelA = "A(${formatNumberClean(ax)},${formatNumberClean(ay)})"
+            val measuredA =
               textMeasurer.measure(
-                coordLabel,
+                labelA,
                 TextStyle(
                   fontFamily = JetBrainsMonoFontFamily,
                   fontWeight = FontWeight.Bold,
-                  fontSize = 11.sp,
+                  fontSize = 10.sp,
+                  color = ActionConfirmGreen,
+                ),
+              )
+            val axX = (ptA.x + 8f).coerceIn(10f, (w - measuredA.size.width - 10f).coerceAtLeast(10f))
+            val axY = (ptA.y + 8f).coerceIn(10f, (h - measuredA.size.height - 10f).coerceAtLeast(10f))
+            drawText(measuredA, topLeft = Offset(axX, axY))
+
+            val labelB = "B(${formatNumberClean(bx)},${formatNumberClean(by)})"
+            val measuredB =
+              textMeasurer.measure(
+                labelB,
+                TextStyle(
+                  fontFamily = JetBrainsMonoFontFamily,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 10.sp,
                   color = NodeUniversalWhite,
                 ),
               )
-            val labelX =
-              (targetPt.x + 10f).coerceIn(10f, (w - measured.size.width - 10f).coerceAtLeast(10f))
-            val labelY =
-              (targetPt.y - measured.size.height - 8f).coerceIn(
+            val bxX = (ptB.x + 8f).coerceIn(10f, (w - measuredB.size.width - 10f).coerceAtLeast(10f))
+            val bxY =
+              (ptB.y - measuredB.size.height - 8f).coerceIn(
                 10f,
-                (h - measured.size.height - 10f).coerceAtLeast(10f),
+                (h - measuredB.size.height - 10f).coerceAtLeast(10f),
               )
-            drawText(measured, topLeft = Offset(labelX, labelY))
+            drawText(measuredB, topLeft = Offset(bxX, bxY))
           }
         }
 
@@ -1171,7 +1425,7 @@ fun OverviewDistancePlaneModal(
                 .testTag("overview_empty_plane_badge"),
           ) {
             Text(
-              text = "EMPTY PLANE — No Vector2 position given",
+              text = "EMPTY PLANE — No Pos A / Pos B given",
               style = MaterialTheme.typography.labelMedium,
               fontFamily = JetBrainsMonoFontFamily,
               color = TextMuted,
@@ -1194,18 +1448,18 @@ fun OverviewDistancePlaneModal(
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
           Text(
-            text = if (hasPosition) "Given Position" else "Position",
+            text = "Pos A -> Pos B",
             style = MaterialTheme.typography.labelMedium,
             color = TextSecondary,
           )
           Text(
             text =
               if (hasPosition) {
-                "(${formatNumberClean(vx)}, ${formatNumberClean(vy)})"
+                "(${formatNumberClean(ax)},${formatNumberClean(ay)}) -> (${formatNumberClean(bx)},${formatNumberClean(by)})"
               } else {
                 "None (Empty)"
               },
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall,
             fontFamily = JetBrainsMonoFontFamily,
             color = if (hasPosition) NodeVectorPurple else TextMuted,
             fontWeight = FontWeight.Bold,
@@ -1216,7 +1470,7 @@ fun OverviewDistancePlaneModal(
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
           Text(
-            text = if (isDiagonal) "Diagonal √(X²+Y²)" else "Straight |X|+|Y|",
+            text = if (isDiagonal) "Diagonal √(ΔX²+ΔY²)" else "Straight |ΔX|+|ΔY|",
             style = MaterialTheme.typography.labelMedium,
             color = TextSecondary,
           )
@@ -1231,17 +1485,44 @@ fun OverviewDistancePlaneModal(
         }
         Text(
           text =
-            if (!isWired && hasPosition) {
-              "Source: Configured Fallback (X=${formatNumberClean(comp.config.constA)}, Y=${formatNumberClean(comp.config.constB)})"
-            } else if (isWired) {
-              "Source: Wired Vector2 input"
-            } else {
-              "Wire a Vector2 source or set Fallback X/Y in Config"
-            },
+            "ΔX=${formatNumberClean(dx)}, ΔY=${formatNumberClean(dy)} • A[${if (wiredA) "wired" else "fb"}] B[${if (wiredB) "wired" else "fb"}]",
           style = MaterialTheme.typography.labelSmall,
+          fontFamily = JetBrainsMonoFontFamily,
           color = TextMuted,
         )
       }
     }
   }
+}
+
+private fun DrawScope.drawInterjectArrow(
+  start: Offset,
+  end: Offset,
+  color: Color,
+  strokeWidth: Float = 3.6f,
+) {
+  val d = hypot(end.x - start.x, end.y - start.y)
+  if (d < 2f) return
+  drawLine(
+    color = color,
+    start = start,
+    end = end,
+    strokeWidth = strokeWidth,
+    cap = StrokeCap.Round,
+  )
+  val angle = atan2((end.y - start.y).toDouble(), (end.x - start.x).toDouble())
+  val headLen = (d * 0.25f).coerceIn(8f, 15f)
+  val wingAngle = 0.48
+  val x1 = end.x - headLen * cos(angle - wingAngle).toFloat()
+  val y1 = end.y - headLen * sin(angle - wingAngle).toFloat()
+  val x2 = end.x - headLen * cos(angle + wingAngle).toFloat()
+  val y2 = end.y - headLen * sin(angle + wingAngle).toFloat()
+  val headPath =
+    Path().apply {
+      moveTo(end.x, end.y)
+      lineTo(x1, y1)
+      lineTo(x2, y2)
+      close()
+    }
+  drawPath(path = headPath, color = color)
 }

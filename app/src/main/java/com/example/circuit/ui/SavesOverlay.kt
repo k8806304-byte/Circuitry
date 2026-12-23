@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.circuit.data.CircuitSaveCodec
 import com.example.circuit.data.SaveSlotInfo
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ActionConfirmGreen
@@ -128,7 +129,7 @@ fun SavesOverlay(
               fontWeight = FontWeight.Bold,
             )
             Text(
-              text = "Canvas: $currentComponentCount parts • $currentWireCount wires",
+              text = "$currentComponentCount parts • $currentWireCount wires • v${CircuitSaveCodec.CURRENT_APP_VERSION}",
               style = MaterialTheme.typography.labelSmall,
               color = TextMuted,
             )
@@ -282,7 +283,7 @@ private fun SaveSlotCard(
           onClick = onDownload,
           modifier =
             Modifier
-              .size(44.dp)
+              .size(48.dp)
               .clip(RoundedCornerShape(10.dp))
               .background(SurfaceElevated)
               .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
@@ -300,7 +301,7 @@ private fun SaveSlotCard(
           onClick = onDelete,
           modifier =
             Modifier
-              .size(44.dp)
+              .size(48.dp)
               .clip(RoundedCornerShape(10.dp))
               .background(SurfaceElevated)
               .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
@@ -330,7 +331,7 @@ private fun SaveActionButton(
   Row(
     modifier =
       modifier
-        .heightIn(min = 44.dp)
+        .heightIn(min = 48.dp)
         .clip(RoundedCornerShape(10.dp))
         .background(accent.copy(alpha = 0.14f))
         .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))

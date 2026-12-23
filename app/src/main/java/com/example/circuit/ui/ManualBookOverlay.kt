@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +61,7 @@ import com.example.circuit.data.ManualRepository
 import com.example.circuit.model.ComponentCategory
 import com.example.circuit.model.ComponentType
 import com.example.circuit.model.NodeDirection
+import com.example.circuit.model.SignalType
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.AccentMemoryTeal
 import com.example.ui.theme.AmoledBlack
@@ -69,9 +71,10 @@ import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeHexOrange
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeRgbCyan
-import com.example.ui.theme.NodeStringViolet
+import com.example.ui.theme.NodeStringAmber
 import com.example.ui.theme.NodeUniversalWhite
 import com.example.ui.theme.NodeVectorPurple
+import com.example.ui.theme.RainbowColors
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.SurfacePanel
@@ -333,14 +336,36 @@ fun ManualBookOverlay(
             ) {
               type.ports.forEach { port ->
                 val isInput = port.direction == NodeDirection.INPUT
-                Box(
-                  modifier =
-                    Modifier
-                      .size(7.dp)
-                      .clip(CircleShape)
-                      .background(if (isInput) port.signalType.color else AmoledBlack)
-                      .border(1.2.dp, port.signalType.color, CircleShape),
-                )
+                val isRainbow = port.signalType == SignalType.RGB
+                val isDualRgbHex = port.extraAcceptedTypes.contains(SignalType.RGB)
+                val dotMod =
+                  when {
+                    isRainbow -> {
+                      val rainbowBrush = Brush.linearGradient(RainbowColors)
+                      Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(
+                          if (isInput) rainbowBrush else Brush.linearGradient(listOf(AmoledBlack, AmoledBlack)),
+                        )
+                        .border(1.3.dp, rainbowBrush, CircleShape)
+                    }
+                    isDualRgbHex -> {
+                      Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (isInput) NodeHexOrange else AmoledBlack)
+                        .border(1.4.dp, Brush.linearGradient(RainbowColors), CircleShape)
+                    }
+                    else -> {
+                      Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (isInput) port.signalType.color else AmoledBlack)
+                        .border(1.2.dp, port.signalType.color, CircleShape)
+                    }
+                  }
+                Box(modifier = dotMod)
               }
               Spacer(Modifier.weight(1f))
               Text(
@@ -429,6 +454,37 @@ private fun ManualDetailView(entry: ManualEntry) {
       ) {
         entry.type.ports.forEach { port ->
           val isInput = port.direction == NodeDirection.INPUT
+          val isRainbow = port.signalType == SignalType.RGB
+          val isDualRgbHex = port.extraAcceptedTypes.contains(SignalType.RGB)
+          val dotMod =
+            when {
+              isRainbow -> {
+                val rainbowBrush = Brush.linearGradient(RainbowColors)
+                Modifier
+                  .size(8.dp)
+                  .clip(CircleShape)
+                  .background(
+                    if (isInput) rainbowBrush else Brush.linearGradient(listOf(AmoledBlack, AmoledBlack)),
+                  )
+                  .border(1.5.dp, rainbowBrush, CircleShape)
+              }
+              isDualRgbHex -> {
+                Modifier
+                  .size(8.dp)
+                  .clip(CircleShape)
+                  .background(if (isInput) NodeHexOrange else AmoledBlack)
+                  .border(1.6.dp, Brush.linearGradient(RainbowColors), CircleShape)
+              }
+              else -> {
+                Modifier
+                  .size(8.dp)
+                  .clip(CircleShape)
+                  .background(if (isInput) port.signalType.color else AmoledBlack)
+                  .border(1.5.dp, port.signalType.color, CircleShape)
+              }
+            }
+          val typeDesc =
+            if (isDualRgbHex) "Rgb/Hx" else port.signalType.displayName
           Row(
             modifier =
               Modifier
@@ -438,16 +494,9 @@ private fun ManualDetailView(entry: ManualEntry) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Box(
-              modifier =
-                Modifier
-                  .size(8.dp)
-                  .clip(CircleShape)
-                  .background(if (isInput) port.signalType.color else AmoledBlack)
-                  .border(1.5.dp, port.signalType.color, CircleShape),
-            )
+            Box(modifier = dotMod)
             Text(
-              text = "${port.label}: ${if (isInput) "In" else "Out"} (${port.signalType.displayName})",
+              text = "${port.label}: ${if (isInput) "In" else "Out"} ($typeDesc)",
               style = MaterialTheme.typography.labelSmall,
               color = TextSecondary,
             )
@@ -567,15 +616,16 @@ private fun ShortenedIoGlossaryView() {
     ManualRepository.shortenedIoGlossary.forEach { item ->
       val badgeColor =
         when (item.symbol) {
-          "Str", "Srcstr" -> NodeStringViolet
+          "Str", "Srcstr" -> NodeStringAmber
           "Num", "Ind" -> NodeNumberGreen
           "Bool" -> NodeBoolOrange
           "Uni" -> NodeUniversalWhite
           "Vec2" -> NodeVectorPurple
-          "RGB" -> NodeRgbCyan
-          "Hex" -> NodeHexOrange
+          "Rgb", "RGB" -> NodeRgbCyan
+          "Hx", "Hex" -> NodeHexOrange
           else -> AccentCyan
         }
+      val isRainbowBadge = item.symbol == "Rgb" || item.symbol == "RGB"
       Column(
         modifier =
           Modifier
@@ -595,12 +645,18 @@ private fun ShortenedIoGlossaryView() {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
+            val badgeBorderMod =
+              if (isRainbowBadge) {
+                Modifier.border(1.2.dp, Brush.linearGradient(RainbowColors), RoundedCornerShape(6.dp))
+              } else {
+                Modifier.border(1.dp, badgeColor.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+              }
             Box(
               modifier =
                 Modifier
                   .clip(RoundedCornerShape(6.dp))
                   .background(badgeColor.copy(alpha = 0.16f))
-                  .border(1.dp, badgeColor.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                  .then(badgeBorderMod)
                   .padding(horizontal = 8.dp, vertical = 3.dp),
             ) {
               Text(
@@ -682,7 +738,7 @@ private fun categoryAccent(category: ComponentCategory): Color =
     ComponentCategory.MATH -> NodeNumberGreen
     ComponentCategory.GATES -> NodeBoolOrange
     ComponentCategory.CONTROL -> AccentCyan
-    ComponentCategory.STRING -> NodeStringViolet
+    ComponentCategory.STRING -> NodeStringAmber
     ComponentCategory.MEMORY -> AccentMemoryTeal
     ComponentCategory.COLOR -> NodeHexOrange
     ComponentCategory.VECTOR2 -> NodeVectorPurple

@@ -83,7 +83,7 @@ import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeHexOrange
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeRgbCyan
-import com.example.ui.theme.NodeStringViolet
+import com.example.ui.theme.NodeStringAmber
 import com.example.ui.theme.NodeVectorPurple
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
@@ -104,22 +104,24 @@ fun DebuggerPropertiesToolTab(
   onUpdateCounterDefault: (String, Double) -> Unit,
   onResetCounter: (String) -> Unit,
   onResetMemory: (String) -> Unit,
-  onUpdateMemoryDefaultConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
+  onUpdateMemoryDefaultConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?, Triple<Int, Int, Int>?) -> Unit,
   onUpdateMemory8Address: (String, Int) -> Unit,
   onClearMemory8Slot: (String, Int) -> Unit,
   onResetAllMemory8Slots: (String) -> Unit,
-  onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
+  onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?, Triple<Int, Int, Int>?) -> Unit,
   onUpdateRgbSourceHex: (String, String) -> Unit,
   onUpdateHexEncoderRgb: (String, Int, Int, Int) -> Unit,
   onUpdateLampDefaultHex: (String, String) -> Unit,
   onUpdateButtonToggleable: (String, Boolean) -> Unit,
   onUpdateScreenCustomText: (String, String) -> Unit,
-  onUpdate8x8Config: (String, Long?, Boolean?, Int?) -> Unit,
+  onUpdate8x8Config: (String, Long?, Boolean?, Int?, Boolean?) -> Unit,
   onClear8x8Pixels: (String) -> Unit,
   onUpdateRoundDecimals: (String, Int) -> Unit,
   onUpdateConstA: (String, Double) -> Unit,
   onUpdateConstB: (String, Double) -> Unit,
   onUpdateConstIn: (String, Double) -> Unit,
+  onUpdateConstVecBX: (String, Double) -> Unit,
+  onUpdateConstVecBY: (String, Double) -> Unit,
   onUpdateConstStrA: (String, String) -> Unit,
   onUpdateConstStrB: (String, String) -> Unit,
   onUpdateConstStrIn: (String, String) -> Unit,
@@ -193,26 +195,28 @@ fun DebuggerPropertiesToolTab(
             onUpdateCounterDefault = { onUpdateCounterDefault(comp.id, it) },
             onResetCounter = { onResetCounter(comp.id) },
             onResetMemory = { onResetMemory(comp.id) },
-            onUpdateMemoryDefaultConfig = { m, n, s, b, vx, vy, hx ->
-              onUpdateMemoryDefaultConfig(comp.id, m, n, s, b, vx, vy, hx)
+            onUpdateMemoryDefaultConfig = { m, n, s, b, vx, vy, hx, rgb ->
+              onUpdateMemoryDefaultConfig(comp.id, m, n, s, b, vx, vy, hx, rgb)
             },
             onUpdateMemory8Address = { onUpdateMemory8Address(comp.id, it) },
             onClearMemory8Slot = { onClearMemory8Slot(comp.id, it) },
             onResetAllMemory8Slots = { onResetAllMemory8Slots(comp.id) },
-            onUpdateConstantConfig = { m, n, s, b, vx, vy, hx ->
-              onUpdateConstantConfig(comp.id, m, n, s, b, vx, vy, hx)
+            onUpdateConstantConfig = { m, n, s, b, vx, vy, hx, rgb ->
+              onUpdateConstantConfig(comp.id, m, n, s, b, vx, vy, hx, rgb)
             },
             onUpdateRgbSourceHex = { onUpdateRgbSourceHex(comp.id, it) },
             onUpdateHexEncoderRgb = { r, g, b -> onUpdateHexEncoderRgb(comp.id, r, g, b) },
             onUpdateLampDefaultHex = { onUpdateLampDefaultHex(comp.id, it) },
             onUpdateButtonToggleable = { onUpdateButtonToggleable(comp.id, it) },
             onUpdateScreenCustomText = { onUpdateScreenCustomText(comp.id, it) },
-            onUpdate8x8Config = { c, t, r -> onUpdate8x8Config(comp.id, c, t, r) },
+            onUpdate8x8Config = { c, t, r, v -> onUpdate8x8Config(comp.id, c, t, r, v) },
             onClear8x8Pixels = { onClear8x8Pixels(comp.id) },
             onUpdateRoundDecimals = { onUpdateRoundDecimals(comp.id, it) },
             onUpdateConstA = { onUpdateConstA(comp.id, it) },
             onUpdateConstB = { onUpdateConstB(comp.id, it) },
             onUpdateConstIn = { onUpdateConstIn(comp.id, it) },
+            onUpdateConstVecBX = { onUpdateConstVecBX(comp.id, it) },
+            onUpdateConstVecBY = { onUpdateConstVecBY(comp.id, it) },
             onUpdateConstStrA = { onUpdateConstStrA(comp.id, it) },
             onUpdateConstStrB = { onUpdateConstStrB(comp.id, it) },
             onUpdateConstStrIn = { onUpdateConstStrIn(comp.id, it) },
@@ -239,34 +243,37 @@ private fun LiveComponentPropertyCard(
   onUpdateCounterDefault: (Double) -> Unit,
   onResetCounter: () -> Unit,
   onResetMemory: () -> Unit,
-  onUpdateMemoryDefaultConfig: (ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
+  onUpdateMemoryDefaultConfig: (ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?, Triple<Int, Int, Int>?) -> Unit,
   onUpdateMemory8Address: (Int) -> Unit,
   onClearMemory8Slot: (Int) -> Unit,
   onResetAllMemory8Slots: () -> Unit,
-  onUpdateConstantConfig: (ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
+  onUpdateConstantConfig: (ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?, Triple<Int, Int, Int>?) -> Unit,
   onUpdateRgbSourceHex: (String) -> Unit,
   onUpdateHexEncoderRgb: (Int, Int, Int) -> Unit,
   onUpdateLampDefaultHex: (String) -> Unit,
   onUpdateButtonToggleable: (Boolean) -> Unit,
   onUpdateScreenCustomText: (String) -> Unit,
-  onUpdate8x8Config: (Long?, Boolean?, Int?) -> Unit,
+  onUpdate8x8Config: (Long?, Boolean?, Int?, Boolean?) -> Unit,
   onClear8x8Pixels: () -> Unit,
   onUpdateRoundDecimals: (Int) -> Unit,
   onUpdateConstA: (Double) -> Unit,
   onUpdateConstB: (Double) -> Unit,
   onUpdateConstIn: (Double) -> Unit,
+  onUpdateConstVecBX: (Double) -> Unit,
+  onUpdateConstVecBY: (Double) -> Unit,
   onUpdateConstStrA: (String) -> Unit,
   onUpdateConstStrB: (String) -> Unit,
   onUpdateConstStrIn: (String) -> Unit,
   onUpdateTouchscreenCoords: (Double, Double) -> Unit,
 ) {
+  val effective = comp.effectivePorts()
   val isPortWired = remember(comp.id, wires) {
     wires.filter { it.toComponentId == comp.id }.map { it.toPortId }.toSet()
   }
   val primaryOut =
-    comp.type.ports.firstOrNull { it.direction == NodeDirection.OUTPUT }?.let { p ->
+    effective.firstOrNull { it.direction == NodeDirection.OUTPUT }?.let { p ->
       "${p.label}=${(comp.runtime.outputs[p.id] ?: SignalValue.Unconnected).formatShort()}"
-    } ?: "IN=${(comp.runtime.inputs["in"] ?: SignalValue.Unconnected).formatShort()}"
+    } ?: "IN=${(comp.runtime.inputs[if (comp.type == ComponentType.SCREEN_8X8 && comp.config.screen8x8UseVector2Input) "vec" else "in"] ?: SignalValue.Unconnected).formatShort()}"
 
   Column(
     modifier =
@@ -321,14 +328,14 @@ private fun LiveComponentPropertyCard(
         ) {
           Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val ins =
-              comp.type.ports
+              effective
                 .filter { it.direction == NodeDirection.INPUT }
                 .joinToString(", ") { p ->
                   "${p.label}=${(comp.runtime.inputs[p.id] ?: SignalValue.Unconnected).formatShort()}"
                 }
                 .ifBlank { "(none)" }
             val outs =
-              comp.type.ports
+              effective
                 .filter { it.direction == NodeDirection.OUTPUT }
                 .joinToString(", ") { p ->
                   "${p.label}=${(comp.runtime.outputs[p.id] ?: SignalValue.Unconnected).formatShort()}"
@@ -431,20 +438,32 @@ private fun LiveComponentPropertyCard(
                   label = "${res}x",
                   selected = comp.config.screen8x8Resolution == res,
                   accent = AccentCyan,
-                  onClick = { onUpdate8x8Config(null, null, res) },
+                  onClick = { onUpdate8x8Config(null, null, res, null) },
                 )
               }
             }
             Row(
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Text("Keep Pixel Trail", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
               Switch(
                 checked = comp.config.screen8x8KeepTrail,
-                onCheckedChange = { onUpdate8x8Config(null, it, null) },
+                onCheckedChange = { onUpdate8x8Config(null, it, null, null) },
                 colors = SwitchDefaults.colors(checkedThumbColor = AmoledBlack, checkedTrackColor = AccentCyan),
+              )
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text("Vector2 Input (Vec)", style = MaterialTheme.typography.labelMedium, color = NodeVectorPurple)
+              Switch(
+                checked = comp.config.screen8x8UseVector2Input,
+                onCheckedChange = { onUpdate8x8Config(null, null, null, it) },
+                colors = SwitchDefaults.colors(checkedThumbColor = AmoledBlack, checkedTrackColor = NodeVectorPurple),
               )
             }
           }
@@ -469,7 +488,7 @@ private fun LiveComponentPropertyCard(
           ComponentType.ROUND -> {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
               Text("Decimals:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-              (0..4).forEach { d ->
+              (0..3).forEach { d ->
                 SmallChoiceChip(
                   label = "$d",
                   selected = comp.config.roundDecimals == d,
@@ -479,7 +498,7 @@ private fun LiveComponentPropertyCard(
               }
             }
             DbgNumberField(
-              label = if (isPortWired.contains("in")) "In (Wired)" else "Const In",
+              label = if (isPortWired.contains("in")) "In (WIRED)" else "Const In",
               value = comp.config.constIn,
               enabled = !isPortWired.contains("in"),
               onApply = onUpdateConstIn,
@@ -569,43 +588,55 @@ private fun LiveComponentPropertyCard(
                   label = mode.displayName,
                   selected = comp.config.constantMode == mode,
                   accent = AccentCyan,
-                  onClick = { onUpdateConstantConfig(mode, null, null, null, null, null, null) },
+                  onClick = { onUpdateConstantConfig(mode, null, null, null, null, null, null, null) },
                 )
               }
             }
             when (comp.config.constantMode) {
               ConstantMode.NUMBER ->
                 DbgNumberField("Number Output", comp.config.constantNumber, {
-                  onUpdateConstantConfig(null, it, null, null, null, null, null)
+                  onUpdateConstantConfig(null, it, null, null, null, null, null, null)
                 })
               ConstantMode.STRING ->
                 DbgTextField("String Output", comp.config.constantString, {
-                  onUpdateConstantConfig(null, null, it, null, null, null, null)
+                  onUpdateConstantConfig(null, null, it, null, null, null, null, null)
                 })
               ConstantMode.BOOL ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                   SmallChoiceChip("TRUE", comp.config.constantBool, NodeBoolOrange) {
-                    onUpdateConstantConfig(null, null, null, true, null, null, null)
+                    onUpdateConstantConfig(null, null, null, true, null, null, null, null)
                   }
                   SmallChoiceChip("FALSE", !comp.config.constantBool, NodeBoolOrange) {
-                    onUpdateConstantConfig(null, null, null, false, null, null, null)
+                    onUpdateConstantConfig(null, null, null, false, null, null, null, null)
                   }
                 }
               ConstantMode.VECTOR2 ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                   DbgNumberField("Vec X", comp.config.constantVecX, {
-                    onUpdateConstantConfig(null, null, null, null, it, null, null)
+                    onUpdateConstantConfig(null, null, null, null, it, null, null, null)
                   }, modifier = Modifier.weight(1f))
                   DbgNumberField("Vec Y", comp.config.constantVecY, {
-                    onUpdateConstantConfig(null, null, null, null, null, it, null)
+                    onUpdateConstantConfig(null, null, null, null, null, it, null, null)
                   }, modifier = Modifier.weight(1f))
                 }
               ConstantMode.HEX_COLOR ->
                 DbgTextField("Hex Output", comp.config.constantHexColor, { raw ->
                   if (raw.trim().removePrefix("#").length in listOf(3, 6)) {
-                    onUpdateConstantConfig(null, null, null, null, null, null, normalizeHexColor(raw, comp.config.constantHexColor))
+                    onUpdateConstantConfig(null, null, null, null, null, null, normalizeHexColor(raw, comp.config.constantHexColor), null)
                   }
                 })
+              ConstantMode.RGB ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  DbgNumberField("R", comp.config.constantRgbR.toDouble(), { r ->
+                    onUpdateConstantConfig(null, null, null, null, null, null, null, Triple(r.toInt().coerceIn(0, 255), comp.config.constantRgbG, comp.config.constantRgbB))
+                  }, modifier = Modifier.weight(1f))
+                  DbgNumberField("G", comp.config.constantRgbG.toDouble(), { g ->
+                    onUpdateConstantConfig(null, null, null, null, null, null, null, Triple(comp.config.constantRgbR, g.toInt().coerceIn(0, 255), comp.config.constantRgbB))
+                  }, modifier = Modifier.weight(1f))
+                  DbgNumberField("B", comp.config.constantRgbB.toDouble(), { b ->
+                    onUpdateConstantConfig(null, null, null, null, null, null, null, Triple(comp.config.constantRgbR, comp.config.constantRgbG, b.toInt().coerceIn(0, 255)))
+                  }, modifier = Modifier.weight(1f))
+                }
               ConstantMode.UNDEFINED -> Unit
             }
           }
@@ -620,43 +651,55 @@ private fun LiveComponentPropertyCard(
                   label = "Def:${mode.displayName}",
                   selected = comp.config.memoryDefaultMode == mode,
                   accent = AccentCyan,
-                  onClick = { onUpdateMemoryDefaultConfig(mode, null, null, null, null, null, null) },
+                  onClick = { onUpdateMemoryDefaultConfig(mode, null, null, null, null, null, null, null) },
                 )
               }
             }
             when (comp.config.memoryDefaultMode) {
               ConstantMode.NUMBER ->
                 DbgNumberField("Default Number", comp.config.memoryDefaultNumber, {
-                  onUpdateMemoryDefaultConfig(null, it, null, null, null, null, null)
+                  onUpdateMemoryDefaultConfig(null, it, null, null, null, null, null, null)
                 })
               ConstantMode.STRING ->
                 DbgTextField("Default String", comp.config.memoryDefaultString, {
-                  onUpdateMemoryDefaultConfig(null, null, it, null, null, null, null)
+                  onUpdateMemoryDefaultConfig(null, null, it, null, null, null, null, null)
                 })
               ConstantMode.BOOL ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                   SmallChoiceChip("TRUE", comp.config.memoryDefaultBool, NodeBoolOrange) {
-                    onUpdateMemoryDefaultConfig(null, null, null, true, null, null, null)
+                    onUpdateMemoryDefaultConfig(null, null, null, true, null, null, null, null)
                   }
                   SmallChoiceChip("FALSE", !comp.config.memoryDefaultBool, NodeBoolOrange) {
-                    onUpdateMemoryDefaultConfig(null, null, null, false, null, null, null)
+                    onUpdateMemoryDefaultConfig(null, null, null, false, null, null, null, null)
                   }
                 }
               ConstantMode.VECTOR2 ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                   DbgNumberField("Default X", comp.config.memoryDefaultVecX, {
-                    onUpdateMemoryDefaultConfig(null, null, null, null, it, null, null)
+                    onUpdateMemoryDefaultConfig(null, null, null, null, it, null, null, null)
                   }, modifier = Modifier.weight(1f))
                   DbgNumberField("Default Y", comp.config.memoryDefaultVecY, {
-                    onUpdateMemoryDefaultConfig(null, null, null, null, null, it, null)
+                    onUpdateMemoryDefaultConfig(null, null, null, null, null, it, null, null)
                   }, modifier = Modifier.weight(1f))
                 }
               ConstantMode.HEX_COLOR ->
                 DbgTextField("Default Hex", comp.config.memoryDefaultHexColor, { raw ->
                   if (raw.trim().removePrefix("#").length in listOf(3, 6)) {
-                    onUpdateMemoryDefaultConfig(null, null, null, null, null, null, normalizeHexColor(raw, comp.config.memoryDefaultHexColor))
+                    onUpdateMemoryDefaultConfig(null, null, null, null, null, null, normalizeHexColor(raw, comp.config.memoryDefaultHexColor), null)
                   }
                 })
+              ConstantMode.RGB ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  DbgNumberField("Def R", comp.config.memoryDefaultRgbR.toDouble(), { r ->
+                    onUpdateMemoryDefaultConfig(null, null, null, null, null, null, null, Triple(r.toInt().coerceIn(0, 255), comp.config.memoryDefaultRgbG, comp.config.memoryDefaultRgbB))
+                  }, modifier = Modifier.weight(1f))
+                  DbgNumberField("Def G", comp.config.memoryDefaultRgbG.toDouble(), { g ->
+                    onUpdateMemoryDefaultConfig(null, null, null, null, null, null, null, Triple(comp.config.memoryDefaultRgbR, g.toInt().coerceIn(0, 255), comp.config.memoryDefaultRgbB))
+                  }, modifier = Modifier.weight(1f))
+                  DbgNumberField("Def B", comp.config.memoryDefaultRgbB.toDouble(), { b ->
+                    onUpdateMemoryDefaultConfig(null, null, null, null, null, null, null, Triple(comp.config.memoryDefaultRgbR, comp.config.memoryDefaultRgbG, b.toInt().coerceIn(0, 255)))
+                  }, modifier = Modifier.weight(1f))
+                }
               ConstantMode.UNDEFINED -> Unit
             }
           }
@@ -860,9 +903,62 @@ private fun LiveComponentPropertyCard(
             )
           }
 
-          ComponentType.VECTOR2_SPLIT,
+          ComponentType.VECTOR2_COMBINER -> {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              DbgNumberField(
+                label = if (isPortWired.contains("x")) "X (Wired)" else "Const X",
+                value = comp.config.constA,
+                enabled = !isPortWired.contains("x"),
+                onApply = onUpdateConstA,
+                modifier = Modifier.weight(1f),
+              )
+              DbgNumberField(
+                label = if (isPortWired.contains("y")) "Y (Wired)" else "Const Y",
+                value = comp.config.constB,
+                enabled = !isPortWired.contains("y"),
+                onApply = onUpdateConstB,
+                modifier = Modifier.weight(1f),
+              )
+            }
+          }
+
           ComponentType.VECTOR2_DIST_DIAGONAL,
-          ComponentType.VECTOR2_DIST_STRAIGHT,
+          ComponentType.VECTOR2_DIST_STRAIGHT -> {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              DbgNumberField(
+                label = if (isPortWired.contains("a")) "Pos A X (Wired)" else "Pos A X",
+                value = comp.config.constA,
+                enabled = !isPortWired.contains("a"),
+                onApply = onUpdateConstA,
+                modifier = Modifier.weight(1f),
+              )
+              DbgNumberField(
+                label = if (isPortWired.contains("a")) "Pos A Y (Wired)" else "Pos A Y",
+                value = comp.config.constB,
+                enabled = !isPortWired.contains("a"),
+                onApply = onUpdateConstB,
+                modifier = Modifier.weight(1f),
+              )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              DbgNumberField(
+                label = if (isPortWired.contains("b")) "Pos B X (Wired)" else "Pos B X",
+                value = comp.config.constVecBX,
+                enabled = !isPortWired.contains("b"),
+                onApply = onUpdateConstVecBX,
+                modifier = Modifier.weight(1f),
+              )
+              DbgNumberField(
+                label = if (isPortWired.contains("b")) "Pos B Y (Wired)" else "Pos B Y",
+                value = comp.config.constVecBY,
+                enabled = !isPortWired.contains("b"),
+                onApply = onUpdateConstVecBY,
+                modifier = Modifier.weight(1f),
+              )
+            }
+          }
+
+          ComponentType.VECTOR2_SPLIT,
           ComponentType.VECTOR2_NORMALIZE,
           ComponentType.VECTOR2_MAGNITUDE -> {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -920,13 +1016,13 @@ fun DebuggerWiringToolTab(
   val outputPorts =
     remember(components) {
       components.flatMap { c ->
-        c.type.ports.filter { it.direction == NodeDirection.OUTPUT }.map { p -> c to p }
+        c.effectivePorts().filter { it.direction == NodeDirection.OUTPUT }.map { p -> c to p }
       }
     }
   val inputPorts =
     remember(components) {
       components.flatMap { c ->
-        c.type.ports.filter { it.direction == NodeDirection.INPUT }.map { p -> c to p }
+        c.effectivePorts().filter { it.direction == NodeDirection.INPUT }.map { p -> c to p }
       }
     }
 
@@ -1088,8 +1184,8 @@ fun DebuggerWiringToolTab(
           items(wires, key = { it.id }) { wire ->
             val fromComp = components.find { it.id == wire.fromComponentId }
             val toComp = components.find { it.id == wire.toComponentId }
-            val fromPort = fromComp?.type?.ports?.find { it.id == wire.fromPortId }
-            val toPort = toComp?.type?.ports?.find { it.id == wire.toPortId }
+            val fromPort = fromComp?.effectivePorts()?.find { it.id == wire.fromPortId }
+            val toPort = toComp?.effectivePorts()?.find { it.id == wire.toPortId }
             val signal = fromComp?.runtime?.outputs?.get(wire.fromPortId) ?: SignalValue.Unconnected
             val portColor = fromPort?.signalType?.color ?: AccentCyan
 
@@ -1278,7 +1374,7 @@ private fun DbgTextField(
     label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
     colors =
       OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = NodeStringViolet,
+        focusedBorderColor = NodeStringAmber,
         unfocusedBorderColor = BorderSubtle,
         focusedTextColor = TextPrimary,
         unfocusedTextColor = TextPrimary,

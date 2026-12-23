@@ -78,6 +78,7 @@ import com.example.circuit.engine.BugTestEntry
 import com.example.circuit.engine.BugTestProgress
 import com.example.circuit.engine.BugTestReport
 import com.example.circuit.engine.BugTestTickTrace
+import com.example.circuit.engine.CircuitBugTesterBot
 import com.example.circuit.engine.DebuggerCategory
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentType
@@ -136,22 +137,24 @@ fun BugTesterOverlay(
   onUpdateCounterDefault: (String, Double) -> Unit,
   onResetCounter: (String) -> Unit,
   onResetMemory: (String) -> Unit,
-  onUpdateMemoryDefaultConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
+  onUpdateMemoryDefaultConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?, Triple<Int, Int, Int>?) -> Unit,
   onUpdateMemory8Address: (String, Int) -> Unit,
   onClearMemory8Slot: (String, Int) -> Unit,
   onResetAllMemory8Slots: (String) -> Unit,
-  onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
+  onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?, Triple<Int, Int, Int>?) -> Unit,
   onUpdateRgbSourceHex: (String, String) -> Unit,
   onUpdateHexEncoderRgb: (String, Int, Int, Int) -> Unit,
   onUpdateLampDefaultHex: (String, String) -> Unit,
   onUpdateButtonToggleable: (String, Boolean) -> Unit,
   onUpdateScreenCustomText: (String, String) -> Unit,
-  onUpdate8x8Config: (String, Long?, Boolean?, Int?) -> Unit,
+  onUpdate8x8Config: (String, Long?, Boolean?, Int?, Boolean?) -> Unit,
   onClear8x8Pixels: (String) -> Unit,
   onUpdateRoundDecimals: (String, Int) -> Unit,
   onUpdateConstA: (String, Double) -> Unit,
   onUpdateConstB: (String, Double) -> Unit,
   onUpdateConstIn: (String, Double) -> Unit,
+  onUpdateConstVecBX: (String, Double) -> Unit,
+  onUpdateConstVecBY: (String, Double) -> Unit,
   onUpdateConstStrA: (String, String) -> Unit,
   onUpdateConstStrB: (String, String) -> Unit,
   onUpdateConstStrIn: (String, String) -> Unit,
@@ -215,6 +218,8 @@ fun BugTesterOverlay(
         onUpdateConstA = onUpdateConstA,
         onUpdateConstB = onUpdateConstB,
         onUpdateConstIn = onUpdateConstIn,
+        onUpdateConstVecBX = onUpdateConstVecBX,
+        onUpdateConstVecBY = onUpdateConstVecBY,
         onUpdateConstStrA = onUpdateConstStrA,
         onUpdateConstStrB = onUpdateConstStrB,
         onUpdateConstStrIn = onUpdateConstStrIn,
@@ -240,13 +245,13 @@ fun BugTesterOverlay(
           modifier = Modifier.size(40.dp),
         )
         Text(
-          text = "Circuitry V1.8 Debugger",
+          text = "Circuitry V1.9 Debugger",
           style = MaterialTheme.typography.titleMedium,
           color = TextPrimary,
           fontWeight = FontWeight.Bold,
         )
         Text(
-          text = "Audits backend & every part with 10 base + ${ComponentType.entries.size}x4 cross-component Proper & Improper checks (${ComponentType.entries.size * (10 + ComponentType.entries.size * 4)} combos total) in foreground or background.",
+          text = "Audits backend & every part with ${CircuitBugTesterBot.COMBOS_PER_COMPONENT} random wiring + ${CircuitBugTesterBot.CONFIG_COMBOS_PER_COMPONENT} config + ${ComponentType.entries.size}x4 cross-component Proper & Improper checks (${CircuitBugTesterBot.totalConnectionCombinations()} checks total) in foreground or background.",
           style = MaterialTheme.typography.bodyMedium,
           color = TextSecondary,
         )
@@ -393,7 +398,7 @@ private fun BugTesterLoadingScreen(
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
         Text(
-          text = "${progress?.completedTests ?: 0}/${progress?.totalTests ?: 0} suites • ${progress?.combosTestedSoFar ?: 0}/${progress?.totalConnectionCombos ?: (ComponentType.entries.size * (10 + ComponentType.entries.size * 4))} combos",
+          text = "${progress?.completedTests ?: 0}/${progress?.totalTests ?: 0} suites • ${progress?.combosTestedSoFar ?: 0}/${progress?.totalConnectionCombos ?: CircuitBugTesterBot.totalConnectionCombinations()} combos",
           style = MaterialTheme.typography.labelSmall,
           fontFamily = JetBrainsMonoFontFamily,
           color = TextMuted,
@@ -474,22 +479,24 @@ private fun DebuggerReportScreen(
   onUpdateCounterDefault: (String, Double) -> Unit,
   onResetCounter: (String) -> Unit,
   onResetMemory: (String) -> Unit,
-  onUpdateMemoryDefaultConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
+  onUpdateMemoryDefaultConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?, Triple<Int, Int, Int>?) -> Unit,
   onUpdateMemory8Address: (String, Int) -> Unit,
   onClearMemory8Slot: (String, Int) -> Unit,
   onResetAllMemory8Slots: (String) -> Unit,
-  onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?) -> Unit,
+  onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?, Triple<Int, Int, Int>?) -> Unit,
   onUpdateRgbSourceHex: (String, String) -> Unit,
   onUpdateHexEncoderRgb: (String, Int, Int, Int) -> Unit,
   onUpdateLampDefaultHex: (String, String) -> Unit,
   onUpdateButtonToggleable: (String, Boolean) -> Unit,
   onUpdateScreenCustomText: (String, String) -> Unit,
-  onUpdate8x8Config: (String, Long?, Boolean?, Int?) -> Unit,
+  onUpdate8x8Config: (String, Long?, Boolean?, Int?, Boolean?) -> Unit,
   onClear8x8Pixels: (String) -> Unit,
   onUpdateRoundDecimals: (String, Int) -> Unit,
   onUpdateConstA: (String, Double) -> Unit,
   onUpdateConstB: (String, Double) -> Unit,
   onUpdateConstIn: (String, Double) -> Unit,
+  onUpdateConstVecBX: (String, Double) -> Unit,
+  onUpdateConstVecBY: (String, Double) -> Unit,
   onUpdateConstStrA: (String, String) -> Unit,
   onUpdateConstStrB: (String, String) -> Unit,
   onUpdateConstStrIn: (String, String) -> Unit,
@@ -570,7 +577,7 @@ private fun DebuggerReportScreen(
             fontWeight = FontWeight.Bold,
           )
           Text(
-            text = "${report.entries.size} suites • ${ComponentType.entries.size * (10 + ComponentType.entries.size * 4)} combos • ${report.totalTicksSimulated} ticks • ${report.durationMs}ms",
+            text = "${report.entries.size} suites • ${CircuitBugTesterBot.totalConnectionCombinations()} checks • ${report.totalTicksSimulated} ticks • ${report.durationMs}ms",
             style = MaterialTheme.typography.labelSmall,
             fontFamily = JetBrainsMonoFontFamily,
             color = TextMuted,
@@ -902,6 +909,8 @@ private fun DebuggerReportScreen(
           onUpdateConstA = onUpdateConstA,
           onUpdateConstB = onUpdateConstB,
           onUpdateConstIn = onUpdateConstIn,
+          onUpdateConstVecBX = onUpdateConstVecBX,
+          onUpdateConstVecBY = onUpdateConstVecBY,
           onUpdateConstStrA = onUpdateConstStrA,
           onUpdateConstStrB = onUpdateConstStrB,
           onUpdateConstStrIn = onUpdateConstStrIn,

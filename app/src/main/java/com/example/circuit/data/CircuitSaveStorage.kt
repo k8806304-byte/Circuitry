@@ -23,7 +23,7 @@ data class SaveSlotInfo(
 )
 
 data class SavedCircuitSnapshot(
-  val appVersion: String = "1.8",
+  val appVersion: String = "1.9",
   val savedAtMs: Long = 0L,
   val cameraOffsetX: Float = 0f,
   val cameraOffsetY: Float = 0f,
@@ -34,7 +34,7 @@ data class SavedCircuitSnapshot(
 
 object CircuitSaveCodec {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "1.8"
+  const val CURRENT_APP_VERSION = "1.9"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)
@@ -123,7 +123,7 @@ object CircuitSaveCodec {
           )
         }
 
-      val validIds = components.map { it.id }.toSet()
+      val compTypesById = components.associate { it.id to it.type }
       val rawWires = root["wires"] as? List<*> ?: emptyList<Any>()
       val wires =
         rawWires.mapNotNull { item ->
@@ -132,8 +132,18 @@ object CircuitSaveCodec {
           val fromComp = map["fromComponentId"] as? String ?: return@mapNotNull null
           val fromPort = map["fromPortId"] as? String ?: return@mapNotNull null
           val toComp = map["toComponentId"] as? String ?: return@mapNotNull null
-          val toPort = map["toPortId"] as? String ?: return@mapNotNull null
-          if (!validIds.contains(fromComp) || !validIds.contains(toComp)) return@mapNotNull null
+          val rawToPort = map["toPortId"] as? String ?: return@mapNotNull null
+          val targetType = compTypesById[toComp] ?: return@mapNotNull null
+          if (!compTypesById.containsKey(fromComp)) return@mapNotNull null
+          val toPort =
+            if ((targetType == ComponentType.VECTOR2_DIST_DIAGONAL ||
+                targetType == ComponentType.VECTOR2_DIST_STRAIGHT) &&
+              rawToPort == "in"
+            ) {
+              "a"
+            } else {
+              rawToPort
+            }
           Wire(
             id = id,
             fromComponentId = fromComp,
@@ -165,10 +175,13 @@ object CircuitSaveCodec {
     sb.append("\"screen8x8ColorArgb\": ").append(cfg.screen8x8ColorArgb).append(", ")
     sb.append("\"screen8x8KeepTrail\": ").append(cfg.screen8x8KeepTrail).append(", ")
     sb.append("\"screen8x8Resolution\": ").append(cfg.screen8x8Resolution).append(", ")
+    sb.append("\"screen8x8UseVector2Input\": ").append(cfg.screen8x8UseVector2Input).append(", ")
     sb.append("\"roundDecimals\": ").append(cfg.roundDecimals).append(", ")
     sb.append("\"constA\": ").append(safeNumber(cfg.constA)).append(", ")
     sb.append("\"constB\": ").append(safeNumber(cfg.constB)).append(", ")
     sb.append("\"constIn\": ").append(safeNumber(cfg.constIn)).append(", ")
+    sb.append("\"constVecBX\": ").append(safeNumber(cfg.constVecBX)).append(", ")
+    sb.append("\"constVecBY\": ").append(safeNumber(cfg.constVecBY)).append(", ")
     sb.append("\"constStrA\": ").append(jsonString(cfg.constStrA)).append(", ")
     sb.append("\"constStrB\": ").append(jsonString(cfg.constStrB)).append(", ")
     sb.append("\"constStrIn\": ").append(jsonString(cfg.constStrIn)).append(", ")
@@ -179,6 +192,9 @@ object CircuitSaveCodec {
     sb.append("\"constantVecX\": ").append(safeNumber(cfg.constantVecX)).append(", ")
     sb.append("\"constantVecY\": ").append(safeNumber(cfg.constantVecY)).append(", ")
     sb.append("\"constantHexColor\": ").append(jsonString(normalizeHexColor(cfg.constantHexColor))).append(", ")
+    sb.append("\"constantRgbR\": ").append(cfg.constantRgbR.coerceIn(0, 255)).append(", ")
+    sb.append("\"constantRgbG\": ").append(cfg.constantRgbG.coerceIn(0, 255)).append(", ")
+    sb.append("\"constantRgbB\": ").append(cfg.constantRgbB.coerceIn(0, 255)).append(", ")
     sb.append("\"memoryDefaultMode\": ").append(jsonString(cfg.memoryDefaultMode.name)).append(", ")
     sb.append("\"memoryDefaultNumber\": ").append(safeNumber(cfg.memoryDefaultNumber)).append(", ")
     sb.append("\"memoryDefaultString\": ").append(jsonString(cfg.memoryDefaultString)).append(", ")
@@ -186,6 +202,9 @@ object CircuitSaveCodec {
     sb.append("\"memoryDefaultVecX\": ").append(safeNumber(cfg.memoryDefaultVecX)).append(", ")
     sb.append("\"memoryDefaultVecY\": ").append(safeNumber(cfg.memoryDefaultVecY)).append(", ")
     sb.append("\"memoryDefaultHexColor\": ").append(jsonString(normalizeHexColor(cfg.memoryDefaultHexColor))).append(", ")
+    sb.append("\"memoryDefaultRgbR\": ").append(cfg.memoryDefaultRgbR.coerceIn(0, 255)).append(", ")
+    sb.append("\"memoryDefaultRgbG\": ").append(cfg.memoryDefaultRgbG.coerceIn(0, 255)).append(", ")
+    sb.append("\"memoryDefaultRgbB\": ").append(cfg.memoryDefaultRgbB.coerceIn(0, 255)).append(", ")
     sb.append("\"memory8Address\": ").append(cfg.memory8Address.coerceIn(1, 8)).append(", ")
     sb.append("\"rgbSourceHex\": ").append(jsonString(normalizeHexColor(cfg.rgbSourceHex, "#38BDF8"))).append(", ")
     sb.append("\"hexEncoderR\": ").append(cfg.hexEncoderR.coerceIn(0, 255)).append(", ")
@@ -213,10 +232,13 @@ object CircuitSaveCodec {
       screen8x8ColorArgb = (map["screen8x8ColorArgb"] as? Number)?.toLong() ?: 0xFFFFFFFFL,
       screen8x8KeepTrail = map["screen8x8KeepTrail"] as? Boolean ?: true,
       screen8x8Resolution = validRes,
-      roundDecimals = ((map["roundDecimals"] as? Number)?.toInt() ?: 0).coerceIn(0, 4),
+      screen8x8UseVector2Input = map["screen8x8UseVector2Input"] as? Boolean ?: false,
+      roundDecimals = ((map["roundDecimals"] as? Number)?.toInt() ?: 0).coerceIn(0, 3),
       constA = (map["constA"] as? Number)?.toDouble() ?: 0.0,
       constB = (map["constB"] as? Number)?.toDouble() ?: 0.0,
       constIn = (map["constIn"] as? Number)?.toDouble() ?: 0.0,
+      constVecBX = (map["constVecBX"] as? Number)?.toDouble() ?: 0.0,
+      constVecBY = (map["constVecBY"] as? Number)?.toDouble() ?: 0.0,
       constStrA = map["constStrA"] as? String ?: "",
       constStrB = map["constStrB"] as? String ?: "",
       constStrIn = map["constStrIn"] as? String ?: "",
@@ -227,6 +249,9 @@ object CircuitSaveCodec {
       constantVecX = (map["constantVecX"] as? Number)?.toDouble() ?: 0.0,
       constantVecY = (map["constantVecY"] as? Number)?.toDouble() ?: 0.0,
       constantHexColor = normalizeHexColor(map["constantHexColor"] as? String ?: "#FF9100"),
+      constantRgbR = ((map["constantRgbR"] as? Number)?.toInt() ?: 56).coerceIn(0, 255),
+      constantRgbG = ((map["constantRgbG"] as? Number)?.toInt() ?: 189).coerceIn(0, 255),
+      constantRgbB = ((map["constantRgbB"] as? Number)?.toInt() ?: 248).coerceIn(0, 255),
       memoryDefaultMode = memMode,
       memoryDefaultNumber = (map["memoryDefaultNumber"] as? Number)?.toDouble() ?: 0.0,
       memoryDefaultString = map["memoryDefaultString"] as? String ?: "",
@@ -234,6 +259,9 @@ object CircuitSaveCodec {
       memoryDefaultVecX = (map["memoryDefaultVecX"] as? Number)?.toDouble() ?: 0.0,
       memoryDefaultVecY = (map["memoryDefaultVecY"] as? Number)?.toDouble() ?: 0.0,
       memoryDefaultHexColor = normalizeHexColor(map["memoryDefaultHexColor"] as? String ?: "#FF9100"),
+      memoryDefaultRgbR = ((map["memoryDefaultRgbR"] as? Number)?.toInt() ?: 56).coerceIn(0, 255),
+      memoryDefaultRgbG = ((map["memoryDefaultRgbG"] as? Number)?.toInt() ?: 189).coerceIn(0, 255),
+      memoryDefaultRgbB = ((map["memoryDefaultRgbB"] as? Number)?.toInt() ?: 248).coerceIn(0, 255),
       memory8Address = ((map["memory8Address"] as? Number)?.toInt() ?: 1).coerceIn(1, 8),
       rgbSourceHex = normalizeHexColor(map["rgbSourceHex"] as? String ?: "#38BDF8", "#38BDF8"),
       hexEncoderR = ((map["hexEncoderR"] as? Number)?.toInt() ?: 255).coerceIn(0, 255),

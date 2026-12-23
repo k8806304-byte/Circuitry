@@ -5,7 +5,7 @@ import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeHexOrange
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeRgbCyan
-import com.example.ui.theme.NodeStringViolet
+import com.example.ui.theme.NodeStringAmber
 import com.example.ui.theme.NodeUniversalWhite
 import com.example.ui.theme.NodeVectorPurple
 import java.util.UUID
@@ -33,10 +33,10 @@ enum class ComponentCategory(val displayName: String, val isUpcoming: Boolean = 
 enum class SignalType(val displayName: String, val color: Color) {
   BOOL("Bool", NodeBoolOrange),
   NUMBER("Number", NodeNumberGreen),
-  STRING("String", NodeStringViolet),
+  STRING("Str", NodeStringAmber),
   VECTOR2("Vector2", NodeVectorPurple),
-  RGB("RGB", NodeRgbCyan),
-  HEX_COLOR("Hex", NodeHexOrange),
+  RGB("Rgb", NodeRgbCyan),
+  HEX_COLOR("Hx", NodeHexOrange),
   UNIVERSAL("Universal", NodeUniversalWhite),
 }
 
@@ -52,6 +52,7 @@ enum class ConstantMode(val displayName: String) {
   BOOL("Bool"),
   VECTOR2("Vector2"),
   HEX_COLOR("Hex Color"),
+  RGB("RGB"),
 }
 
 sealed interface SignalValue {
@@ -79,7 +80,14 @@ data class PortSpec(
   val signalType: SignalType,
   val normX: Float,
   val normY: Float,
-)
+  val extraAcceptedTypes: Set<SignalType> = emptySet(),
+) {
+  fun accepts(otherOutType: SignalType): Boolean =
+    otherOutType == signalType ||
+      otherOutType in extraAcceptedTypes ||
+      otherOutType == SignalType.UNIVERSAL ||
+      signalType == SignalType.UNIVERSAL
+}
 
 enum class ComponentType(
   val displayName: String,
@@ -96,11 +104,19 @@ enum class ComponentType(
     shortLabel = "SCR",
     category = ComponentCategory.DISPLAYS,
     gridSpan = 2,
-    description = "Displays a Universal signal (or custom text) with optional Hex color override.",
+    description = "Displays a Universal signal (or custom text) with optional RGB or Hex color override.",
     ports =
       listOf(
         PortSpec("in", "In", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.30f),
-        PortSpec("color", "Hex", NodeDirection.INPUT, SignalType.HEX_COLOR, 0f, 0.70f),
+        PortSpec(
+          "color",
+          "Rgb/Hx",
+          NodeDirection.INPUT,
+          SignalType.HEX_COLOR,
+          0f,
+          0.70f,
+          extraAcceptedTypes = setOf(SignalType.RGB),
+        ),
       ),
   ),
   SCREEN_8X8(
@@ -108,12 +124,20 @@ enum class ComponentType(
     shortLabel = "8x8",
     category = ComponentCategory.DISPLAYS,
     gridSpan = 2,
-    description = "Pixel matrix driven by X, Y coordinates with optional Hex pixel color input.",
+    description = "Pixel matrix driven by X, Y or Vector2 input with optional RGB/Hex pixel color.",
     ports =
       listOf(
         PortSpec("x", "X", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.22f),
         PortSpec("y", "Y", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.50f),
-        PortSpec("color", "Hex", NodeDirection.INPUT, SignalType.HEX_COLOR, 0f, 0.78f),
+        PortSpec(
+          "color",
+          "Rgb/Hx",
+          NodeDirection.INPUT,
+          SignalType.HEX_COLOR,
+          0f,
+          0.78f,
+          extraAcceptedTypes = setOf(SignalType.RGB),
+        ),
       ),
   ),
   LAMP(
@@ -121,11 +145,19 @@ enum class ComponentType(
     shortLabel = "LAMP",
     category = ComponentCategory.DISPLAYS,
     gridSpan = 2,
-    description = "Lights up when Bool is True using the Hex Color input (or default Hex).",
+    description = "Lights up when Bool is True using the RGB/Hex Color input (or default Hex).",
     ports =
       listOf(
         PortSpec("in", "Bool", NodeDirection.INPUT, SignalType.BOOL, 0f, 0.30f),
-        PortSpec("color", "Hex", NodeDirection.INPUT, SignalType.HEX_COLOR, 0f, 0.70f),
+        PortSpec(
+          "color",
+          "Rgb/Hx",
+          NodeDirection.INPUT,
+          SignalType.HEX_COLOR,
+          0f,
+          0.70f,
+          extraAcceptedTypes = setOf(SignalType.RGB),
+        ),
       ),
   ),
 
@@ -579,7 +611,7 @@ enum class ComponentType(
     category = ComponentCategory.CONTROL,
     miniCategory = "Universal",
     gridSpan = 2,
-    description = "Outputs a configured Number, String, Bool, Vector2, Hex Color, or Undefined Universal signal.",
+    description = "Outputs a configured Number, String, Bool, Vector2, Hex Color, RGB, or Undefined Universal signal.",
     ports =
       listOf(
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.50f),
@@ -786,6 +818,20 @@ enum class ComponentType(
   ),
 
   // --- VECTOR2: (Basic) ---
+  VECTOR2_COMBINER(
+    displayName = "Vector2 Combiner",
+    shortLabel = "V2CMB",
+    category = ComponentCategory.VECTOR2,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Combines X and Y Number inputs into a single (X, Y) Vector2 output.",
+    ports =
+      listOf(
+        PortSpec("x", "X", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.30f),
+        PortSpec("y", "Y", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.70f),
+        PortSpec("out", "Vec", NodeDirection.OUTPUT, SignalType.VECTOR2, 1f, 0.50f),
+      ),
+  ),
   VECTOR2_SPLIT(
     displayName = "Vector2 Split",
     shortLabel = "V2SPL",
@@ -806,10 +852,11 @@ enum class ComponentType(
     category = ComponentCategory.VECTOR2,
     miniCategory = "Basic",
     gridSpan = 2,
-    description = "Calculates Euclidean diagonal distance √(X² + Y²) from Vector2 (max 4 decimals).",
+    description = "Calculates Euclidean diagonal distance √((Bx-Ax)² + (By-Ay)²) between two Vector2 positions.",
     ports =
       listOf(
-        PortSpec("in", "Vec", NodeDirection.INPUT, SignalType.VECTOR2, 0f, 0.50f),
+        PortSpec("a", "Pos A", NodeDirection.INPUT, SignalType.VECTOR2, 0f, 0.30f),
+        PortSpec("b", "Pos B", NodeDirection.INPUT, SignalType.VECTOR2, 0f, 0.70f),
         PortSpec("out", "Dist", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
       ),
   ),
@@ -819,10 +866,11 @@ enum class ComponentType(
     category = ComponentCategory.VECTOR2,
     miniCategory = "Basic",
     gridSpan = 2,
-    description = "Calculates straight grid pathfinding distance |X| + |Y| from Vector2.",
+    description = "Calculates straight grid pathfinding distance |Bx-Ax| + |By-Ay| between two Vector2 positions.",
     ports =
       listOf(
-        PortSpec("in", "Vec", NodeDirection.INPUT, SignalType.VECTOR2, 0f, 0.50f),
+        PortSpec("a", "Pos A", NodeDirection.INPUT, SignalType.VECTOR2, 0f, 0.30f),
+        PortSpec("b", "Pos B", NodeDirection.INPUT, SignalType.VECTOR2, 0f, 0.70f),
         PortSpec("out", "Dist", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
       ),
   ),
@@ -845,7 +893,7 @@ enum class ComponentType(
     category = ComponentCategory.VECTOR2,
     miniCategory = "Basic",
     gridSpan = 2,
-    description = "Outputs the Number magnitude of the Vector2 input (max 4 decimals).",
+    description = "Outputs the Number magnitude of the Vector2 input (max 3 decimals).",
     ports =
       listOf(
         PortSpec("in", "Vec", NodeDirection.INPUT, SignalType.VECTOR2, 0f, 0.50f),
@@ -890,10 +938,13 @@ data class ComponentConfig(
   val screen8x8ColorArgb: Long = 0xFFFFFFFFL,
   val screen8x8KeepTrail: Boolean = true,
   val screen8x8Resolution: Int = 8,
+  val screen8x8UseVector2Input: Boolean = false,
   val roundDecimals: Int = 0,
   val constA: Double = 0.0,
   val constB: Double = 0.0,
   val constIn: Double = 0.0,
+  val constVecBX: Double = 0.0,
+  val constVecBY: Double = 0.0,
   val constStrA: String = "",
   val constStrB: String = "",
   val constStrIn: String = "",
@@ -904,6 +955,9 @@ data class ComponentConfig(
   val constantVecX: Double = 0.0,
   val constantVecY: Double = 0.0,
   val constantHexColor: String = "#FF9100",
+  val constantRgbR: Int = 56,
+  val constantRgbG: Int = 189,
+  val constantRgbB: Int = 248,
   val memoryDefaultMode: ConstantMode = ConstantMode.UNDEFINED,
   val memoryDefaultNumber: Double = 0.0,
   val memoryDefaultString: String = "",
@@ -911,6 +965,9 @@ data class ComponentConfig(
   val memoryDefaultVecX: Double = 0.0,
   val memoryDefaultVecY: Double = 0.0,
   val memoryDefaultHexColor: String = "#FF9100",
+  val memoryDefaultRgbR: Int = 56,
+  val memoryDefaultRgbG: Int = 189,
+  val memoryDefaultRgbB: Int = 248,
   val memory8Address: Int = 1,
   val rgbSourceHex: String = "#38BDF8",
   val hexEncoderR: Int = 255,
@@ -925,14 +982,20 @@ data class ComponentConfig(
       ConstantMode.STRING -> SignalValue.StringVal(memoryDefaultString)
       ConstantMode.BOOL -> SignalValue.BoolVal(memoryDefaultBool)
       ConstantMode.VECTOR2 ->
-        SignalValue.Vector2Val(roundMax4Decimals(memoryDefaultVecX), roundMax4Decimals(memoryDefaultVecY))
+        SignalValue.Vector2Val(roundMax3Decimals(memoryDefaultVecX), roundMax3Decimals(memoryDefaultVecY))
       ConstantMode.HEX_COLOR -> SignalValue.HexColorVal(normalizeHexColor(memoryDefaultHexColor))
+      ConstantMode.RGB ->
+        SignalValue.RgbVal(
+          memoryDefaultRgbR.coerceIn(0, 255),
+          memoryDefaultRgbG.coerceIn(0, 255),
+          memoryDefaultRgbB.coerceIn(0, 255),
+        )
     }
 
   fun constNumberForPort(portId: String): Double =
     when (portId) {
-      "a", "ind", "ind1" -> constA
-      "b", "ind2" -> constB
+      "a", "ind", "ind1", "x" -> constA
+      "b", "ind2", "y" -> constB
       "in", "action" -> constIn
       "addr" -> memory8Address.coerceIn(1, 8).toDouble()
       else -> 0.0
@@ -985,6 +1048,24 @@ data class CircuitComponent(
   val span: Int
     get() = type.gridSpan
 
+  fun effectivePorts(): List<PortSpec> =
+    if (type == ComponentType.SCREEN_8X8 && config.screen8x8UseVector2Input) {
+      listOf(
+        PortSpec("vec", "Vec", NodeDirection.INPUT, SignalType.VECTOR2, 0f, 0.30f),
+        PortSpec(
+          "color",
+          "Rgb/Hx",
+          NodeDirection.INPUT,
+          SignalType.HEX_COLOR,
+          0f,
+          0.70f,
+          extraAcceptedTypes = setOf(SignalType.RGB),
+        ),
+      )
+    } else {
+      type.ports
+    }
+
   fun occupiesCell(cx: Int, cy: Int): Boolean {
     return cx >= gridX && cx < gridX + span && cy >= gridY && cy < gridY + span
   }
@@ -1027,21 +1108,21 @@ fun rotateNormCoords(normX: Float, normY: Float, rotationSteps: Int): Pair<Float
   }
 }
 
-fun roundMax4Decimals(value: Double): Double {
+fun roundMax3Decimals(value: Double): Double {
   if (value.isNaN() || value.isInfinite()) return value
   if (kotlin.math.abs(value) >= 1e11) return value
-  val rounded = kotlin.math.round(value * 10000.0) / 10000.0
+  val rounded = kotlin.math.round(value * 1000.0) / 1000.0
   return if (kotlin.math.abs(rounded) < 1e-9) 0.0 else rounded
 }
 
 fun formatNumberClean(value: Double): String {
   if (value.isNaN() || value.isInfinite()) return "ERR"
-  val normalized = roundMax4Decimals(value)
+  val normalized = roundMax3Decimals(value)
   val roundedLong = normalized.toLong()
   return if (kotlin.math.abs(normalized - roundedLong.toDouble()) < 1e-6) {
     roundedLong.toString()
   } else {
-    String.format(java.util.Locale.US, "%.4f", normalized).trimEnd('0').trimEnd('.')
+    String.format(java.util.Locale.US, "%.3f", normalized).trimEnd('0').trimEnd('.')
   }
 }
 

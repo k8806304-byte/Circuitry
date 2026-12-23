@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.circuit.data.CircuitSaveCodec
 import com.example.circuit.model.ToolMode
 import com.example.circuit.ui.BottomCircuitDock
 import com.example.circuit.ui.BugTesterOverlay
@@ -38,6 +39,7 @@ import com.example.circuit.ui.OverviewTipsModal
 import com.example.circuit.ui.RightBuildControls
 import com.example.circuit.ui.SavesOverlay
 import com.example.circuit.ui.TopComponentInfoBar
+import com.example.circuit.ui.UpdateLogsOverlay
 import com.example.circuit.viewmodel.CircuitViewModel
 import com.example.circuit.viewmodel.OverviewInspectTarget
 import com.example.ui.theme.AmoledBlack
@@ -123,7 +125,8 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
 
   BackHandler(
     enabled =
-      !uiState.isManualOpen &&
+      !uiState.isUpdateLogOpen &&
+        !uiState.isManualOpen &&
         !uiState.isSavesOpen &&
         !uiState.isBugTesterOpen &&
         (uiState.overviewTipStep != null ||
@@ -210,6 +213,8 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       onUpdateConstA = viewModel::updateConstA,
       onUpdateConstB = viewModel::updateConstB,
       onUpdateConstIn = viewModel::updateConstIn,
+      onUpdateConstVecBX = viewModel::updateConstVecBX,
+      onUpdateConstVecBY = viewModel::updateConstVecBY,
       onUpdateConstStrA = viewModel::updateConstStrA,
       onUpdateConstStrB = viewModel::updateConstStrB,
       onUpdateConstStrIn = viewModel::updateConstStrIn,
@@ -220,6 +225,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       onOpenManual = viewModel::openManual,
       onOpenSaves = viewModel::openSaves,
       onOpenBugTester = viewModel::openBugTester,
+      onOpenUpdateLogs = viewModel::openUpdateLogs,
       isBugTesterOpen = uiState.isBugTesterOpen,
       isBugTesterRunning = uiState.isBugTesterRunning,
       bugTestProgress = uiState.bugTestProgress,
@@ -293,14 +299,14 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         onDownloadSlot = { slotIndex ->
           viewModel.getSlotExportJson(slotIndex).onSuccess { json ->
             pendingExportJson = json
-            createDocumentLauncher.launch("circuitry_slot$slotIndex.circuitry.json")
+            createDocumentLauncher.launch("circuitry_v${CircuitSaveCodec.CURRENT_APP_VERSION}_slot$slotIndex.circuitry.json")
           }.onFailure { err ->
             viewModel.showStatusHint(err.message ?: "Export failed", isError = true)
           }
         },
         onDownloadCurrent = {
           pendingExportJson = viewModel.buildCurrentExportJson("Circuit")
-          createDocumentLauncher.launch("circuitry_build.circuitry.json")
+          createDocumentLauncher.launch("circuitry_v${CircuitSaveCodec.CURRENT_APP_VERSION}_build.circuitry.json")
         },
         onImportFile = {
           openDocumentLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
@@ -330,7 +336,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         },
         onExportLog = { logText ->
           pendingBugLogText = logText
-          createBugLogLauncher.launch("circuitry_v18_debugger_log.txt")
+          createBugLogLauncher.launch("circuitry_v19_debugger_log.txt")
         },
         onClose = viewModel::closeBugTester,
         onStepTick = viewModel::stepSimulationOnce,
@@ -360,11 +366,22 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         onUpdateConstA = viewModel::updateConstA,
         onUpdateConstB = viewModel::updateConstB,
         onUpdateConstIn = viewModel::updateConstIn,
+        onUpdateConstVecBX = viewModel::updateConstVecBX,
+        onUpdateConstVecBY = viewModel::updateConstVecBY,
         onUpdateConstStrA = viewModel::updateConstStrA,
         onUpdateConstStrB = viewModel::updateConstStrB,
         onUpdateConstStrIn = viewModel::updateConstStrIn,
         onUpdateTouchscreenCoords = viewModel::updateTouchscreenCoords,
       )
+    }
+
+    // 8. One-time-per-launch Update Logs modal (also reopenable from dock)
+    AnimatedVisibility(
+      visible = uiState.isUpdateLogOpen,
+      enter = fadeIn(),
+      exit = fadeOut(),
+    ) {
+      UpdateLogsOverlay(onDismiss = viewModel::dismissUpdateLogs)
     }
   }
 }

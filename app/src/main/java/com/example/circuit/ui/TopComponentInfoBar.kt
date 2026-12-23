@@ -7,6 +7,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +43,8 @@ import com.example.circuit.model.Wire
 import com.example.circuit.model.formatNumberClean
 import com.example.circuit.model.formatShort
 import com.example.circuit.model.normalizeHexColor
+import androidx.compose.ui.graphics.Brush
+import com.example.circuit.model.rgbToHex
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.AccentMemoryTeal
 import com.example.ui.theme.ActionConfirmGreen
@@ -49,8 +53,9 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeHexOrange
 import com.example.ui.theme.NodeNumberGreen
-import com.example.ui.theme.NodeStringViolet
+import com.example.ui.theme.NodeStringAmber
 import com.example.ui.theme.NodeVectorPurple
+import com.example.ui.theme.RainbowColors
 import com.example.ui.theme.SurfacePanel
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
@@ -144,11 +149,18 @@ fun TopComponentInfoBar(
           )
 
           Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             for (port in buildType.ports) {
               val dirTag = if (port.direction == NodeDirection.INPUT) "IN" else "OUT"
+              val typeTag =
+                if (port.extraAcceptedTypes.isEmpty()) {
+                  port.signalType.displayName
+                } else {
+                  (listOf(port.signalType) + port.extraAcceptedTypes).joinToString("/") { it.displayName }
+                }
               Row(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -158,12 +170,22 @@ fun TopComponentInfoBar(
                     Modifier
                       .size(6.dp)
                       .clip(CircleShape)
-                      .background(port.signalType.color),
+                      .let { base ->
+                        when {
+                          port.signalType == SignalType.RGB ->
+                            base.background(Brush.sweepGradient(RainbowColors))
+                          port.extraAcceptedTypes.contains(SignalType.RGB) ->
+                            base.background(Brush.sweepGradient(listOf(NodeHexOrange, NodeHexOrange) + RainbowColors))
+                          else -> base.background(port.signalType.color)
+                        }
+                      },
                 )
                 Text(
-                  text = "${port.label} ($dirTag:${port.signalType.displayName})",
+                  text = "${port.label} ($dirTag:$typeTag)",
                   style = MaterialTheme.typography.labelSmall,
                   color = TextSecondary,
+                  maxLines = 1,
+                  softWrap = false,
                 )
               }
             }
@@ -198,6 +220,7 @@ fun TopComponentInfoBar(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Row(
+              modifier = Modifier.weight(1f).padding(end = 8.dp),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -220,6 +243,8 @@ fun TopComponentInfoBar(
                 text = "${comp.type.category.displayName} • ${rotationDeg}°",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
             }
 
@@ -228,11 +253,14 @@ fun TopComponentInfoBar(
                 text = statusSummary,
                 style = MaterialTheme.typography.labelMedium,
                 fontFamily = JetBrainsMonoFontFamily,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 180.dp),
                 color =
                   when {
                     statusSummary.contains("TRUE") || statusSummary.contains("ON") -> NodeBoolOrange
                     comp.type.category == ComponentCategory.MATH -> NodeNumberGreen
-                    comp.type.category == ComponentCategory.STRING -> NodeStringViolet
+                    comp.type.category == ComponentCategory.STRING -> NodeStringAmber
                     comp.type.category == ComponentCategory.MEMORY -> AccentMemoryTeal
                     comp.type.category == ComponentCategory.COLOR -> NodeHexOrange
                     comp.type.category == ComponentCategory.VECTOR2 ||
@@ -252,10 +280,11 @@ fun TopComponentInfoBar(
           )
 
           Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            for (port in comp.type.ports) {
+            for (port in comp.effectivePorts()) {
               val valueText =
                 if (port.direction == NodeDirection.INPUT) {
                   val wired = wires.any { it.toComponentId == comp.id && it.toPortId == port.id }
@@ -269,10 +298,11 @@ fun TopComponentInfoBar(
                   } else if (port.signalType == SignalType.STRING) {
                     val sVal = comp.config.constStringForPort(comp.type, port.id)
                     if (sVal.isNotEmpty()) "\"$sVal\"" else "--"
-                  } else if (port.signalType == SignalType.VECTOR2 &&
-                    (comp.config.constA != 0.0 || comp.config.constB != 0.0)
-                  ) {
-                    "(${formatNumberClean(comp.config.constA)}, ${formatNumberClean(comp.config.constB)})"
+                  } else if (port.signalType == SignalType.VECTOR2) {
+                    val (fx, fy) =
+                      if (port.id == "b") comp.config.constVecBX to comp.config.constVecBY
+                      else comp.config.constA to comp.config.constB
+                    if (fx != 0.0 || fy != 0.0) "(${formatNumberClean(fx)}, ${formatNumberClean(fy)})" else "--"
                   } else if (port.signalType == SignalType.HEX_COLOR && comp.type == ComponentType.LAMP) {
                     normalizeHexColor(comp.config.lampDefaultHex)
                   } else if (port.signalType == SignalType.RGB && comp.type == ComponentType.HEX_ENCODER) {
@@ -292,12 +322,22 @@ fun TopComponentInfoBar(
                     Modifier
                       .size(6.dp)
                       .clip(CircleShape)
-                      .background(port.signalType.color),
+                      .let { base ->
+                        when {
+                          port.signalType == SignalType.RGB ->
+                            base.background(Brush.sweepGradient(RainbowColors))
+                          port.extraAcceptedTypes.contains(SignalType.RGB) ->
+                            base.background(Brush.sweepGradient(listOf(NodeHexOrange, NodeHexOrange) + RainbowColors))
+                          else -> base.background(port.signalType.color)
+                        }
+                      },
                 )
                 Text(
                   text = "${port.label}:$valueText",
                   style = MaterialTheme.typography.labelSmall,
                   color = TextSecondary,
+                  maxLines = 1,
+                  softWrap = false,
                 )
               }
             }
@@ -319,12 +359,16 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
         "IDLE"
       }
     }
-    ComponentType.SCREEN_8X8 -> "${comp.config.screen8x8Resolution}x • ${comp.runtime.litPixels.size} PX"
+    ComponentType.SCREEN_8X8 -> {
+      val modeTag = if (comp.config.screen8x8UseVector2Input) "Vec2" else "XY"
+      "${comp.config.screen8x8Resolution}x • $modeTag • ${comp.runtime.litPixels.size} PX"
+    }
     ComponentType.LAMP -> {
       val on = (comp.runtime.inputs["in"] as? SignalValue.BoolVal)?.value == true
       val hex =
         when (val cSig = comp.runtime.inputs["color"]) {
           is SignalValue.HexColorVal -> normalizeHexColor(cSig.hex)
+          is SignalValue.RgbVal -> cSig.clamped().let { rgbToHex(it.r, it.g, it.b) }
           else -> normalizeHexColor(comp.config.lampDefaultHex)
         }
       if (on) "ON • $hex" else "OFF • $hex"
@@ -381,6 +425,8 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
         ConstantMode.VECTOR2 ->
           "(${formatNumberClean(comp.config.constantVecX)}, ${formatNumberClean(comp.config.constantVecY)})"
         ConstantMode.HEX_COLOR -> normalizeHexColor(comp.config.constantHexColor)
+        ConstantMode.RGB ->
+          "RGB(${comp.config.constantRgbR},${comp.config.constantRgbG},${comp.config.constantRgbB})"
       }
     ComponentType.STRING_CONCAT,
     ComponentType.STRING_COMPARE_STR,
@@ -419,6 +465,8 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
       val ch = round(rawAct).toInt().coerceIn(1, maxCh)
       "CH$ch -> ${(comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()}"
     }
+    ComponentType.VECTOR2_COMBINER ->
+      (comp.runtime.outputs["out"] ?: SignalValue.Vector2Val(comp.config.constA, comp.config.constB)).formatShort()
     ComponentType.VECTOR2_SPLIT -> {
       val xOut = (comp.runtime.outputs["x"] ?: SignalValue.NumberVal(0.0)).formatShort()
       val yOut = (comp.runtime.outputs["y"] ?: SignalValue.NumberVal(0.0)).formatShort()
