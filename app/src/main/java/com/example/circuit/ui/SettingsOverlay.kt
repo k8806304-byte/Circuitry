@@ -81,13 +81,13 @@ fun SettingsOverlay(
     when {
       isBugTesterRunning && bugTestProgress != null -> {
         val pct = (bugTestProgress.fraction * 100f).toInt().coerceIn(0, 99)
-        "Running BG scan ($pct%)"
+        "Running ($pct%)"
       }
-      hasUnreadBugReport && bugTestReportPassed == false -> "Issues found • Tap to inspect"
-      hasUnreadBugReport && bugTestReportPassed == true -> "All suites passed • Tap to view"
-      bugTestReportPassed == true -> "Last run passed"
-      bugTestReportPassed == false -> "Last run found issues"
-      else -> "Run full backend & wiring diagnostic"
+      hasUnreadBugReport && bugTestReportPassed == false -> "Issues found"
+      hasUnreadBugReport && bugTestReportPassed == true -> "Passed"
+      bugTestReportPassed == true -> "Passed"
+      bugTestReportPassed == false -> "Issues found"
+      else -> null
     }
 
   Box(
@@ -106,9 +106,9 @@ fun SettingsOverlay(
     Column(
       modifier =
         Modifier
-          .widthIn(max = 580.dp)
+          .widthIn(max = 520.dp)
           .fillMaxWidth()
-          .heightIn(max = 350.dp)
+          .heightIn(max = 320.dp)
           .clip(RoundedCornerShape(20.dp))
           .background(SurfacePanel)
           .border(1.2.dp, BorderActive, RoundedCornerShape(20.dp))
@@ -146,19 +146,12 @@ fun SettingsOverlay(
               modifier = Modifier.size(20.dp),
             )
           }
-          Column {
-            Text(
-              text = "Settings",
-              style = MaterialTheme.typography.titleMedium,
-              color = TextPrimary,
-              fontWeight = FontWeight.Bold,
-            )
-            Text(
-              text = "Category UI Layout • Debugger & Update Logs",
-              style = MaterialTheme.typography.labelSmall,
-              color = TextMuted,
-            )
-          }
+          Text(
+            text = "Settings",
+            style = MaterialTheme.typography.titleMedium,
+            color = TextPrimary,
+            fontWeight = FontWeight.Bold,
+          )
         }
         IconButton(
           onClick = onClose,
@@ -176,60 +169,53 @@ fun SettingsOverlay(
         modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        // Section 1: Two-in-One Debugger & Update Logs
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Text(
-            text = "Diagnostics & Version Logs (2-in-1)",
-            style = MaterialTheme.typography.labelMedium,
-            color = TextSecondary,
-            fontWeight = FontWeight.SemiBold,
-          )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          // Debugger card
           Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier =
+              Modifier
+                .weight(1f)
+                .heightIn(min = 56.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(bugAccent.copy(alpha = 0.13f))
+                .border(1.dp, bugAccent.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                .clickable(onClick = onOpenBugTester)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("settings_debugger_button"),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            // Debugger card
-            Row(
-              modifier =
-                Modifier
-                  .weight(1f)
-                  .heightIn(min = 58.dp)
-                  .clip(RoundedCornerShape(14.dp))
-                  .background(bugAccent.copy(alpha = 0.13f))
-                  .border(1.dp, bugAccent.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
-                  .clickable(onClick = onOpenBugTester)
-                  .padding(horizontal = 12.dp, vertical = 10.dp)
-                  .testTag("settings_debugger_button"),
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.BugReport,
-                contentDescription = "Debugger",
-                tint = bugAccent,
-                modifier = Modifier.size(22.dp),
-              )
-              Column(modifier = Modifier.weight(1f)) {
-                Row(
-                  horizontalArrangement = Arrangement.spacedBy(6.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Text(
-                    text = "Debugger",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold,
+            Icon(
+              imageVector = Icons.Rounded.BugReport,
+              contentDescription = "Debugger",
+              tint = bugAccent,
+              modifier = Modifier.size(22.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = "Debugger",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = TextPrimary,
+                  fontWeight = FontWeight.Bold,
+                )
+                if (hasUnreadBugReport) {
+                  Box(
+                    modifier =
+                      Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(bugAccent),
                   )
-                  if (hasUnreadBugReport) {
-                    Box(
-                      modifier =
-                        Modifier
-                          .size(8.dp)
-                          .clip(CircleShape)
-                          .background(bugAccent),
-                    )
-                  }
                 }
+              }
+              if (bugStatusText != null) {
                 Text(
                   text = bugStatusText,
                   style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
@@ -239,52 +225,43 @@ fun SettingsOverlay(
                 )
               }
             }
+          }
 
-            // Update Logs card
-            Row(
-              modifier =
-                Modifier
-                  .weight(1f)
-                  .heightIn(min = 58.dp)
-                  .clip(RoundedCornerShape(14.dp))
-                  .background(SurfaceCard)
-                  .border(1.dp, AccentCyan.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
-                  .clickable(onClick = onOpenUpdateLogs)
-                  .padding(horizontal = 12.dp, vertical = 10.dp)
-                  .testTag("settings_update_logs_button"),
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
-                contentDescription = "Update Logs",
-                tint = AccentCyan,
-                modifier = Modifier.size(22.dp),
-              )
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = "Update Logs",
-                  style = MaterialTheme.typography.titleSmall,
-                  color = TextPrimary,
-                  fontWeight = FontWeight.Bold,
-                )
-                Text(
-                  text = "V2.1 Present & History",
-                  style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                  fontFamily = JetBrainsMonoFontFamily,
-                  color = AccentCyan,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
+          // Update Logs card
+          Row(
+            modifier =
+              Modifier
+                .weight(1f)
+                .heightIn(min = 56.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(SurfaceCard)
+                .border(1.dp, AccentCyan.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                .clickable(onClick = onOpenUpdateLogs)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("settings_update_logs_button"),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.AutoAwesome,
+              contentDescription = "Update Logs",
+              tint = AccentCyan,
+              modifier = Modifier.size(22.dp),
+            )
+            Text(
+              text = "Update Logs",
+              style = MaterialTheme.typography.titleSmall,
+              color = TextPrimary,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.weight(1f),
+            )
           }
         }
 
-        // Section 2: Component Categories UI Style
+        // Category UI Style
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(
-            text = "Component Categories UI",
+            text = "Category UI",
             style = MaterialTheme.typography.labelMedium,
             color = TextSecondary,
             fontWeight = FontWeight.SemiBold,
@@ -296,7 +273,6 @@ fun SettingsOverlay(
             CategoryUiOptionCard(
               title = "Vertical Bar",
               badge = "DEFAULT",
-              description = "Logo rail in right-middle screen; expands leftward on select.",
               icon = Icons.Rounded.ViewSidebar,
               selected = categoryUiStyle == CategoryUiStyle.VERTICAL_BAR,
               onClick = { onSelectCategoryUiStyle(CategoryUiStyle.VERTICAL_BAR) },
@@ -305,8 +281,7 @@ fun SettingsOverlay(
             )
             CategoryUiOptionCard(
               title = "Component Bar",
-              badge = "IN PANEL",
-              description = "Up/Down arrows & logo in right-middle of Component Panel.",
+              badge = "PANEL",
               icon = Icons.Rounded.ViewStream,
               selected = categoryUiStyle == CategoryUiStyle.COMPONENT_BAR,
               onClick = { onSelectCategoryUiStyle(CategoryUiStyle.COMPONENT_BAR) },
@@ -324,7 +299,6 @@ fun SettingsOverlay(
 private fun CategoryUiOptionCard(
   title: String,
   badge: String,
-  description: String,
   icon: androidx.compose.ui.graphics.vector.ImageVector,
   selected: Boolean,
   onClick: () -> Unit,
@@ -332,66 +306,55 @@ private fun CategoryUiOptionCard(
   modifier: Modifier = Modifier,
 ) {
   val accent = if (selected) NodeVectorPurple else BorderSubtle
-  Column(
+  Row(
     modifier =
       modifier
-        .heightIn(min = 78.dp)
+        .heightIn(min = 52.dp)
         .clip(RoundedCornerShape(14.dp))
         .background(if (selected) NodeVectorPurple.copy(alpha = 0.14f) else SurfaceCard)
         .border(if (selected) 1.5.dp else 1.dp, accent, RoundedCornerShape(14.dp))
         .clickable(onClick = onClick)
         .padding(horizontal = 12.dp, vertical = 10.dp)
         .testTag(testTag),
-    verticalArrangement = Arrangement.spacedBy(4.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Icon(
-          imageVector = icon,
-          contentDescription = null,
-          tint = if (selected) NodeVectorPurple else TextSecondary,
-          modifier = Modifier.size(18.dp),
-        )
-        Text(
-          text = title,
-          style = MaterialTheme.typography.titleSmall,
-          color = if (selected) NodeVectorPurple else TextPrimary,
-          fontWeight = FontWeight.Bold,
-        )
-      }
-      if (selected) {
-        Icon(
-          imageVector = Icons.Rounded.CheckCircle,
-          contentDescription = "Selected",
-          tint = NodeVectorPurple,
-          modifier = Modifier.size(16.dp),
-        )
-      } else {
-        Text(
-          text = badge,
-          style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-          fontFamily = JetBrainsMonoFontFamily,
-          color = TextMuted,
-          modifier =
-            Modifier
-              .clip(RoundedCornerShape(4.dp))
-              .background(SurfaceElevated)
-              .padding(horizontal = 5.dp, vertical = 1.dp),
-        )
-      }
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = if (selected) NodeVectorPurple else TextSecondary,
+        modifier = Modifier.size(18.dp),
+      )
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        color = if (selected) NodeVectorPurple else TextPrimary,
+        fontWeight = FontWeight.Bold,
+      )
     }
-    Text(
-      text = description,
-      style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-      color = TextSecondary,
-      lineHeight = 13.sp,
-    )
+    if (selected) {
+      Icon(
+        imageVector = Icons.Rounded.CheckCircle,
+        contentDescription = "Selected",
+        tint = NodeVectorPurple,
+        modifier = Modifier.size(16.dp),
+      )
+    } else {
+      Text(
+        text = badge,
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+        fontFamily = JetBrainsMonoFontFamily,
+        color = TextMuted,
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(SurfaceElevated)
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+      )
+    }
   }
 }

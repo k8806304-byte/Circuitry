@@ -11,9 +11,25 @@ object UpdateLogsRepository {
   val versions: List<UpdateLogVersion> =
     listOf(
       UpdateLogVersion(
+        version = "2.2",
+        title = "Tag Connections, Live Physics, Clamp & Auto-Save",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Added automatic save & restore for both Circuitry (Components) and Ingrounds (Contents) when closing or minimizing.",
+            "Redesigned Ingrounds Config panel into a compact Slider-only panel with no Val Changer; Wheel config now has Wedged checkbox.",
+            "Added sleek solid Wheel models with opaque half-block or sloped Wedge caps and no spoke/tread lines.",
+            "Overhauled Ingrounds physics with live mass, weight, center of mass, balance/tipping, inertia, rotation, friction, net force, and wheel torque.",
+            "New 2-column Tag-based Connections UI (001–999 tags) routed strictly through Source Input/Output with dynamic node typing.",
+            "Wheel connections now support both Torque (Number) and Speed (Number, negative reverse / positive forward).",
+            "Added Gates -> Numeral Clamp component (Val, Min, Max -> Out).",
+            "Cleaned up Component Configure header and simplified Settings overlay.",
+          ),
+      ),
+      UpdateLogVersion(
         version = "2.1",
         title = "Landscape Workbench, Settings & Vehicle Bridge",
-        isPresent = true,
+        isPresent = false,
         highlights =
           listOf(
             "Updated Logics Landscape UI: Left vertical tool rail (briefly expands name on tap) and bottom Component Panel.",

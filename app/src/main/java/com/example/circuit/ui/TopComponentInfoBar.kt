@@ -403,7 +403,8 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
     ComponentType.FLOOR,
     ComponentType.CEILING,
     ComponentType.MIN,
-    ComponentType.MAX ->
+    ComponentType.MAX,
+    ComponentType.CLAMP ->
       if (comp.runtime.divideByZero) "ERR"
       else "= ${(comp.runtime.outputs["out"] ?: SignalValue.NumberVal(0.0)).formatShort()}"
     ComponentType.AND,
@@ -490,9 +491,13 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
       val act = if (comp.runtime.uiButtonActive) "TRUE" else "FALSE"
       "$mode • $act • ${formatNumberClean(comp.config.uiPlacerSize)}dp"
     }
-    ComponentType.SOURCE_INPUT ->
-      "VEH -> ${(comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()}"
-    ComponentType.SOURCE_OUTPUT ->
-      "${(comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()} -> VEH"
+    ComponentType.SOURCE_INPUT -> {
+      val tag = if (comp.connectionTag.isNotBlank()) "#${comp.connectionTag} " else ""
+      "${tag}VEH -> ${(comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()}"
+    }
+    ComponentType.SOURCE_OUTPUT -> {
+      val tag = if (comp.connectionTag.isNotBlank()) "#${comp.connectionTag} " else ""
+      "$tag${(comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()} -> VEH"
+    }
   }
 }

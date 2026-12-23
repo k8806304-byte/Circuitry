@@ -303,16 +303,41 @@ fun GroundsScreen(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         val onBaseplate = GroundsPhysicsEngine.isOnBaseplate(groundsState.vehicleX)
+        val tiltDeg = (-groundsState.angleRad * 180.0 / PI)
+        val balanceLabel =
+          when {
+            groundsState.wheelCountGrounded == 0 && abs(groundsState.vy) > 0.25f -> "AIR"
+            groundsState.isTipping -> "TIPPING"
+            else -> "BALANCED"
+          }
+        val balanceColor =
+          when (balanceLabel) {
+            "TIPPING" -> NodeBoolOrange
+            "AIR" -> AccentCyan
+            else -> ActionConfirmGreen
+          }
         Column {
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = if (onBaseplate) "BASEPLATE (±25m)" else "INFINITE GROUNDS",
+              style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+              color = if (onBaseplate) ModeAccentGrounds else AccentCyan,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = balanceLabel,
+              style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+              fontFamily = JetBrainsMonoFontFamily,
+              color = balanceColor,
+              fontWeight = FontWeight.Bold,
+            )
+          }
           Text(
-            text = if (onBaseplate) "BASEPLATE (±25m)" else "INFINITE GROUNDS",
+            text = "X:${formatNumberClean(groundsState.vehicleX.toDouble())}m • V:${formatNumberClean(groundsState.vx.toDouble())} • ${formatNumberClean(groundsState.totalMass.toDouble())}kg • ${formatNumberClean(tiltDeg)}°",
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-            color = if (onBaseplate) ModeAccentGrounds else AccentCyan,
-            fontWeight = FontWeight.Bold,
-          )
-          Text(
-            text = "X: ${formatNumberClean(groundsState.vehicleX.toDouble())}m • V: ${formatNumberClean(groundsState.vx.toDouble())}",
-            style = MaterialTheme.typography.labelSmall,
             fontFamily = JetBrainsMonoFontFamily,
             color = TextPrimary,
           )

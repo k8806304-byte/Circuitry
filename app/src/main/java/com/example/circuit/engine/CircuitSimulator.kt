@@ -667,6 +667,16 @@ object CircuitSimulator {
       ComponentType.LESS_OR_EQUAL ->
         mapOf("out" to SignalValue.BoolVal(num("a") <= num("b") + 1e-9)) to false
 
+      ComponentType.CLAMP -> {
+        val rawVal = num("val")
+        val boundA = num("min")
+        val boundB = num("max")
+        val lo = minOf(boundA, boundB)
+        val hi = maxOf(boundA, boundB)
+        val clamped = rawVal.coerceIn(lo, hi)
+        mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(clamped))) to false
+      }
+
       ComponentType.STRING_CONCAT ->
         mapOf("out" to SignalValue.StringVal(str("a") + str("b"))) to false
 

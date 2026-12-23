@@ -36,12 +36,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Construction
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -133,7 +136,7 @@ fun VehicleBuildWorkspace(
   onScaleVertically: (Float, Boolean) -> Unit,
   onRotateSelected: () -> Unit,
   onDeleteSelected: () -> Unit,
-  onUpdateWheelConfig: (Double?, Double?) -> Unit,
+  onUpdateWheelWedged: (Boolean) -> Unit,
   onPan: (Offset) -> Unit,
   onZoom: (Float) -> Unit,
   modifier: Modifier = Modifier,
@@ -180,12 +183,14 @@ fun VehicleBuildWorkspace(
       onZoom = onZoom,
     )
 
-    // 2. Top-Right Small Configuration Panel Placeholder
+    // 2. Top-Right Compact Configuration Panel
     VehicleConfigCornerPanel(
       selectedPart = selectedPart,
       onRotate = onRotateSelected,
       onDelete = onDeleteSelected,
-      onUpdateWheelConfig = onUpdateWheelConfig,
+      onScaleHorizontally = onScaleHorizontally,
+      onScaleVertically = onScaleVertically,
+      onUpdateWheelWedged = onUpdateWheelWedged,
       modifier = Modifier.align(Alignment.TopEnd),
     )
 
@@ -601,45 +606,57 @@ fun DrawScope.drawVehiclePartVisual(
       val radius = minOf(partSize.width, partSize.height) * 0.46f
       val center = Offset(topLeft.x + partSize.width * 0.5f, topLeft.y + partSize.height * 0.5f)
 
-      // 1. Rotating tire & spoke rim
+      // 1. Sleek solid tire & rim with no spoke/tread lines
       drawCircle(color = VehicleWheelTire, radius = radius, center = center)
       drawCircle(
         color = if (isSelected) AccentCyan else VehicleWheelTread,
         radius = radius,
         center = center,
-        style = Stroke(width = if (isSelected) 3f else 2f),
+        style = Stroke(width = if (isSelected) 2.8f else 1.8f),
       )
-      drawCircle(color = VehicleWheelRim.copy(alpha = 0.22f), radius = radius * 0.58f, center = center)
-      drawCircle(color = VehicleWheelRim, radius = radius * 0.22f, center = center)
+      drawCircle(color = VehicleWheelRim.copy(alpha = 0.28f), radius = radius * 0.56f, center = center)
+      drawCircle(color = VehicleWheelRim, radius = radius * 0.20f, center = center)
 
-      for (i in 0 until 6) {
-        val a = wheelAngleRad + (i * PI.toFloat() / 3f)
-        val inner = Offset(center.x + cos(a) * radius * 0.22f, center.y + sin(a) * radius * 0.22f)
-        val outer = Offset(center.x + cos(a) * radius * 0.88f, center.y + sin(a) * radius * 0.88f)
-        drawLine(
-          color = VehicleWheelRim.copy(alpha = 0.8f),
-          start = inner,
-          end = outer,
-          strokeWidth = 2.2f,
+      // 2. Pure opaque half-block OR wedged cap on top — completely hides the wheel behind it
+      val capLeft = topLeft.x
+      val capTop = topLeft.y
+      val capW = partSize.width
+      val capH = partSize.height * 0.52f
+      val strokeColor = if (isSelected) AccentCyan else VehicleBlockStroke
+      val strokeWidth = if (isSelected) 2.6f else 1.5f
+
+      if (part.wedged) {
+        val wedgePath = Path()
+        val facingRight = ((part.rotationSteps % 2) + 2) % 2 == 0
+        if (facingRight) {
+          wedgePath.moveTo(capLeft, capTop + capH)
+          wedgePath.lineTo(capLeft + capW, capTop + capH)
+          wedgePath.lineTo(capLeft, capTop)
+        } else {
+          wedgePath.moveTo(capLeft, capTop + capH)
+          wedgePath.lineTo(capLeft + capW, capTop + capH)
+          wedgePath.lineTo(capLeft + capW, capTop)
+        }
+        wedgePath.close()
+        drawPath(path = wedgePath, color = VehicleWheelFender)
+        drawPath(path = wedgePath, color = strokeColor, style = Stroke(width = strokeWidth))
+      } else {
+        val fenderTopLeft = Offset(capLeft, capTop)
+        val fenderSize = Size(capW, capH)
+        drawRoundRect(
+          color = VehicleWheelFender,
+          topLeft = fenderTopLeft,
+          size = fenderSize,
+          cornerRadius = CornerRadius(4f),
+        )
+        drawRoundRect(
+          color = strokeColor,
+          topLeft = fenderTopLeft,
+          size = fenderSize,
+          cornerRadius = CornerRadius(4f),
+          style = Stroke(width = strokeWidth),
         )
       }
-
-      // 2. Half-block fender on top overlapping upper half of the wheel
-      val fenderTopLeft = Offset(topLeft.x + partSize.width * 0.04f, topLeft.y + partSize.height * 0.02f)
-      val fenderSize = Size(partSize.width * 0.92f, partSize.height * 0.50f)
-      drawRoundRect(
-        color = VehicleWheelFender.copy(alpha = 0.94f),
-        topLeft = fenderTopLeft,
-        size = fenderSize,
-        cornerRadius = CornerRadius(6f),
-      )
-      drawRoundRect(
-        color = if (isSelected) AccentCyan else VehicleBlockStroke,
-        topLeft = fenderTopLeft,
-        size = fenderSize,
-        cornerRadius = CornerRadius(6f),
-        style = Stroke(width = if (isSelected) 2.6f else 1.5f),
-      )
     }
   }
 }
@@ -649,25 +666,27 @@ private fun VehicleConfigCornerPanel(
   selectedPart: VehiclePart?,
   onRotate: () -> Unit,
   onDelete: () -> Unit,
-  onUpdateWheelConfig: (Double?, Double?) -> Unit,
+  onScaleHorizontally: (Float, Boolean) -> Unit,
+  onScaleVertically: (Float, Boolean) -> Unit,
+  onUpdateWheelWedged: (Boolean) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   Column(
     modifier =
       modifier
         .statusBarsPadding()
-        .padding(top = 8.dp, end = 12.dp)
-        .widthIn(min = 190.dp, max = 250.dp)
-        .clip(RoundedCornerShape(14.dp))
+        .padding(top = 8.dp, end = 10.dp)
+        .width(196.dp)
+        .clip(RoundedCornerShape(12.dp))
         .background(SurfacePanel.copy(alpha = 0.94f))
         .border(
           1.dp,
           if (selectedPart != null) ModeAccentBuild.copy(alpha = 0.65f) else BorderSubtle,
-          RoundedCornerShape(14.dp),
+          RoundedCornerShape(12.dp),
         )
-        .padding(10.dp)
+        .padding(horizontal = 8.dp, vertical = 6.dp)
         .testTag("vehicle_config_panel"),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -677,23 +696,27 @@ private fun VehicleConfigCornerPanel(
       Column(modifier = Modifier.weight(1f)) {
         Text(
           text = selectedPart?.type?.displayName ?: "Configuration",
-          style = MaterialTheme.typography.labelLarge,
+          style = MaterialTheme.typography.labelMedium,
           color = TextPrimary,
           fontWeight = FontWeight.Bold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
-        Text(
-          text =
-            if (selectedPart == null) "Tap a part to edit"
-            else "${selectedPart.width}x${selectedPart.height} • ${(selectedPart.rotationSteps % 4) * 90}°",
-          style = MaterialTheme.typography.labelSmall,
-          fontFamily = JetBrainsMonoFontFamily,
-          color = TextSecondary,
-        )
+        if (selectedPart != null) {
+          val tagSuffix =
+            if (selectedPart.hasConnections && selectedPart.tag.isNotBlank()) " • #${selectedPart.tag}"
+            else ""
+          Text(
+            text = "${String.format(java.util.Locale.US, "%.1f", selectedPart.mass)}kg$tagSuffix",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+            fontFamily = JetBrainsMonoFontFamily,
+            color = TextSecondary,
+            maxLines = 1,
+          )
+        }
       }
       if (selectedPart != null) {
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
           IconButton(
             onClick = onRotate,
             modifier = Modifier.size(48.dp).testTag("config_vehicle_rotate_button"),
@@ -702,7 +725,7 @@ private fun VehicleConfigCornerPanel(
               imageVector = Icons.AutoMirrored.Rounded.RotateRight,
               contentDescription = stringResource(R.string.action_rotate),
               tint = ActionRotateBlue,
-              modifier = Modifier.size(20.dp),
+              modifier = Modifier.size(18.dp),
             )
           }
           IconButton(
@@ -713,7 +736,7 @@ private fun VehicleConfigCornerPanel(
               imageVector = Icons.Rounded.DeleteOutline,
               contentDescription = stringResource(R.string.action_delete),
               tint = ErrorRed,
-              modifier = Modifier.size(20.dp),
+              modifier = Modifier.size(18.dp),
             )
           }
         }
@@ -721,47 +744,133 @@ private fun VehicleConfigCornerPanel(
     }
 
     if (selectedPart != null) {
-      if (selectedPart.type.hasWheelConfig) {
-        Column(
-          modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          ConnectedValueChanger(
-            label = "Speed",
-            value = selectedPart.wheelSpeed,
-            onValueChanged = { onUpdateWheelConfig(it, null) },
-            testTagPrefix = "wheel_speed",
-            accentColor = NodeNumberGreen,
-            stateKey = selectedPart.id,
-            initialStep = 10.0,
-          )
-          ConnectedValueChanger(
-            label = "Torque",
-            value = selectedPart.wheelTorque,
-            onValueChanged = { onUpdateWheelConfig(null, it.coerceIn(1.0, 200.0)) },
-            testTagPrefix = "wheel_torque",
-            accentColor = ModeAccentBuild,
-            stateKey = selectedPart.id,
-            initialStep = 10.0,
-          )
-        }
+      if (selectedPart.type.uniformScale) {
+        CompactConfigSlider(
+          label = "Size",
+          value = selectedPart.width,
+          valueRange = selectedPart.type.minSize..selectedPart.type.maxSize,
+          steps = 3,
+          valueText = "${selectedPart.width.toInt()}x${selectedPart.height.toInt()}",
+          accent = ModeAccentBuild,
+          testTag = "config_wheel_size_slider",
+          onValueChange = { onScaleHorizontally(it, false) },
+        )
       } else {
-        Box(
+        CompactConfigSlider(
+          label = "W",
+          value = selectedPart.width,
+          valueRange = selectedPart.type.minSize..selectedPart.type.maxSize,
+          steps = 0,
+          valueText = String.format(java.util.Locale.US, "%.1f", selectedPart.width),
+          accent = ScaleHandleRed,
+          testTag = "config_part_width_slider",
+          onValueChange = { onScaleHorizontally(it, false) },
+        )
+        CompactConfigSlider(
+          label = "H",
+          value = selectedPart.height,
+          valueRange = selectedPart.type.minSize..selectedPart.type.maxSize,
+          steps = 0,
+          valueText = String.format(java.util.Locale.US, "%.1f", selectedPart.height),
+          accent = ScaleHandleBlue,
+          testTag = "config_part_height_slider",
+          onValueChange = { onScaleVertically(it, false) },
+        )
+      }
+
+      if (selectedPart.type.hasWheelConfig) {
+        // Wedged fill-up checkbox (true/false)
+        Row(
           modifier =
             Modifier
               .fillMaxWidth()
-              .clip(RoundedCornerShape(10.dp))
+              .heightIn(min = 48.dp)
+              .clip(RoundedCornerShape(8.dp))
               .background(SurfaceCard)
-              .padding(horizontal = 10.dp, vertical = 8.dp),
+              .clickable { onUpdateWheelWedged(!selectedPart.wedged) }
+              .padding(horizontal = 8.dp, vertical = 4.dp)
+              .testTag("config_wheel_wedged_toggle"),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
         ) {
           Text(
-            text = "No configs",
+            text = "Wedged",
             style = MaterialTheme.typography.labelMedium,
-            color = TextMuted,
+            color = TextPrimary,
+            fontWeight = FontWeight.SemiBold,
           )
+          Box(
+            modifier =
+              Modifier
+                .size(20.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(if (selectedPart.wedged) ActionConfirmGreen else AmoledBlack)
+                .border(
+                  1.5.dp,
+                  if (selectedPart.wedged) ActionConfirmGreen else BorderSubtle,
+                  RoundedCornerShape(5.dp),
+                ),
+            contentAlignment = Alignment.Center,
+          ) {
+            if (selectedPart.wedged) {
+              Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Wedged Enabled",
+                tint = AmoledBlack,
+                modifier = Modifier.size(14.dp),
+              )
+            }
+          }
         }
       }
     }
+  }
+}
+
+@Composable
+private fun CompactConfigSlider(
+  label: String,
+  value: Float,
+  valueRange: ClosedFloatingPointRange<Float>,
+  steps: Int,
+  valueText: String,
+  accent: Color,
+  testTag: String,
+  onValueChange: (Float) -> Unit,
+) {
+  Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+        color = TextSecondary,
+        fontWeight = FontWeight.SemiBold,
+      )
+      Text(
+        text = valueText,
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+        fontFamily = JetBrainsMonoFontFamily,
+        color = accent,
+        fontWeight = FontWeight.Bold,
+      )
+    }
+    Slider(
+      value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+      onValueChange = onValueChange,
+      valueRange = valueRange,
+      steps = steps,
+      colors =
+        SliderDefaults.colors(
+          thumbColor = accent,
+          activeTrackColor = accent,
+          inactiveTrackColor = SurfaceCard,
+        ),
+      modifier = Modifier.fillMaxWidth().height(26.dp).testTag(testTag),
+    )
   }
 }
 

@@ -26,6 +26,7 @@ import com.example.circuit.model.ConstantMode
 import com.example.circuit.model.GroundsPhysicsState
 import com.example.circuit.model.NodeRef
 import com.example.circuit.model.PendingBuildPlacement
+import com.example.circuit.model.SignalType
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.ToolMode
 import com.example.circuit.model.VehicleCategory
@@ -35,6 +36,7 @@ import com.example.circuit.model.VehiclePart
 import com.example.circuit.model.VehiclePartType
 import com.example.circuit.model.VehicleTelemetrySource
 import com.example.circuit.model.Wire
+import com.example.circuit.model.generateUniqueConnectionTag
 import com.example.circuit.model.normalizeHexColor
 import com.example.circuit.model.rotateNormCoords
 import com.example.circuit.model.roundMax3Decimals
@@ -128,12 +130,83 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   private var bugTesterJob: Job? = null
 
   init {
+    saveStorage.loadAutoSave()?.getOrNull()?.let { snapshot ->
+      applyLoadedSnapshot(snapshot, hint = "", closeSaves = false)
+    }
     viewModelScope.launch {
       while (isActive) {
         delay(50L)
         tickSimulation()
       }
     }
+  }
+
+  private fun syncVehicleConnectionNodeTypes(
+    components: List<CircuitComponent>,
+    vehicleParts: List<VehiclePart>,
+    vehicleConnections: List<VehicleConnection>,
+  ): List<CircuitComponent> {
+    val partsById = vehicleParts.associateBy { it.id }
+    val outBoundByComp = mutableMapOf<String, SignalType>()
+    val inBoundByComp = mutableMapOf<String, SignalType>()
+    for (conn in vehicleConnections) {
+      when (conn.direction) {
+        VehicleConnectionDirection.LOGICS_TO_VEHICLE -> {
+          val part = partsById[conn.toVehiclePartId] ?: continue
+          val reqType = part.type.connectionPorts.find { it.id == conn.toInputId }?.signalType ?: SignalType.NUMBER
+          outBoundByComp.putIfAbsent(conn.fromComponentId, reqType)
+        }
+        VehicleConnectionDirection.VEHICLE_TO_LOGICS -> {
+          val telemetry = VehicleTelemetrySource.entries.find { it.id == conn.fromTelemetryId }
+          if (telemetry != null) {
+            inBoundByComp[conn.toComponentId] = telemetry.signalType
+          }
+        }
+      }
+    }
+    return components.map { comp ->
+      val expectedType =
+        when (comp.type) {
+          ComponentType.SOURCE_OUTPUT -> outBoundByComp[comp.id]
+          ComponentType.SOURCE_INPUT -> inBoundByComp[comp.id]
+          else -> return@map comp
+        }
+      if (comp.runtime.vehicleBoundSignalType == expectedType) {
+        comp
+      } else {
+        comp.copy(runtime = comp.runtime.copy(vehicleBoundSignalType = expectedType))
+      }
+    }
+  }
+
+  private fun assignMissingTags(
+    components: List<CircuitComponent>,
+    vehicleParts: List<VehiclePart>,
+  ): Pair<List<CircuitComponent>, List<VehiclePart>> {
+    val used = mutableSetOf<String>()
+    components.forEach { if (it.connectionTag.isNotBlank()) used.add(it.connectionTag) }
+    vehicleParts.forEach { if (it.tag.isNotBlank()) used.add(it.tag) }
+    val taggedComps =
+      components.map { comp ->
+        if (comp.isSourceBridge && comp.connectionTag.isBlank()) {
+          val tag = generateUniqueConnectionTag(used)
+          used.add(tag)
+          comp.copy(connectionTag = tag)
+        } else {
+          comp
+        }
+      }
+    val taggedParts =
+      vehicleParts.map { part ->
+        if (part.hasConnections && part.tag.isBlank()) {
+          val tag = generateUniqueConnectionTag(used)
+          used.add(tag)
+          part.copy(tag = tag)
+        } else {
+          part
+        }
+      }
+    return taggedComps to taggedParts
   }
 
   private fun applyVehicleTelemetryInputs(
@@ -178,9 +251,15 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   private fun tickSimulation() {
     val now = System.currentTimeMillis()
     _uiState.update { state ->
+      val withNodeTypes =
+        syncVehicleConnectionNodeTypes(
+          components = state.components,
+          vehicleParts = state.vehicleParts,
+          vehicleConnections = state.vehicleConnections,
+        )
       val withTelemetry =
         applyVehicleTelemetryInputs(
-          components = state.components,
+          components = withNodeTypes,
           vehicleConnections = state.vehicleConnections,
           groundsState = state.groundsState,
           vehicleParts = state.vehicleParts,
@@ -280,15 +359,22 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   fun placeVehiclePartAt(type: VehiclePartType, gridX: Float, gridY: Float) {
     val snapX = (kotlin.math.round(gridX * 2f) / 2f).coerceIn(-30f, 30f)
     val snapY = (kotlin.math.round(gridY * 2f) / 2f).coerceIn(-20f, 20f)
-    val created =
-      VehiclePart(
-        type = type,
-        gridX = snapX,
-        gridY = snapY,
-        width = type.defaultWidth,
-        height = type.defaultHeight,
-      )
     _uiState.update { state ->
+      val usedTags =
+        buildSet {
+          state.components.forEach { if (it.connectionTag.isNotBlank()) add(it.connectionTag) }
+          state.vehicleParts.forEach { if (it.tag.isNotBlank()) add(it.tag) }
+        }
+      val tag = if (type.connectionPorts.isNotEmpty()) generateUniqueConnectionTag(usedTags) else ""
+      val created =
+        VehiclePart(
+          type = type,
+          gridX = snapX,
+          gridY = snapY,
+          width = type.defaultWidth,
+          height = type.defaultHeight,
+          tag = tag,
+        )
       state.copy(
         vehicleParts = state.vehicleParts + created,
         selectedVehiclePartId = null, // Drag & drop does not auto-select until clicked
@@ -354,32 +440,29 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   fun deleteSelectedVehiclePart() {
     _uiState.update { state ->
       val id = state.selectedVehiclePartId ?: return@update state
+      val nextParts = state.vehicleParts.filterNot { it.id == id }
+      val nextConns =
+        state.vehicleConnections.filterNot {
+          it.toVehiclePartId == id || it.fromVehiclePartId == id
+        }
+      val synced = syncVehicleConnectionNodeTypes(state.components, nextParts, nextConns)
       state.copy(
-        vehicleParts = state.vehicleParts.filterNot { it.id == id },
-        vehicleConnections =
-          state.vehicleConnections.filterNot {
-            it.toVehiclePartId == id || it.fromVehiclePartId == id
-          },
+        components = synced,
+        vehicleParts = nextParts,
+        vehicleConnections = nextConns,
         selectedVehiclePartId = null,
       )
     }
   }
 
-  fun updateSelectedWheelConfig(speed: Double? = null, torque: Double? = null) {
+  fun updateSelectedWheelWedged(wedged: Boolean) {
     _uiState.update { state ->
       val id = state.selectedVehiclePartId ?: return@update state
       state.copy(
         vehicleParts =
           state.vehicleParts.map { part ->
             if (part.id == id && part.type == VehiclePartType.WHEEL_2X2) {
-              part.copy(
-                wheelSpeed =
-                  if (speed != null) roundMax3Decimals(speed).coerceIn(-120.0, 120.0)
-                  else part.wheelSpeed,
-                wheelTorque =
-                  if (torque != null) roundMax3Decimals(torque).coerceIn(1.0, 200.0)
-                  else part.wheelTorque,
-              )
+              part.copy(wedged = wedged)
             } else {
               part
             }
@@ -403,6 +486,22 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     inputId: String = "speed",
   ) {
     _uiState.update { state ->
+      val srcComp = state.components.find { it.id == fromComponentId } ?: return@update state
+      if (srcComp.type != ComponentType.SOURCE_OUTPUT) {
+        return@update state.copy(
+          statusHint = "Connections require Source Output",
+          statusHintIsError = true,
+        )
+      }
+      val targetPart = state.vehicleParts.find { it.id == wheelPartId } ?: return@update state
+      val spec = targetPart.type.connectionPorts.find { it.id == inputId } ?: return@update state
+      val boundType = srcComp.runtime.vehicleBoundSignalType
+      if (boundType != null && boundType != spec.signalType) {
+        return@update state.copy(
+          statusHint = "Node locked to ${boundType.displayName}",
+          statusHintIsError = true,
+        )
+      }
       val filtered =
         state.vehicleConnections.filterNot {
           it.direction == VehicleConnectionDirection.LOGICS_TO_VEHICLE &&
@@ -417,7 +516,15 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
           toVehiclePartId = wheelPartId,
           toInputId = inputId,
         )
-      state.copy(vehicleConnections = filtered + added)
+      val nextConns = filtered + added
+      val synced = syncVehicleConnectionNodeTypes(state.components, state.vehicleParts, nextConns)
+      val stepped = CircuitSimulator.step(synced, state.wires, System.currentTimeMillis())
+      state.copy(
+        vehicleConnections = nextConns,
+        components = stepped,
+        statusHint = "Linked ${spec.label} <-> SRCOUT #${srcComp.connectionTag.ifBlank { "---" }}",
+        statusHintIsError = false,
+      )
     }
   }
 
@@ -427,6 +534,10 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     toComponentId: String,
   ) {
     _uiState.update { state ->
+      val srcComp = state.components.find { it.id == toComponentId } ?: return@update state
+      if (srcComp.type != ComponentType.SOURCE_INPUT) {
+        return@update state
+      }
       val filtered =
         state.vehicleConnections.filterNot {
           it.direction == VehicleConnectionDirection.VEHICLE_TO_LOGICS &&
@@ -442,9 +553,10 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
           toPortId = "in",
         )
       val nextConns = filtered + added
+      val synced = syncVehicleConnectionNodeTypes(state.components, state.vehicleParts, nextConns)
       val withTelemetry =
         applyVehicleTelemetryInputs(
-          components = state.components,
+          components = synced,
           vehicleConnections = nextConns,
           groundsState = state.groundsState,
           vehicleParts = state.vehicleParts,
@@ -456,8 +568,12 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   fun removeVehicleConnection(connectionId: String) {
     _uiState.update { state ->
+      val nextConns = state.vehicleConnections.filterNot { it.id == connectionId }
+      val synced = syncVehicleConnectionNodeTypes(state.components, state.vehicleParts, nextConns)
+      val stepped = CircuitSimulator.step(synced, state.wires, System.currentTimeMillis())
       state.copy(
-        vehicleConnections = state.vehicleConnections.filterNot { it.id == connectionId },
+        vehicleConnections = nextConns,
+        components = stepped,
       )
     }
   }
@@ -777,20 +893,30 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     _uiState.update { it.copy(statusHint = message, statusHintIsError = isError) }
   }
 
-  fun saveToSlot(slotIndex: Int) {
+  fun currentWorkspaceSnapshot(): SavedCircuitSnapshot {
     val state = _uiState.value
-    val snapshot =
-      SavedCircuitSnapshot(
-        appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
-        savedAtMs = System.currentTimeMillis(),
-        cameraOffsetX = state.cameraOffset.x,
-        cameraOffsetY = state.cameraOffset.y,
-        zoom = state.zoom,
-        components = state.components,
-        wires = state.wires,
-        vehicleParts = state.vehicleParts,
-        vehicleConnections = state.vehicleConnections,
-      )
+    return SavedCircuitSnapshot(
+      appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+      savedAtMs = System.currentTimeMillis(),
+      cameraOffsetX = state.cameraOffset.x,
+      cameraOffsetY = state.cameraOffset.y,
+      zoom = state.zoom,
+      components = state.components,
+      wires = state.wires,
+      vehicleParts = state.vehicleParts,
+      vehicleConnections = state.vehicleConnections,
+      vehicleCameraOffsetX = state.vehicleCameraOffset.x,
+      vehicleCameraOffsetY = state.vehicleCameraOffset.y,
+      vehicleZoom = state.vehicleZoom,
+    )
+  }
+
+  fun autoSaveWorkspace() {
+    saveStorage.saveAutoSave(currentWorkspaceSnapshot())
+  }
+
+  fun saveToSlot(slotIndex: Int) {
+    val snapshot = currentWorkspaceSnapshot()
     saveStorage
       .saveToSlot(slotIndex, snapshot)
       .onSuccess {
@@ -842,22 +968,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   fun getSlotExportJson(slotIndex: Int): Result<String> = saveStorage.encodeSlotForDownload(slotIndex)
 
-  fun buildCurrentExportJson(slotName: String = "Circuit"): String {
-    val state = _uiState.value
-    val snapshot =
-      SavedCircuitSnapshot(
-        appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
-        savedAtMs = System.currentTimeMillis(),
-        cameraOffsetX = state.cameraOffset.x,
-        cameraOffsetY = state.cameraOffset.y,
-        zoom = state.zoom,
-        components = state.components,
-        wires = state.wires,
-        vehicleParts = state.vehicleParts,
-        vehicleConnections = state.vehicleConnections,
-      )
-    return CircuitSaveCodec.encode(snapshot, slotName = slotName)
-  }
+  fun buildCurrentExportJson(slotName: String = "Circuit"): String =
+    CircuitSaveCodec.encode(currentWorkspaceSnapshot(), slotName = slotName)
 
   fun importCircuitJson(rawJson: String): Boolean {
     val decoded = CircuitSaveCodec.decode(rawJson)
@@ -878,30 +990,43 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     )
   }
 
-  private fun applyLoadedSnapshot(snapshot: SavedCircuitSnapshot, hint: String) {
+  private fun applyLoadedSnapshot(
+    snapshot: SavedCircuitSnapshot,
+    hint: String,
+    closeSaves: Boolean = true,
+  ) {
     _uiState.update { state ->
+      val (taggedComps, taggedParts) = assignMissingTags(snapshot.components, snapshot.vehicleParts)
+      val synced =
+        syncVehicleConnectionNodeTypes(
+          components = taggedComps,
+          vehicleParts = taggedParts,
+          vehicleConnections = snapshot.vehicleConnections,
+        )
       val withTelemetry =
         applyVehicleTelemetryInputs(
-          components = snapshot.components,
+          components = synced,
           vehicleConnections = snapshot.vehicleConnections,
           groundsState = state.groundsState,
-          vehicleParts = snapshot.vehicleParts,
+          vehicleParts = taggedParts,
         )
       val stepped =
         CircuitSimulator.step(withTelemetry, snapshot.wires, System.currentTimeMillis())
       state.copy(
         components = stepped,
         wires = snapshot.wires,
-        vehicleParts = snapshot.vehicleParts,
+        vehicleParts = taggedParts,
         vehicleConnections = snapshot.vehicleConnections,
         selectedVehiclePartId = null,
         cameraOffset = Offset(snapshot.cameraOffsetX, snapshot.cameraOffsetY),
         zoom = snapshot.zoom.coerceIn(0.45f, 2.2f),
+        vehicleCameraOffset = Offset(snapshot.vehicleCameraOffsetX, snapshot.vehicleCameraOffsetY),
+        vehicleZoom = snapshot.vehicleZoom.coerceIn(0.45f, 2.2f),
         pendingPlacement = null,
         selectedComponentId = null,
         selectedWireOrigin = null,
-        isSavesOpen = false,
-        statusHint = hint,
+        isSavesOpen = if (closeSaves) false else state.isSavesOpen,
+        statusHint = hint.ifBlank { null },
         statusHintIsError = false,
       )
     }
@@ -1158,12 +1283,24 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
           statusHintIsError = true,
         )
       }
+      val usedTags =
+        buildSet {
+          state.components.forEach { if (it.connectionTag.isNotBlank()) add(it.connectionTag) }
+          state.vehicleParts.forEach { if (it.tag.isNotBlank()) add(it.tag) }
+        }
+      val tag =
+        if (pending.type == ComponentType.SOURCE_INPUT || pending.type == ComponentType.SOURCE_OUTPUT) {
+          generateUniqueConnectionTag(usedTags)
+        } else {
+          ""
+        }
       val placed =
         CircuitComponent(
           type = pending.type,
           gridX = pending.gridX,
           gridY = pending.gridY,
           rotationSteps = pending.rotationSteps,
+          connectionTag = tag,
         )
       val nextComponents = CircuitSimulator.step(state.components + placed, state.wires, System.currentTimeMillis())
       state.copy(
@@ -1220,8 +1357,14 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         state.vehicleConnections.filterNot {
           it.fromComponentId == componentId || it.toComponentId == componentId
         }
+      val synced =
+        syncVehicleConnectionNodeTypes(
+          components = remainingComponents,
+          vehicleParts = state.vehicleParts,
+          vehicleConnections = remainingVehicleConns,
+        )
       val stepped =
-        CircuitSimulator.step(remainingComponents, remainingWires, System.currentTimeMillis())
+        CircuitSimulator.step(synced, remainingWires, System.currentTimeMillis())
       val inspectId =
         when (val target = state.overviewInspectTarget) {
           is OverviewInspectTarget.Display -> target.componentId

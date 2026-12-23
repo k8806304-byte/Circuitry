@@ -1584,6 +1584,38 @@ object CircuitBugTesterBot {
         }
       }
 
+      ComponentType.CLAMP -> {
+        val cVal = numConst("val", 120.0)
+        val cMin = numConst("min", -50.0)
+        val cMax = numConst("max", 50.0)
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
+        val wires =
+          listOf(
+            Wire("w1", "val", "out", "dut", "val"),
+            Wire("w2", "min", "out", "dut", "min"),
+            Wire("w3", "max", "out", "dut", "max"),
+          )
+        runSim("Clamp upper bound (120 in [-50, 50])", 100L, listOf(cVal, cMin, cMax, dut), wires, "dut", "Out=50", "Core") {
+          val out = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value
+          (out != null && approx(out, 50.0)) to "Out=${out?.let(::formatNumberClean) ?: "--"}"
+        }
+        val cLow = numConst("val", -80.0)
+        runSim("Clamp lower bound (-80 in [-50, 50])", 200L, listOf(cLow, cMin, cMax, dut), wires, "dut", "Out=-50", "Core") {
+          val out = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value
+          (out != null && approx(out, -50.0)) to "Out=${out?.let(::formatNumberClean) ?: "--"}"
+        }
+        val cMid = numConst("val", 12.345)
+        runSim("Clamp pass-through (12.345 in [-50, 50])", 300L, listOf(cMid, cMin, cMax, dut), wires, "dut", "Out=12.345", "Core") {
+          val out = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value
+          (out != null && approx(out, 12.345)) to "Out=${out?.let(::formatNumberClean) ?: "--"}"
+        }
+        val cfgDut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constIn = 7.0, constA = 20.0, constB = 10.0))
+        runSim("Unwired swapped bounds (7 in [20, 10])", 400L, listOf(cfgDut), emptyList(), "dut", "Out=10", "Adaptability") {
+          val out = (it.runtime.outputs["out"] as? SignalValue.NumberVal)?.value
+          (out != null && approx(out, 10.0)) to "Out=${out?.let(::formatNumberClean) ?: "--"}"
+        }
+      }
+
       ComponentType.BUTTON -> {
         val dutPulse = CircuitComponent(id = "dut", type = type, gridX = 0, gridY = 0, runtime = ComponentRuntime(buttonActive = true, buttonPulseUntilMs = 450L))
         val s1 = runSim("Momentary pulse active (100ms < 450ms)", 100L, listOf(dutPulse), emptyList(), "dut", "Out=TRUE", "Reaction") {

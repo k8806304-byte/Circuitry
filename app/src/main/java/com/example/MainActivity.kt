@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +30,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.circuit.data.CircuitSaveCodec
@@ -94,8 +98,20 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val clipboardManager = LocalClipboardManager.current
+  val lifecycleOwner = LocalLifecycleOwner.current
   var pendingExportJson by remember { mutableStateOf<String?>(null) }
   var pendingBugLogText by remember { mutableStateOf<String?>(null) }
+
+  DisposableEffect(lifecycleOwner, viewModel) {
+    val observer =
+      LifecycleEventObserver { _, event ->
+        if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+          viewModel.autoSaveWorkspace()
+        }
+      }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
 
   val createDocumentLauncher =
     rememberLauncherForActivityResult(
@@ -216,7 +232,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           onScaleVertically = viewModel::scaleSelectedVehiclePartVertically,
           onRotateSelected = viewModel::rotateSelectedVehiclePart,
           onDeleteSelected = viewModel::deleteSelectedVehiclePart,
-          onUpdateWheelConfig = viewModel::updateSelectedWheelConfig,
+          onUpdateWheelWedged = viewModel::updateSelectedWheelWedged,
           onPan = viewModel::panVehicleCanvas,
           onZoom = viewModel::zoomVehicleCanvas,
           modifier = Modifier.fillMaxSize(),
@@ -410,8 +426,8 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         vehicleParts = uiState.vehicleParts,
         components = uiState.components,
         connections = uiState.vehicleConnections,
-        onConnect = { compId, portId, wheelId ->
-          viewModel.connectCircuitOutputToWheel(compId, portId, wheelId)
+        onConnect = { compId, portId, partId, inputId ->
+          viewModel.connectCircuitOutputToWheel(compId, portId, partId, inputId)
         },
         onConnectTelemetry = { source, partId, compId ->
           viewModel.connectVehicleTelemetryToSourceInput(source, partId, compId)
@@ -483,7 +499,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         },
         onExportLog = { logText ->
           pendingBugLogText = logText
-          createBugLogLauncher.launch("circuitry_v21_debugger_log.txt")
+          createBugLogLauncher.launch("circuitry_v22_debugger_log.txt")
         },
         onClose = viewModel::closeBugTester,
         onStepTick = viewModel::stepSimulationOnce,

@@ -27,7 +27,7 @@ data class SaveSlotInfo(
 )
 
 data class SavedCircuitSnapshot(
-  val appVersion: String = "2.1",
+  val appVersion: String = "2.2",
   val savedAtMs: Long = 0L,
   val cameraOffsetX: Float = 0f,
   val cameraOffsetY: Float = 0f,
@@ -36,11 +36,14 @@ data class SavedCircuitSnapshot(
   val wires: List<Wire>,
   val vehicleParts: List<VehiclePart> = emptyList(),
   val vehicleConnections: List<VehicleConnection> = emptyList(),
+  val vehicleCameraOffsetX: Float = 0f,
+  val vehicleCameraOffsetY: Float = 0f,
+  val vehicleZoom: Float = 1f,
 )
 
 object CircuitSaveCodec {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "2.1"
+  const val CURRENT_APP_VERSION = "2.2"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)
@@ -61,6 +64,7 @@ object CircuitSaveCodec {
       sb.append("      \"gridX\": ").append(comp.gridX).append(",\n")
       sb.append("      \"gridY\": ").append(comp.gridY).append(",\n")
       sb.append("      \"rotationSteps\": ").append(comp.rotationSteps).append(",\n")
+      sb.append("      \"connectionTag\": ").append(jsonString(comp.connectionTag)).append(",\n")
       sb.append("      \"config\": ")
       appendConfig(sb, comp.config)
       sb.append(",\n")
@@ -98,12 +102,17 @@ object CircuitSaveCodec {
       sb.append("\"height\": ").append(safeNumber(part.height.toDouble())).append(", ")
       sb.append("\"rotationSteps\": ").append(part.rotationSteps).append(", ")
       sb.append("\"wheelSpeed\": ").append(safeNumber(part.wheelSpeed)).append(", ")
-      sb.append("\"wheelTorque\": ").append(safeNumber(part.wheelTorque))
+      sb.append("\"wheelTorque\": ").append(safeNumber(part.wheelTorque)).append(", ")
+      sb.append("\"wedged\": ").append(part.wedged).append(", ")
+      sb.append("\"tag\": ").append(jsonString(part.tag))
       sb.append("}")
       if (idx < snapshot.vehicleParts.lastIndex) sb.append(",")
       sb.append("\n")
     }
     sb.append("  ],\n")
+    sb.append("  \"vehicleCameraOffsetX\": ").append(safeNumber(snapshot.vehicleCameraOffsetX.toDouble())).append(",\n")
+    sb.append("  \"vehicleCameraOffsetY\": ").append(safeNumber(snapshot.vehicleCameraOffsetY.toDouble())).append(",\n")
+    sb.append("  \"vehicleZoom\": ").append(safeNumber(snapshot.vehicleZoom.toDouble())).append(",\n")
 
     sb.append("  \"vehicleConnections\": [\n")
     snapshot.vehicleConnections.forEachIndexed { idx, conn ->
@@ -148,6 +157,7 @@ object CircuitSaveCodec {
           val gridX = (map["gridX"] as? Number)?.toInt() ?: 0
           val gridY = (map["gridY"] as? Number)?.toInt() ?: 0
           val rotationSteps = ((map["rotationSteps"] as? Number)?.toInt() ?: 0) % 4
+          val connectionTag = (map["connectionTag"] as? String).orEmpty()
 
           val cfgMap = map["config"] as? Map<*, *>
           val config = parseConfig(cfgMap)
@@ -163,6 +173,7 @@ object CircuitSaveCodec {
             rotationSteps = rotationSteps,
             config = config,
             runtime = runtime,
+            connectionTag = connectionTag,
           )
         }
 
@@ -213,6 +224,8 @@ object CircuitSaveCodec {
           val rot = ((map["rotationSteps"] as? Number)?.toInt() ?: 0) % 4
           val spd = (map["wheelSpeed"] as? Number)?.toDouble() ?: 10.0
           val trq = (map["wheelTorque"] as? Number)?.toDouble() ?: 20.0
+          val wedged = (map["wedged"] as? Boolean) ?: false
+          val tag = (map["tag"] as? String).orEmpty()
           VehiclePart(
             id = id,
             type = type,
@@ -223,6 +236,8 @@ object CircuitSaveCodec {
             rotationSteps = rot,
             wheelSpeed = spd,
             wheelTorque = trq,
+            wedged = wedged,
+            tag = tag,
           )
         }
       val partIds = vehicleParts.map { it.id }.toSet()
@@ -263,6 +278,10 @@ object CircuitSaveCodec {
           )
         }
 
+      val vehicleCamX = (root["vehicleCameraOffsetX"] as? Number)?.toFloat() ?: 0f
+      val vehicleCamY = (root["vehicleCameraOffsetY"] as? Number)?.toFloat() ?: 0f
+      val vehicleZoom = ((root["vehicleZoom"] as? Number)?.toFloat() ?: 1f).coerceIn(0.45f, 2.2f)
+
       SavedCircuitSnapshot(
         appVersion = appVersion,
         savedAtMs = savedAtMs,
@@ -273,6 +292,9 @@ object CircuitSaveCodec {
         wires = wires,
         vehicleParts = vehicleParts,
         vehicleConnections = vehicleConnections,
+        vehicleCameraOffsetX = vehicleCamX,
+        vehicleCameraOffsetY = vehicleCamY,
+        vehicleZoom = vehicleZoom,
       )
     }
 
@@ -661,6 +683,28 @@ class CircuitSaveStorage(private val savesDir: File) {
       if (!file.exists()) error("Slot $slotIndex is empty")
       file.readText()
     }
+
+  private fun autoSaveFile(): File {
+    if (!savesDir.exists()) savesDir.mkdirs()
+    return File(savesDir, "autosave.json")
+  }
+
+  fun saveAutoSave(snapshot: SavedCircuitSnapshot): Result<Unit> =
+    runCatching {
+      val stamped =
+        snapshot.copy(
+          appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+          savedAtMs = System.currentTimeMillis(),
+        )
+      val json = CircuitSaveCodec.encode(stamped, slotName = "AutoSave")
+      autoSaveFile().writeText(json)
+    }
+
+  fun loadAutoSave(): Result<SavedCircuitSnapshot>? {
+    val file = autoSaveFile()
+    if (!file.exists()) return null
+    return runCatching { CircuitSaveCodec.decode(file.readText()).getOrThrow() }
+  }
 }
 
 private class JsonReader(private val input: String) {

@@ -957,6 +957,7 @@ private fun DrawScope.drawCircuitComponent(
     ComponentType.CEILING,
     ComponentType.MIN,
     ComponentType.MAX,
+    ComponentType.CLAMP,
     ComponentType.STRING_LENGTH -> {
       val outNum = (comp.runtime.outputs["out"] as? SignalValue.NumberVal)?.value ?: 0.0
       val isNonZero = outNum != 0.0
@@ -1877,6 +1878,9 @@ private fun DrawScope.drawCircuitComponent(
           comp.runtime.inputs["in"] ?: SignalValue.Unconnected
         }
       val hasSignal = sig != SignalValue.Unconnected
+      val boundType = comp.runtime.vehicleBoundSignalType
+      val accentColor = boundType?.color ?: AccentCyan
+      val tagLabel = if (comp.connectionTag.isNotBlank()) "#${comp.connectionTag}" else "VEH"
       drawRoundRect(
         color = SurfacePanel,
         topLeft = rectTopLeft,
@@ -1887,6 +1891,7 @@ private fun DrawScope.drawCircuitComponent(
         color =
           when {
             isSelected -> AccentCyan
+            boundType != null -> boundType.color.copy(alpha = 0.85f)
             hasSignal -> AccentCyan.copy(alpha = 0.8f)
             else -> BorderSubtle
           },
@@ -1899,27 +1904,40 @@ private fun DrawScope.drawCircuitComponent(
       drawCenteredText(
         textMeasurer = textMeasurer,
         text = comp.type.shortLabel,
-        center = Offset(center.x, center.y - rectSize.height * 0.17f),
+        center = Offset(center.x, center.y - rectSize.height * 0.24f),
         maxWidth = rectSize.width * 0.88f,
         style =
           TextStyle(
             fontFamily = SpaceGroteskFontFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = (compSize * 0.135f).coerceIn(8f, 15f).sp / density,
-            color = AccentCyan,
+            fontSize = (compSize * 0.125f).coerceIn(8f, 14f).sp / density,
+            color = accentColor,
           ),
       )
       drawCenteredText(
         textMeasurer = textMeasurer,
-        text = if (hasSignal) sig.formatShort().take(9) else "VEH",
-        center = Offset(center.x, center.y + rectSize.height * 0.17f),
+        text = tagLabel,
+        center = Offset(center.x, center.y + rectSize.height * 0.01f),
         maxWidth = rectSize.width * 0.88f,
         style =
           TextStyle(
             fontFamily = JetBrainsMonoFontFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = (compSize * 0.135f).coerceIn(8f, 15f).sp / density,
-            color = if (hasSignal) NodeUniversalWhite else TextMuted,
+            fontSize = (compSize * 0.115f).coerceIn(7f, 13f).sp / density,
+            color = if (comp.connectionTag.isNotBlank()) TextSecondary else TextMuted,
+          ),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = if (hasSignal) sig.formatShort().take(9) else (boundType?.displayName ?: "Uni"),
+        center = Offset(center.x, center.y + rectSize.height * 0.26f),
+        maxWidth = rectSize.width * 0.88f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.12f).coerceIn(7.5f, 13.5f).sp / density,
+            color = if (hasSignal) accentColor else TextMuted,
           ),
       )
     }

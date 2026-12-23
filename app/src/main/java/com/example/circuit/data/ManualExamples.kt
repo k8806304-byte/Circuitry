@@ -576,6 +576,21 @@ object ManualRepository {
           futureUseRecipe = "Combine Greater or Equal (B=2) and Less or Equal (B=6) with AND to detect range 2..6.",
         )
 
+      ComponentType.CLAMP ->
+        ManualEntry(
+          type = type,
+          explanation = "Restricts a Number value to stay within the inclusive range defined by Min and Max. Automatically orders bounds if Min > Max.",
+          formula = "Out = clamp(Val, min(Min, Max), max(Min, Max))",
+          computations =
+            listOf(
+              ComputationRow("Val = 120, Min = -50, Max = 50", "Out = 50"),
+              ComputationRow("Val = -85, Min = -50, Max = 50", "Out = -50"),
+              ComputationRow("Val = 12.345, Min = 0, Max = 20", "Out = 12.345"),
+            ),
+          futureUseTitle = "Wheel Torque & Speed Limiter",
+          futureUseRecipe = "Pass throttle math through Clamp before Source Output to keep wheel speed or torque within safe driving limits.",
+        )
+
       ComponentType.BUTTON ->
         ManualEntry(
           type = type,

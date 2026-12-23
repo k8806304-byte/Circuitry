@@ -580,6 +580,21 @@ enum class ComponentType(
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
       ),
   ),
+  CLAMP(
+    displayName = "Clamp",
+    shortLabel = "CLMP",
+    category = ComponentCategory.GATES,
+    miniCategory = "Numeral",
+    gridSpan = 2,
+    description = "Clamps numeric Val between Min and Max (inclusive, max 3 decimals).",
+    ports =
+      listOf(
+        PortSpec("val", "Val", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.22f),
+        PortSpec("min", "Min", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.50f),
+        PortSpec("max", "Max", NodeDirection.INPUT, SignalType.NUMBER, 0f, 0.78f),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.NUMBER, 1f, 0.50f),
+      ),
+  ),
 
   // --- CONTROL ---
   BUTTON(
@@ -1053,9 +1068,9 @@ data class ComponentConfig(
 
   fun constNumberForPort(portId: String): Double =
     when (portId) {
-      "a", "ind", "ind1", "x" -> constA
-      "b", "ind2", "y" -> constB
-      "in", "action" -> constIn
+      "a", "ind", "ind1", "x", "min" -> constA
+      "b", "ind2", "y", "max" -> constB
+      "in", "action", "val" -> constIn
       "addr" -> memory8Address.coerceIn(1, 8).toDouble()
       else -> 0.0
     }
@@ -1095,6 +1110,7 @@ data class ComponentRuntime(
   val divideByZero: Boolean = false,
   val uiButtonActive: Boolean = false,
   val vehicleInputSignal: SignalValue = SignalValue.Unconnected,
+  val vehicleBoundSignalType: SignalType? = null,
 )
 
 data class CircuitComponent(
@@ -1105,26 +1121,37 @@ data class CircuitComponent(
   val rotationSteps: Int = 0, // 0, 1 (90°), 2 (180°), 3 (270°)
   val config: ComponentConfig = ComponentConfig(),
   val runtime: ComponentRuntime = ComponentRuntime(),
+  val connectionTag: String = "",
 ) {
   val span: Int
     get() = type.gridSpan
 
+  val isSourceBridge: Boolean
+    get() = type == ComponentType.SOURCE_INPUT || type == ComponentType.SOURCE_OUTPUT
+
   fun effectivePorts(): List<PortSpec> =
-    if (type == ComponentType.SCREEN_8X8 && config.screen8x8UseVector2Input) {
-      listOf(
-        PortSpec("vec", "Vec", NodeDirection.INPUT, SignalType.VECTOR2, 0f, 0.30f),
-        PortSpec(
-          "color",
-          "Rgb/Hx",
-          NodeDirection.INPUT,
-          SignalType.HEX_COLOR,
-          0f,
-          0.70f,
-          extraAcceptedTypes = setOf(SignalType.RGB),
-        ),
-      )
-    } else {
-      type.ports
+    when {
+      type == ComponentType.SCREEN_8X8 && config.screen8x8UseVector2Input ->
+        listOf(
+          PortSpec("vec", "Vec", NodeDirection.INPUT, SignalType.VECTOR2, 0f, 0.30f),
+          PortSpec(
+            "color",
+            "Rgb/Hx",
+            NodeDirection.INPUT,
+            SignalType.HEX_COLOR,
+            0f,
+            0.70f,
+            extraAcceptedTypes = setOf(SignalType.RGB),
+          ),
+        )
+      (type == ComponentType.SOURCE_INPUT || type == ComponentType.SOURCE_OUTPUT) &&
+        runtime.vehicleBoundSignalType != null -> {
+        val boundType = runtime.vehicleBoundSignalType
+        type.ports.map { port ->
+          port.copy(signalType = boundType)
+        }
+      }
+      else -> type.ports
     }
 
   fun occupiesCell(cx: Int, cy: Int): Boolean {
@@ -1312,3 +1339,18 @@ fun resolveHexSignalColor(signal: SignalValue?): Color? =
     }
     else -> null
   }
+
+fun generateUniqueConnectionTag(
+  existingTags: Set<String>,
+  random: kotlin.random.Random = kotlin.random.Random,
+): String {
+  repeat(60) {
+    val candidate = String.format(java.util.Locale.US, "%03d", random.nextInt(1, 1000))
+    if (candidate !in existingTags) return candidate
+  }
+  for (n in 1..999) {
+    val candidate = String.format(java.util.Locale.US, "%03d", n)
+    if (candidate !in existingTags) return candidate
+  }
+  return String.format(java.util.Locale.US, "%03d", random.nextInt(1, 1000))
+}

@@ -1025,7 +1025,7 @@ class CircuitSimulatorTest {
     val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
 
-    assertEquals("2.1", decoded.appVersion)
+    assertEquals("2.2", decoded.appVersion)
     val decTouch = decoded.components.first { it.id == "t1" }
     val decSplit = decoded.components.first { it.id == "v1" }
     val decMem = decoded.components.first { it.id == "m1" }
@@ -1413,7 +1413,7 @@ class CircuitSimulatorTest {
         "V1.8 Color & 8MEM",
       )
     val dec = CircuitSaveCodec.decode(json).getOrThrow()
-    assertEquals("2.1", dec.appVersion)
+    assertEquals("2.2", dec.appVersion)
     assertEquals("#A855F7", dec.components.first { it.id == "rgb1" }.config.rgbSourceHex)
     assertEquals(22, dec.components.first { it.id == "hex1" }.config.hexEncoderG)
     assertEquals("#22D3EE", dec.components.first { it.id == "lamp1" }.config.lampDefaultHex)
@@ -1456,11 +1456,11 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals("2.1", report.appVersion)
-      assertEquals(61, ComponentType.entries.size)
-      val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 244 = 259
+      assertEquals("2.2", report.appVersion)
+      assertEquals(62, ComponentType.entries.size)
+      val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 248 = 263
       assertEquals(ComponentType.entries.size * expectedPerComponent, expectedCombos)
-      assertEquals(15799, finalComboCount)
+      assertEquals(16306, finalComboCount)
       assertTrue(report.entries.size >= ComponentType.entries.size + 9)
       assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.BACKEND })
       assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.COLOR })
@@ -1486,7 +1486,7 @@ class CircuitSimulatorTest {
 
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V2.1 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V2.2 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("CATEGORY: COLOR"))
       assertTrue(logText.contains("CATEGORY: UI"))
@@ -1674,9 +1674,9 @@ class CircuitSimulatorTest {
   @Test
   fun `v2_0 update logs expose present and historical versions and open on build mode`() {
     val versions = com.example.circuit.data.UpdateLogsRepository.versions
-    assertTrue(versions.any { it.isPresent && it.version.contains("2.1") })
-    assertTrue(versions.any { !it.isPresent && it.version.contains("2.0") })
-    assertTrue(versions.count { !it.isPresent } >= 7)
+    assertTrue(versions.any { it.isPresent && it.version.contains("2.2") })
+    assertTrue(versions.any { !it.isPresent && it.version.contains("2.1") })
+    assertTrue(versions.count { !it.isPresent } >= 8)
 
     val initialState = com.example.circuit.viewmodel.CircuitUiState()
     assertEquals(com.example.circuit.model.AppMode.BUILD, initialState.appMode)
@@ -2127,5 +2127,133 @@ class CircuitSimulatorTest {
     val defaultState = com.example.circuit.viewmodel.CircuitUiState()
     assertEquals(com.example.circuit.model.CategoryUiStyle.VERTICAL_BAR, defaultState.categoryUiStyle)
     assertFalse(defaultState.isSettingsOpen)
+  }
+
+  @Test
+  fun `v2_2 clamp gate restricts values and handles swapped bounds`() {
+    val cVal = CircuitComponent(id = "val", type = ComponentType.CONSTANT, gridX = 0, gridY = 0, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 120.0))
+    val cMin = CircuitComponent(id = "min", type = ComponentType.CONSTANT, gridX = 0, gridY = 1, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = -50.0))
+    val cMax = CircuitComponent(id = "max", type = ComponentType.CONSTANT, gridX = 0, gridY = 2, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 50.0))
+    val clamp = CircuitComponent(id = "cl", type = ComponentType.CLAMP, gridX = 3, gridY = 1)
+    val wires =
+      listOf(
+        Wire("w1", "val", "out", "cl", "val"),
+        Wire("w2", "min", "out", "cl", "min"),
+        Wire("w3", "max", "out", "cl", "max"),
+      )
+    val high = CircuitSimulator.step(listOf(cVal, cMin, cMax, clamp), wires, 100L).first { it.id == "cl" }
+    assertEquals(SignalValue.NumberVal(50.0), high.runtime.outputs["out"])
+
+    val low = CircuitSimulator.step(listOf(cVal.copy(config = cVal.config.copy(constantNumber = -99.5)), cMin, cMax, clamp), wires, 200L).first { it.id == "cl" }
+    assertEquals(SignalValue.NumberVal(-50.0), low.runtime.outputs["out"])
+
+    val mid = CircuitSimulator.step(listOf(cVal.copy(config = cVal.config.copy(constantNumber = 12.3456)), cMin, cMax, clamp), wires, 300L).first { it.id == "cl" }
+    assertEquals(SignalValue.NumberVal(12.346), mid.runtime.outputs["out"])
+
+    val swapped = CircuitSimulator.step(listOf(clamp.copy(config = ComponentConfig(constIn = 5.0, constA = 20.0, constB = 10.0))), emptyList(), 400L).first()
+    assertEquals(SignalValue.NumberVal(10.0), swapped.runtime.outputs["out"])
+  }
+
+  @Test
+  fun `v2_2 tags dynamic node retyping wedged autosave round-trip and physics overhaul`() {
+    val used = mutableSetOf<String>()
+    repeat(30) {
+      val tag = com.example.circuit.model.generateUniqueConnectionTag(used)
+      assertEquals(3, tag.length)
+      val num = tag.toInt()
+      assertTrue(num in 1..999)
+      assertTrue(used.add(tag))
+    }
+
+    // Dynamic typing: SOURCE_OUTPUT switches from UNIVERSAL to NUMBER when bound
+    val srcOutUnbound = CircuitComponent(id = "so", type = ComponentType.SOURCE_OUTPUT, gridX = 2, gridY = 2, connectionTag = "123")
+    assertEquals(com.example.circuit.model.SignalType.UNIVERSAL, srcOutUnbound.effectivePorts().first { it.id == "in" }.signalType)
+    val srcOutBound = srcOutUnbound.copy(runtime = srcOutUnbound.runtime.copy(vehicleBoundSignalType = com.example.circuit.model.SignalType.NUMBER))
+    assertEquals(com.example.circuit.model.SignalType.NUMBER, srcOutBound.effectivePorts().first { it.id == "in" }.signalType)
+
+    // Wheel wedged + tag + camera + connectionTag autosave round-trip
+    val tempDir = java.io.File.createTempFile("circuit_v22_autosave_", "").apply { delete(); mkdirs() }
+    try {
+      val storage = com.example.circuit.data.CircuitSaveStorage(tempDir)
+      val wheel =
+        com.example.circuit.model.VehiclePart(
+          id = "w1",
+          type = com.example.circuit.model.VehiclePartType.WHEEL_2X2,
+          gridX = 0f,
+          gridY = 0f,
+          wedged = true,
+          tag = "456",
+        )
+      val snap =
+        SavedCircuitSnapshot(
+          appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+          components = listOf(srcOutBound),
+          wires = emptyList(),
+          vehicleParts = listOf(wheel),
+          vehicleConnections = emptyList(),
+          vehicleCameraOffsetX = 12.5f,
+          vehicleCameraOffsetY = -8.25f,
+          vehicleZoom = 1.4f,
+        )
+      assertTrue(storage.saveAutoSave(snap).isSuccess)
+      val loaded = storage.loadAutoSave()?.getOrThrow()
+      assertNotNull(loaded)
+      assertEquals("123", loaded!!.components.first().connectionTag)
+      assertTrue(loaded.vehicleParts.first().wedged)
+      assertEquals("456", loaded.vehicleParts.first().tag)
+      assertEquals(12.5f, loaded.vehicleCameraOffsetX, 1e-4f)
+      assertEquals(-8.25f, loaded.vehicleCameraOffsetY, 1e-4f)
+      assertEquals(1.4f, loaded.vehicleZoom, 1e-4f)
+    } finally {
+      tempDir.deleteRecursively()
+    }
+
+    // Physics overhaul: unbalanced heavy tower on one wheel tips over; balanced vehicle drives with torque & speed
+    val baseWheel = com.example.circuit.model.VehiclePart(id = "wl", type = com.example.circuit.model.VehiclePartType.WHEEL_2X2, gridX = 0f, gridY = 0f, tag = "001")
+    val overhang = listOf(
+      baseWheel,
+      com.example.circuit.model.VehiclePart(id = "b1", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 4f, gridY = 1f, width = 3f, height = 2f),
+      com.example.circuit.model.VehiclePart(id = "b2", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 5f, gridY = 3f, width = 3f, height = 2f),
+    )
+    var tipState = com.example.circuit.model.GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f)
+    repeat(20) {
+      tipState =
+        com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+          state = tipState,
+          parts = overhang,
+          connections = emptyList(),
+          components = emptyList(),
+          dtSec = 0.05f,
+        )
+    }
+    assertTrue("Expected positive mass, weight & inertia", tipState.totalMass > 15f && tipState.totalWeight > 300f && tipState.inertia > 0f)
+    assertTrue("Expected unbalanced vehicle to tip or rotate", tipState.isTipping || kotlin.math.abs(tipState.angleRad) > 0.01f)
+
+    // Powered wheel with both Speed & Torque connections moves forward
+    val cSpd = CircuitComponent(id = "cSpd", type = ComponentType.CONSTANT, gridX = 0, gridY = 0, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 25.0))
+    val soSpd = CircuitComponent(id = "soSpd", type = ComponentType.SOURCE_OUTPUT, gridX = 2, gridY = 0, connectionTag = "101")
+    val cTrq = CircuitComponent(id = "cTrq", type = ComponentType.CONSTANT, gridX = 0, gridY = 2, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 80.0))
+    val soTrq = CircuitComponent(id = "soTrq", type = ComponentType.SOURCE_OUTPUT, gridX = 2, gridY = 2, connectionTag = "102")
+    val driveWires = listOf(Wire("ws", "cSpd", "out", "soSpd", "in"), Wire("wt", "cTrq", "out", "soTrq", "in"))
+    val stepped = CircuitSimulator.step(listOf(cSpd, soSpd, cTrq, soTrq), driveWires, 100L)
+    val conns =
+      listOf(
+        com.example.circuit.model.VehicleConnection(id = "vc1", fromComponentId = "soSpd", fromPortId = "out", toVehiclePartId = "wl", toInputId = "speed"),
+        com.example.circuit.model.VehicleConnection(id = "vc2", fromComponentId = "soTrq", fromPortId = "out", toVehiclePartId = "wl", toInputId = "torque"),
+      )
+    val wheelRight = baseWheel.copy(id = "wr", gridX = 3f, tag = "002")
+    var driveState = com.example.circuit.model.GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f)
+    repeat(15) {
+      driveState =
+        com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+          state = driveState,
+          parts = listOf(baseWheel, wheelRight),
+          connections = conns,
+          components = stepped,
+          dtSec = 0.05f,
+        )
+    }
+    assertTrue("Expected vehicle to accelerate forward with Torque + Speed", driveState.vehicleX > 0.5f && driveState.vx > 0f)
+    assertTrue("Expected non-zero wheel torque readout", driveState.activeTorqueCmd > 0f)
   }
 }

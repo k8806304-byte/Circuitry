@@ -363,6 +363,7 @@ fun describeComponentBackend(
       ComponentType.LESS_THAN -> "Out = (A < B)"
       ComponentType.GREATER_OR_EQUAL -> "Out = (A >= B)"
       ComponentType.LESS_OR_EQUAL -> "Out = (A <= B)"
+      ComponentType.CLAMP -> "Out = clamp(Val, min(Min,Max), max(Min,Max))"
       ComponentType.BUTTON -> if (comp.config.buttonToggleable) "Toggle Bool ON/OFF" else "400ms Bool Pulse"
       ComponentType.DUAL_BUTTON -> "Dual independent Bool outputs A & B"
       ComponentType.SIGNAL_EDGE -> "Rising Bool edge -> 220ms pulse"
@@ -390,8 +391,8 @@ fun describeComponentBackend(
       ComponentType.TOUCHSCREEN -> "Screen tap (wx, wy) -> Vector2"
       ComponentType.TOUCHSCREEN_COMPONENT -> "Component-only tap (wx, wy) -> Vector2"
       ComponentType.UI_PLACER -> "On-screen Grounds HUD button (${comp.config.uiPlacerLabel}) -> Bool"
-      ComponentType.SOURCE_INPUT -> "Vehicle telemetry connection (grayed node) -> Out (Uni)"
-      ComponentType.SOURCE_OUTPUT -> "Logics Universal In -> Vehicle Connection node (grayed out)"
+      ComponentType.SOURCE_INPUT -> "Vehicle telemetry (#${comp.connectionTag.ifBlank { "---" }}) -> Out (${comp.runtime.vehicleBoundSignalType?.displayName ?: "Uni"})"
+      ComponentType.SOURCE_OUTPUT -> "Logics In -> Vehicle Content (#${comp.connectionTag.ifBlank { "---" }}, ${comp.runtime.vehicleBoundSignalType?.displayName ?: "Uni"})"
     }
 
   val fallbacksList = buildList {
@@ -437,6 +438,11 @@ fun describeComponentBackend(
       ComponentType.LESS_OR_EQUAL -> {
         add("A=${formatNumberClean(comp.config.constA)}")
         add("B=${formatNumberClean(comp.config.constB)}")
+      }
+      ComponentType.CLAMP -> {
+        add("Val=${formatNumberClean(comp.config.constIn)}")
+        add("Min=${formatNumberClean(comp.config.constA)}")
+        add("Max=${formatNumberClean(comp.config.constB)}")
       }
       ComponentType.CONSTANT ->
         when (comp.config.constantMode) {
@@ -530,9 +536,9 @@ fun describeComponentBackend(
       ComponentType.TOUCHSCREEN_COMPONENT ->
         "Tap=(${formatNumberClean(comp.runtime.touchX)},${formatNumberClean(comp.runtime.touchY)})"
       ComponentType.SOURCE_INPUT ->
-        "VehIn=${comp.runtime.vehicleInputSignal.formatShort()} (No wire)"
+        "#${comp.connectionTag.ifBlank { "---" }} | VehIn=${comp.runtime.vehicleInputSignal.formatShort()}"
       ComponentType.SOURCE_OUTPUT ->
-        "Out=${(comp.runtime.inputs["in"] ?: SignalValue.Unconnected).formatShort()} (Veh only)"
+        "#${comp.connectionTag.ifBlank { "---" }} | Out=${(comp.runtime.inputs["in"] ?: SignalValue.Unconnected).formatShort()}"
       else ->
         if (comp.runtime.divideByZero) {
           "Fault: divByZero=TRUE"

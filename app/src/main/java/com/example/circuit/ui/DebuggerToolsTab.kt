@@ -773,6 +773,33 @@ private fun LiveComponentPropertyCard(
             }
           }
 
+          ComponentType.CLAMP -> {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              DbgNumberField(
+                label = if (isPortWired.contains("val")) "Val (Wired)" else "Val",
+                value = comp.config.constIn,
+                enabled = !isPortWired.contains("val"),
+                onApply = onUpdateConstIn,
+              )
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DbgNumberField(
+                  label = if (isPortWired.contains("min")) "Min (Wired)" else "Min",
+                  value = comp.config.constA,
+                  enabled = !isPortWired.contains("min"),
+                  onApply = onUpdateConstA,
+                  modifier = Modifier.weight(1f),
+                )
+                DbgNumberField(
+                  label = if (isPortWired.contains("max")) "Max (Wired)" else "Max",
+                  value = comp.config.constB,
+                  enabled = !isPortWired.contains("max"),
+                  onApply = onUpdateConstB,
+                  modifier = Modifier.weight(1f),
+                )
+              }
+            }
+          }
+
           ComponentType.ABSOLUTE,
           ComponentType.NEGATE,
           ComponentType.FLOOR,

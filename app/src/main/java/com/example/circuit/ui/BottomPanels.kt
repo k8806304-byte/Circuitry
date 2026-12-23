@@ -1391,11 +1391,6 @@ private fun ConfigurationPartialPanel(
               style = MaterialTheme.typography.titleMedium,
               color = TextPrimary,
             )
-            Text(
-              text = "${comp.type.category.displayName} • ${(comp.rotationSteps % 4) * 90}°",
-              style = MaterialTheme.typography.labelSmall,
-              color = TextMuted,
-            )
           }
           Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             IconButton(
@@ -1755,6 +1750,39 @@ private fun ConfigurationPartialPanel(
               onUpdateConstB = { onUpdateConstB(comp.id, it) },
             )
           }
+          ComponentType.CLAMP -> {
+            val wiredVal = wires.any { it.toComponentId == comp.id && it.toPortId == "val" }
+            val wiredMin = wires.any { it.toComponentId == comp.id && it.toPortId == "min" }
+            val wiredMax = wires.any { it.toComponentId == comp.id && it.toPortId == "max" }
+            val outSig = (comp.runtime.outputs["out"] ?: SignalValue.NumberVal(0.0)).formatShort()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              ConstantNumberRow(
+                label = "Value",
+                value = comp.config.constIn,
+                isWired = wiredVal,
+                onValueChanged = { onUpdateConstIn(comp.id, it) },
+                testTagPrefix = "clamp_val",
+              )
+              ConstantNumberRow(
+                label = "Min",
+                value = comp.config.constA,
+                isWired = wiredMin,
+                onValueChanged = { onUpdateConstA(comp.id, it) },
+                testTagPrefix = "clamp_min",
+              )
+              ConstantNumberRow(
+                label = "Max",
+                value = comp.config.constB,
+                isWired = wiredMax,
+                onValueChanged = { onUpdateConstB(comp.id, it) },
+                testTagPrefix = "clamp_max",
+              )
+              CurrentOutputCard(
+                outText = outSig,
+                valueColor = NodeNumberGreen,
+              )
+            }
+          }
           ComponentType.VECTOR2_COMBINER -> {
             val wiredX = wires.any { it.toComponentId == comp.id && it.toPortId == "x" }
             val wiredY = wires.any { it.toComponentId == comp.id && it.toPortId == "y" }
@@ -1869,29 +1897,47 @@ private fun ConfigurationPartialPanel(
           }
           ComponentType.SOURCE_INPUT -> {
             val outSig = comp.runtime.outputs["out"] ?: SignalValue.Unconnected
+            val boundType = comp.runtime.vehicleBoundSignalType ?: SignalType.UNIVERSAL
+            val tagText = comp.connectionTag.ifBlank { "---" }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
               Text(
-                text = "Veh node accepts Vehicle Connections only (grayed out; no regular Circuitry wires). Bind a Vehicle telemetry source via Connections.",
+                text = "Tag #$tagText • Mode: ${boundType.displayName}",
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = JetBrainsMonoFontFamily,
+                color = if (comp.runtime.vehicleBoundSignalType != null) boundType.color else AccentCyan,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = "Receives vehicle telemetry via Connections. Universal node automatically adapts to the linked signal type.",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
               )
               CurrentOutputCard(
                 outText = outSig.formatShort(),
-                valueColor = NodeUniversalWhite,
+                valueColor = boundType.color,
               )
             }
           }
           ComponentType.SOURCE_OUTPUT -> {
             val inSig = comp.runtime.inputs["in"] ?: SignalValue.Unconnected
+            val boundType = comp.runtime.vehicleBoundSignalType ?: SignalType.UNIVERSAL
+            val tagText = comp.connectionTag.ifBlank { "---" }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
               Text(
-                text = "In accepts any Universal Circuitry wire; Veh node is exposed exclusively to Vehicle Connections (grayed out; no regular wires).",
+                text = "Tag #$tagText • Mode: ${boundType.displayName}",
+                style = MaterialTheme.typography.labelMedium,
+                fontFamily = JetBrainsMonoFontFamily,
+                color = if (comp.runtime.vehicleBoundSignalType != null) boundType.color else AccentCyan,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = "Bridges Circuitry signal into a tagged Ingrounds Content connection. Universal node adapts to the required type when linked.",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
               )
               CurrentOutputCard(
                 outText = inSig.formatShort(),
-                valueColor = NodeUniversalWhite,
+                valueColor = boundType.color,
               )
             }
           }

@@ -8,6 +8,14 @@ enum class VehicleCategory(val displayName: String) {
   MOVEMENT("Movement"),
 }
 
+data class ContentConnectionPortSpec(
+  val id: String,
+  val label: String,
+  val signalType: SignalType,
+  val direction: NodeDirection,
+  val description: String,
+)
+
 enum class VehiclePartType(
   val displayName: String,
   val shortLabel: String,
@@ -17,7 +25,9 @@ enum class VehiclePartType(
   val uniformScale: Boolean,
   val minSize: Float,
   val maxSize: Float,
+  val baseDensity: Float = 1.0f,
   val hasWheelConfig: Boolean = false,
+  val connectionPorts: List<ContentConnectionPortSpec> = emptyList(),
 ) {
   BLOCK_1X1(
     displayName = "1x1 Block",
@@ -28,6 +38,7 @@ enum class VehiclePartType(
     uniformScale = false,
     minSize = 0.5f,
     maxSize = 8f,
+    baseDensity = 1.4f,
   ),
   WEDGE_1X1(
     displayName = "1x1 Wedge",
@@ -38,6 +49,7 @@ enum class VehiclePartType(
     uniformScale = false,
     minSize = 0.5f,
     maxSize = 8f,
+    baseDensity = 0.75f,
   ),
   WHEEL_2X2(
     displayName = "2x2 Wheel",
@@ -48,7 +60,25 @@ enum class VehiclePartType(
     uniformScale = true,
     minSize = 1f,
     maxSize = 5f,
+    baseDensity = 1.1f,
     hasWheelConfig = true,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "torque",
+          label = "Torque",
+          signalType = SignalType.NUMBER,
+          direction = NodeDirection.INPUT,
+          description = "How strong the rotation is",
+        ),
+        ContentConnectionPortSpec(
+          id = "speed",
+          label = "Speed",
+          signalType = SignalType.NUMBER,
+          direction = NodeDirection.INPUT,
+          description = "Negative backward / positive forward",
+        ),
+      ),
   ),
 }
 
@@ -62,12 +92,24 @@ data class VehiclePart(
   val rotationSteps: Int = 0, // 0, 1, 2, 3
   val wheelSpeed: Double = 10.0,
   val wheelTorque: Double = 20.0,
+  val wedged: Boolean = false,
+  val tag: String = "",
 ) {
   val centerX: Float
     get() = gridX + width * 0.5f
 
   val centerY: Float
     get() = gridY + height * 0.5f
+
+  val hasConnections: Boolean
+    get() = type.connectionPorts.isNotEmpty()
+
+  val mass: Float
+    get() {
+      val area = (width * height).coerceAtLeast(0.1f)
+      val wedgeFactor = if (type == VehiclePartType.WHEEL_2X2 && wedged) 0.9f else 1.0f
+      return area * type.baseDensity * wedgeFactor
+    }
 
   fun containsPoint(worldX: Float, worldY: Float, padding: Float = 0.12f): Boolean =
     worldX >= gridX - padding &&
@@ -119,12 +161,13 @@ enum class VehicleTelemetrySource(
   val id: String,
   val displayName: String,
   val shortLabel: String,
+  val signalType: SignalType = SignalType.NUMBER,
 ) {
-  VEHICLE_VX("veh_vx", "Vehicle Speed (vx)", "Vel X"),
-  VEHICLE_X("veh_x", "Vehicle Position X (m)", "Pos X"),
-  VEHICLE_Y("veh_y", "Vehicle Altitude Y (m)", "Alt Y"),
-  VEHICLE_POS("veh_pos", "Vehicle Pos (X, Y)", "Pos Vec2"),
-  WHEEL_SPEED("wheel_speed", "Wheel Driven Speed", "Whl Spd"),
+  VEHICLE_VX("veh_vx", "Vehicle Speed (vx)", "Vel X", SignalType.NUMBER),
+  VEHICLE_X("veh_x", "Vehicle Position X (m)", "Pos X", SignalType.NUMBER),
+  VEHICLE_Y("veh_y", "Vehicle Altitude Y (m)", "Alt Y", SignalType.NUMBER),
+  VEHICLE_POS("veh_pos", "Vehicle Pos (X, Y)", "Pos Vec2", SignalType.VECTOR2),
+  WHEEL_SPEED("wheel_speed", "Wheel Driven Speed", "Whl Spd", SignalType.NUMBER),
 }
 
 data class VehicleConnection(
@@ -146,6 +189,19 @@ data class GroundsPhysicsState(
   val vx: Float = 0f,
   val vy: Float = 0f,
   val angleRad: Float = 0f,
+  val angularVelocity: Float = 0f,
   val wheelAngleRad: Float = 0f,
   val activeSpeedCmd: Float = 0f,
+  val activeTorqueCmd: Float = 0f,
+  val totalMass: Float = 0f,
+  val totalWeight: Float = 0f,
+  val comLocalX: Float = 0f,
+  val comLocalY: Float = 0f,
+  val inertia: Float = 1f,
+  val netForceX: Float = 0f,
+  val frictionForce: Float = 0f,
+  val netTorque: Float = 0f,
+  val isBalanced: Boolean = true,
+  val isTipping: Boolean = false,
+  val wheelCountGrounded: Int = 0,
 )
