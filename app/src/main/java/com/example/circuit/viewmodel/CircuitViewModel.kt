@@ -17,6 +17,7 @@ import com.example.circuit.engine.DebuggerCategory
 import com.example.circuit.engine.GroundsPhysicsEngine
 import com.example.circuit.engine.WireValidationResult
 import com.example.circuit.model.AppMode
+import com.example.circuit.model.CategoryUiStyle
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentCategory
 import com.example.circuit.model.ComponentConfig
@@ -29,8 +30,10 @@ import com.example.circuit.model.SignalValue
 import com.example.circuit.model.ToolMode
 import com.example.circuit.model.VehicleCategory
 import com.example.circuit.model.VehicleConnection
+import com.example.circuit.model.VehicleConnectionDirection
 import com.example.circuit.model.VehiclePart
 import com.example.circuit.model.VehiclePartType
+import com.example.circuit.model.VehicleTelemetrySource
 import com.example.circuit.model.Wire
 import com.example.circuit.model.normalizeHexColor
 import com.example.circuit.model.rotateNormCoords
@@ -78,6 +81,8 @@ data class CircuitUiState(
   val isUpdateLogOpen: Boolean = true,
   val isManualOpen: Boolean = false,
   val isSavesOpen: Boolean = false,
+  val isSettingsOpen: Boolean = false,
+  val categoryUiStyle: CategoryUiStyle = CategoryUiStyle.VERTICAL_BAR,
   val isBugTesterOpen: Boolean = false,
   val isBugTesterRunning: Boolean = false,
   val hasUnreadBugReport: Boolean = false,
@@ -109,6 +114,13 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       CircuitUiState(
         saveSlots = saveStorage.listSlots(),
         hasSeenOverviewTips = prefs.getBoolean("has_seen_overview_tips", false),
+        categoryUiStyle =
+          runCatching {
+            CategoryUiStyle.valueOf(
+              prefs.getString("category_ui_style", CategoryUiStyle.VERTICAL_BAR.name)
+                ?: CategoryUiStyle.VERTICAL_BAR.name,
+            )
+          }.getOrDefault(CategoryUiStyle.VERTICAL_BAR),
       ),
     )
   val uiState: StateFlow<CircuitUiState> = _uiState.asStateFlow()
@@ -124,12 +136,63 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
+  private fun applyVehicleTelemetryInputs(
+    components: List<CircuitComponent>,
+    vehicleConnections: List<VehicleConnection>,
+    groundsState: GroundsPhysicsState,
+    vehicleParts: List<VehiclePart>,
+  ): List<CircuitComponent> {
+    val compById = components.associateBy { it.id }
+    val vehicleInputs =
+      vehicleConnections.filter { it.direction == VehicleConnectionDirection.VEHICLE_TO_LOGICS }
+        .associateBy { it.toComponentId }
+    if (vehicleInputs.isEmpty() && components.none { it.type == ComponentType.SOURCE_INPUT }) {
+      return components
+    }
+    return components.map { comp ->
+      if (comp.type != ComponentType.SOURCE_INPUT) {
+        comp
+      } else {
+        val conn = vehicleInputs[comp.id]
+        val nextSignal =
+          if (conn != null) {
+            GroundsPhysicsEngine.resolveVehicleTelemetrySignal(
+              conn = conn,
+              state = groundsState,
+              parts = vehicleParts,
+              connections = vehicleConnections,
+              componentsById = compById,
+            )
+          } else {
+            SignalValue.Unconnected
+          }
+        if (nextSignal == comp.runtime.vehicleInputSignal) {
+          comp
+        } else {
+          comp.copy(runtime = comp.runtime.copy(vehicleInputSignal = nextSignal))
+        }
+      }
+    }
+  }
+
   private fun tickSimulation() {
     val now = System.currentTimeMillis()
     _uiState.update { state ->
-      val updated = CircuitSimulator.step(state.components, state.wires, now)
+      val withTelemetry =
+        applyVehicleTelemetryInputs(
+          components = state.components,
+          vehicleConnections = state.vehicleConnections,
+          groundsState = state.groundsState,
+          vehicleParts = state.vehicleParts,
+        )
+      val updated = CircuitSimulator.step(withTelemetry, state.wires, now)
       val anyModalBlockingPhysics =
-        state.isUpdateLogOpen || state.isManualOpen || state.isSavesOpen || state.isBugTesterOpen || state.isConnectionsOpen
+        state.isUpdateLogOpen ||
+          state.isManualOpen ||
+          state.isSavesOpen ||
+          state.isSettingsOpen ||
+          state.isBugTesterOpen ||
+          state.isConnectionsOpen
       val nextGrounds =
         if (state.appMode == AppMode.GROUNDS && state.placingUiComponentId == null && !anyModalBlockingPhysics) {
           GroundsPhysicsEngine.stepVehicle(
@@ -186,6 +249,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         isConnectionsOpen = target,
         isManualOpen = false,
         isSavesOpen = false,
+        isSettingsOpen = false,
         isBugTesterOpen = false,
         isUpdateLogOpen = false,
       )
@@ -292,7 +356,10 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       val id = state.selectedVehiclePartId ?: return@update state
       state.copy(
         vehicleParts = state.vehicleParts.filterNot { it.id == id },
-        vehicleConnections = state.vehicleConnections.filterNot { it.toVehiclePartId == id },
+        vehicleConnections =
+          state.vehicleConnections.filterNot {
+            it.toVehiclePartId == id || it.fromVehiclePartId == id
+          },
         selectedVehiclePartId = null,
       )
     }
@@ -338,16 +405,52 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     _uiState.update { state ->
       val filtered =
         state.vehicleConnections.filterNot {
-          it.toVehiclePartId == wheelPartId && it.toInputId == inputId
+          it.direction == VehicleConnectionDirection.LOGICS_TO_VEHICLE &&
+            it.toVehiclePartId == wheelPartId &&
+            it.toInputId == inputId
         }
       val added =
         VehicleConnection(
+          direction = VehicleConnectionDirection.LOGICS_TO_VEHICLE,
           fromComponentId = fromComponentId,
           fromPortId = fromPortId,
           toVehiclePartId = wheelPartId,
           toInputId = inputId,
         )
       state.copy(vehicleConnections = filtered + added)
+    }
+  }
+
+  fun connectVehicleTelemetryToSourceInput(
+    telemetrySource: VehicleTelemetrySource,
+    fromPartId: String = "",
+    toComponentId: String,
+  ) {
+    _uiState.update { state ->
+      val filtered =
+        state.vehicleConnections.filterNot {
+          it.direction == VehicleConnectionDirection.VEHICLE_TO_LOGICS &&
+            it.toComponentId == toComponentId &&
+            it.toPortId == "in"
+        }
+      val added =
+        VehicleConnection(
+          direction = VehicleConnectionDirection.VEHICLE_TO_LOGICS,
+          fromVehiclePartId = fromPartId,
+          fromTelemetryId = telemetrySource.id,
+          toComponentId = toComponentId,
+          toPortId = "in",
+        )
+      val nextConns = filtered + added
+      val withTelemetry =
+        applyVehicleTelemetryInputs(
+          components = state.components,
+          vehicleConnections = nextConns,
+          groundsState = state.groundsState,
+          vehicleParts = state.vehicleParts,
+        )
+      val stepped = CircuitSimulator.step(withTelemetry, state.wires, System.currentTimeMillis())
+      state.copy(vehicleConnections = nextConns, components = stepped)
     }
   }
 
@@ -444,8 +547,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       val w = (widthDp ?: cfg.uiPlacerWidthDp).coerceIn(48f, 240f)
       val h = (heightDp ?: cfg.uiPlacerHeightDp).coerceIn(48f, 200f)
       cfg.copy(
-        uiPlacerX = (normX ?: cfg.uiPlacerX).coerceIn(0.06f, 0.94f),
-        uiPlacerY = (normY ?: cfg.uiPlacerY).coerceIn(0.12f, 0.90f),
+        uiPlacerX = (normX ?: cfg.uiPlacerX).coerceIn(0.04f, 0.96f),
+        uiPlacerY = (normY ?: cfg.uiPlacerY).coerceIn(0.06f, 0.94f),
         uiPlacerWidthDp = w,
         uiPlacerHeightDp = h,
         uiPlacerSize = roundMax3Decimals(((w + h) * 0.5).toDouble()),
@@ -473,6 +576,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         isUpdateLogOpen = true,
         isManualOpen = false,
         isSavesOpen = false,
+        isSettingsOpen = false,
         isBugTesterOpen = false,
       )
     }
@@ -484,7 +588,13 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   fun openManual() {
     _uiState.update {
-      it.copy(isManualOpen = true, isSavesOpen = false, isBugTesterOpen = false, isUpdateLogOpen = false)
+      it.copy(
+        isManualOpen = true,
+        isSavesOpen = false,
+        isSettingsOpen = false,
+        isBugTesterOpen = false,
+        isUpdateLogOpen = false,
+      )
     }
   }
 
@@ -497,6 +607,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       it.copy(
         isSavesOpen = true,
         isManualOpen = false,
+        isSettingsOpen = false,
         isBugTesterOpen = false,
         isUpdateLogOpen = false,
         saveSlots = saveStorage.listSlots(),
@@ -508,6 +619,28 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     _uiState.update { it.copy(isSavesOpen = false) }
   }
 
+  fun openSettings() {
+    _uiState.update {
+      it.copy(
+        isSettingsOpen = true,
+        isManualOpen = false,
+        isSavesOpen = false,
+        isBugTesterOpen = false,
+        isUpdateLogOpen = false,
+        isConnectionsOpen = false,
+      )
+    }
+  }
+
+  fun closeSettings() {
+    _uiState.update { it.copy(isSettingsOpen = false) }
+  }
+
+  fun setCategoryUiStyle(style: CategoryUiStyle) {
+    prefs.edit().putString("category_ui_style", style.name).apply()
+    _uiState.update { it.copy(categoryUiStyle = style) }
+  }
+
   fun openBugTester() {
     val state = _uiState.value
     _uiState.update {
@@ -515,6 +648,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         isBugTesterOpen = true,
         isManualOpen = false,
         isSavesOpen = false,
+        isSettingsOpen = false,
         isUpdateLogOpen = false,
         hasUnreadBugReport = false,
       )
@@ -530,6 +664,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     _uiState.update {
       it.copy(
         isBugTesterOpen = true,
+        isSettingsOpen = false,
         isBugTesterRunning = true,
         hasUnreadBugReport = false,
         bugTestProgress =
@@ -537,7 +672,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
             completedTests = 0,
             totalTests = CircuitBugTesterBot.expectedTotalSuites(snapshot.components.isNotEmpty()),
             currentCategory = DebuggerCategory.BACKEND,
-            currentPhase = "Starting V2.0 Debugger",
+            currentPhase = "Starting V2.1 Debugger",
             currentTarget =
               "Auditing backend & ${CircuitBugTesterBot.totalConnectionCombinations()} wiring combos...",
             currentTaskDetail =
@@ -744,9 +879,16 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   }
 
   private fun applyLoadedSnapshot(snapshot: SavedCircuitSnapshot, hint: String) {
-    val stepped =
-      CircuitSimulator.step(snapshot.components, snapshot.wires, System.currentTimeMillis())
     _uiState.update { state ->
+      val withTelemetry =
+        applyVehicleTelemetryInputs(
+          components = snapshot.components,
+          vehicleConnections = snapshot.vehicleConnections,
+          groundsState = state.groundsState,
+          vehicleParts = snapshot.vehicleParts,
+        )
+      val stepped =
+        CircuitSimulator.step(withTelemetry, snapshot.wires, System.currentTimeMillis())
       state.copy(
         components = stepped,
         wires = snapshot.wires,
@@ -1075,7 +1217,9 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       val remainingWires =
         state.wires.filterNot { it.fromComponentId == componentId || it.toComponentId == componentId }
       val remainingVehicleConns =
-        state.vehicleConnections.filterNot { it.fromComponentId == componentId }
+        state.vehicleConnections.filterNot {
+          it.fromComponentId == componentId || it.toComponentId == componentId
+        }
       val stepped =
         CircuitSimulator.step(remainingComponents, remainingWires, System.currentTimeMillis())
       val inspectId =
@@ -1184,6 +1328,18 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   fun onNodeTapped(node: NodeRef) {
     val state = _uiState.value
+    val tappedComp = state.components.find { it.id == node.componentId }
+    val tappedPort = tappedComp?.effectivePorts()?.find { it.id == node.portId }
+    if (tappedPort?.vehicleConnectionOnly == true) {
+      _uiState.update {
+        it.copy(
+          selectedWireOrigin = null,
+          statusHint = "Vehicle connection node only (use Connections)",
+          statusHintIsError = true,
+        )
+      }
+      return
+    }
     val origin = state.selectedWireOrigin
     if (origin == null) {
       _uiState.update {

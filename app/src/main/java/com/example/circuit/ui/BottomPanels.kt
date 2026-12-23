@@ -56,6 +56,8 @@ import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Memory
@@ -66,10 +68,12 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.SdCard
 import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -87,6 +91,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -107,10 +112,12 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.circuit.engine.BugTestProgress
+import com.example.circuit.model.CategoryUiStyle
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentCategory
 import com.example.circuit.model.ComponentType
@@ -121,6 +128,7 @@ import com.example.circuit.model.SignalType
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.ToolMode
 import com.example.circuit.model.Wire
+import kotlinx.coroutines.delay
 import com.example.circuit.model.formatNumberClean
 import com.example.circuit.model.formatShort
 import com.example.circuit.model.hexToComposeColor
@@ -170,6 +178,7 @@ fun RightBuildControls(
   onConfirm: () -> Unit,
   onCancel: () -> Unit,
   onRotate: () -> Unit,
+  extraEndPadding: Dp = 14.dp,
   modifier: Modifier = Modifier,
 ) {
   AnimatedVisibility(
@@ -180,7 +189,7 @@ fun RightBuildControls(
   ) {
     val isValid = pendingPlacement?.isValidSpot ?: false
     Column(
-      modifier = Modifier.padding(end = 14.dp),
+      modifier = Modifier.padding(end = extraEndPadding),
       verticalArrangement = Arrangement.spacedBy(12.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -248,16 +257,325 @@ fun RightBuildControls(
 }
 
 @Composable
+fun LeftVerticalToolsRail(
+  activeTool: ToolMode,
+  onSelectTool: (ToolMode) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var expandedTool by remember { mutableStateOf<ToolMode?>(null) }
+  var revealCounter by remember { mutableIntStateOf(0) }
+
+  LaunchedEffect(expandedTool, revealCounter) {
+    if (expandedTool != null) {
+      delay(1400L)
+      expandedTool = null
+    }
+  }
+
+  val toolItems =
+    listOf(
+      Triple(ToolMode.BUILD, Icons.Rounded.GridView, stringResource(R.string.tool_build) to ActionConfirmGreen),
+      Triple(ToolMode.WIRING, Icons.Rounded.Cable, stringResource(R.string.tool_wire) to NodeBoolOrange),
+      Triple(ToolMode.CONFIGURE, Icons.Rounded.Tune, stringResource(R.string.tool_config) to AccentCyan),
+      Triple(ToolMode.OVERVIEW, Icons.Rounded.Visibility, stringResource(R.string.tool_overview) to NodeVectorPurple),
+    )
+
+  Column(
+    modifier =
+      modifier
+        .padding(start = 10.dp)
+        .clip(RoundedCornerShape(18.dp))
+        .background(SurfacePanel.copy(alpha = 0.94f))
+        .border(1.dp, BorderSubtle, RoundedCornerShape(18.dp))
+        .padding(horizontal = 5.dp, vertical = 6.dp),
+    verticalArrangement = Arrangement.spacedBy(5.dp),
+    horizontalAlignment = Alignment.Start,
+  ) {
+    toolItems.forEach { (tool, icon, labelAccent) ->
+      val (label, accent) = labelAccent
+      val isSelected = activeTool == tool
+      val isExpanded = expandedTool == tool
+      val tag =
+        when (tool) {
+          ToolMode.BUILD -> "tool_build_button"
+          ToolMode.WIRING -> "tool_wire_button"
+          ToolMode.CONFIGURE -> "tool_config_button"
+          ToolMode.OVERVIEW -> "tool_overview_button"
+          ToolMode.INTERACT -> "tool_interact_button"
+        }
+
+      Row(
+        modifier =
+          Modifier
+            .heightIn(min = 48.dp)
+            .animateContentSize(
+              animationSpec =
+                spring(
+                  dampingRatio = Spring.DampingRatioNoBouncy,
+                  stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
+            .clip(RoundedCornerShape(13.dp))
+            .background(if (isSelected) accent.copy(alpha = 0.18f) else Color.Transparent)
+            .border(
+              width = if (isSelected) 1.2.dp else 0.dp,
+              color = if (isSelected) accent.copy(alpha = 0.78f) else Color.Transparent,
+              shape = RoundedCornerShape(13.dp),
+            )
+            .clickable {
+              val becomingActive = activeTool != tool
+              onSelectTool(tool)
+              if (becomingActive) {
+                expandedTool = tool
+                revealCounter++
+              } else {
+                expandedTool = null
+              }
+            }
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+      ) {
+        Icon(
+          imageVector = icon,
+          contentDescription = label,
+          tint = if (isSelected) accent else TextSecondary,
+          modifier = Modifier.size(21.dp),
+        )
+        AnimatedVisibility(
+          visible = isExpanded,
+          enter = expandHorizontally() + fadeIn(),
+          exit = shrinkHorizontally() + fadeOut(),
+        ) {
+          Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp),
+            color = if (isSelected) accent else TextPrimary,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun RightVerticalCategoriesRail(
+  activeCategory: ComponentCategory,
+  onSelectCategory: (ComponentCategory) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var expandedCategory by remember { mutableStateOf<ComponentCategory?>(null) }
+  var revealCounter by remember { mutableIntStateOf(0) }
+
+  LaunchedEffect(expandedCategory, revealCounter) {
+    if (expandedCategory != null) {
+      delay(1400L)
+      expandedCategory = null
+    }
+  }
+
+  Column(
+    modifier =
+      modifier
+        .padding(end = 10.dp)
+        .heightIn(max = 260.dp)
+        .clip(RoundedCornerShape(18.dp))
+        .background(SurfacePanel.copy(alpha = 0.94f))
+        .border(1.dp, BorderSubtle, RoundedCornerShape(18.dp))
+        .verticalScroll(rememberScrollState())
+        .padding(horizontal = 5.dp, vertical = 6.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+    horizontalAlignment = Alignment.End,
+  ) {
+    ComponentCategory.entries.forEach { category ->
+      val isSelected = category == activeCategory
+      val isExpanded = expandedCategory == category
+      val accent = categoryAccentColor(category)
+      val icon = categoryIconForPanel(category)
+
+      Row(
+        modifier =
+          Modifier
+            .heightIn(min = 48.dp)
+            .animateContentSize(
+              animationSpec =
+                spring(
+                  dampingRatio = Spring.DampingRatioNoBouncy,
+                  stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
+            .clip(RoundedCornerShape(13.dp))
+            .background(if (isSelected) accent.copy(alpha = 0.18f) else Color.Transparent)
+            .border(
+              width = if (isSelected) 1.2.dp else 0.dp,
+              color = if (isSelected) accent.copy(alpha = 0.78f) else Color.Transparent,
+              shape = RoundedCornerShape(13.dp),
+            )
+            .clickable {
+              onSelectCategory(category)
+              expandedCategory = category
+              revealCounter++
+            }
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("category_${category.name.lowercase()}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+      ) {
+        AnimatedVisibility(
+          visible = isExpanded,
+          enter = expandHorizontally(expandFrom = Alignment.End) + fadeIn(),
+          exit = shrinkHorizontally(shrinkTowards = Alignment.End) + fadeOut(),
+        ) {
+          Text(
+            text = category.displayName,
+            style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp),
+            color = accent,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+          )
+        }
+        Icon(
+          imageVector = icon,
+          contentDescription = category.displayName,
+          tint = if (isSelected) accent else TextSecondary,
+          modifier = Modifier.size(20.dp),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+fun BottomRightUtilitiesCorner(
+  onOpenManual: () -> Unit,
+  onOpenSaves: () -> Unit,
+  onOpenSettings: () -> Unit,
+  isBugTesterRunning: Boolean = false,
+  bugTestProgress: BugTestProgress? = null,
+  hasUnreadBugReport: Boolean = false,
+  bugTestReportPassed: Boolean? = null,
+  modifier: Modifier = Modifier,
+) {
+  val settingsAccent =
+    when {
+      isBugTesterRunning -> AccentCyan
+      hasUnreadBugReport && bugTestReportPassed == true -> ActionConfirmGreen
+      hasUnreadBugReport && bugTestReportPassed == false -> ErrorRed
+      else -> AccentCyan
+    }
+
+  Row(
+    modifier = modifier.navigationBarsPadding().padding(end = 10.dp, bottom = 8.dp),
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    // Manual Book
+    Box(
+      modifier =
+        Modifier
+          .size(48.dp)
+          .clip(RoundedCornerShape(15.dp))
+          .background(SurfacePanel.copy(alpha = 0.95f))
+          .border(1.dp, BorderActive, RoundedCornerShape(15.dp))
+          .clickable(onClick = onOpenManual)
+          .testTag("tool_manual_button"),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+        contentDescription = stringResource(R.string.tool_manual),
+        tint = TextPrimary,
+        modifier = Modifier.size(21.dp),
+      )
+    }
+
+    // Saves
+    Box(
+      modifier =
+        Modifier
+          .size(48.dp)
+          .clip(RoundedCornerShape(15.dp))
+          .background(SurfacePanel.copy(alpha = 0.95f))
+          .border(1.dp, ActionConfirmGreen.copy(alpha = 0.65f), RoundedCornerShape(15.dp))
+          .clickable(onClick = onOpenSaves)
+          .testTag("tool_saves_button"),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Save,
+        contentDescription = stringResource(R.string.tool_saves),
+        tint = ActionConfirmGreen,
+        modifier = Modifier.size(21.dp),
+      )
+    }
+
+    // Two-in-One Settings (Debugger + Update Logs + Category UI)
+    Box(
+      modifier =
+        Modifier
+          .size(48.dp)
+          .clip(RoundedCornerShape(15.dp))
+          .background(
+            if (isBugTesterRunning || hasUnreadBugReport) {
+              settingsAccent.copy(alpha = 0.16f)
+            } else {
+              SurfacePanel.copy(alpha = 0.95f)
+            },
+          )
+          .border(
+            width = if (isBugTesterRunning || hasUnreadBugReport) 1.5.dp else 1.dp,
+            color = settingsAccent.copy(alpha = if (isBugTesterRunning || hasUnreadBugReport) 0.95f else 0.7f),
+            shape = RoundedCornerShape(15.dp),
+          )
+          .clickable(onClick = onOpenSettings)
+          .testTag("tool_settings_button"),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Settings,
+        contentDescription = stringResource(R.string.tool_settings),
+        tint = settingsAccent,
+        modifier = Modifier.size(21.dp),
+      )
+      if (isBugTesterRunning && bugTestProgress != null) {
+        val pct = (bugTestProgress.fraction * 100f).toInt().coerceIn(0, 99)
+        Text(
+          text = "$pct%",
+          style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 8.sp),
+          fontFamily = JetBrainsMonoFontFamily,
+          fontWeight = FontWeight.Bold,
+          color = AccentCyan,
+          modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp),
+        )
+      } else if (hasUnreadBugReport) {
+        Box(
+          modifier =
+            Modifier
+              .align(Alignment.TopEnd)
+              .padding(5.dp)
+              .size(8.dp)
+              .clip(CircleShape)
+              .background(settingsAccent),
+        )
+      }
+    }
+  }
+}
+
+@Composable
 fun BottomCircuitDock(
   activeTool: ToolMode,
   activeCategory: ComponentCategory,
+  categoryUiStyle: CategoryUiStyle = CategoryUiStyle.VERTICAL_BAR,
   selectedBuildType: ComponentType,
   selectedComponent: CircuitComponent?,
   components: List<CircuitComponent>,
   wires: List<Wire>,
   statusHint: String?,
   statusHintIsError: Boolean,
-  onSelectTool: (ToolMode) -> Unit,
   onSelectCategory: (ComponentCategory) -> Unit,
   onSelectBuildType: (ComponentType) -> Unit,
   onRotateSelected: () -> Unit,
@@ -296,10 +614,7 @@ fun BottomCircuitDock(
   onClear8x8Pixels: (String) -> Unit,
   onOpenOverviewInspector: (String) -> Unit,
   onReplayOverviewTips: () -> Unit,
-  onOpenManual: () -> Unit,
-  onOpenSaves: () -> Unit,
   onOpenBugTester: () -> Unit,
-  onOpenUpdateLogs: () -> Unit = {},
   isBugTesterOpen: Boolean = false,
   isBugTesterRunning: Boolean = false,
   bugTestProgress: BugTestProgress? = null,
@@ -310,7 +625,11 @@ fun BottomCircuitDock(
   modifier: Modifier = Modifier,
 ) {
   Column(
-    modifier = modifier.fillMaxWidth().navigationBarsPadding(),
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .navigationBarsPadding()
+        .padding(start = 66.dp, end = 172.dp, bottom = 8.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
     // Background Playtest Live Pill when Debugger is minimized or just finished in background
@@ -359,7 +678,7 @@ fun BottomCircuitDock(
       }
     }
 
-    // Build Panel with connected Category Logos on top
+    // Build Panel at the bottom (Category UI controlled by Settings: Vertical Bar vs Component Bar)
     AnimatedVisibility(
       visible = activeTool == ToolMode.BUILD,
       enter = fadeIn() + slideInVertically { it / 2 },
@@ -367,6 +686,7 @@ fun BottomCircuitDock(
     ) {
       BuildPanelWithConnectedCategories(
         activeCategory = activeCategory,
+        categoryUiStyle = categoryUiStyle,
         selectedBuildType = selectedBuildType,
         onSelectCategory = onSelectCategory,
         onSelectBuildType = onSelectBuildType,
@@ -433,181 +753,6 @@ fun BottomCircuitDock(
         onInspectComponent = onOpenOverviewInspector,
         onReplayTips = onReplayOverviewTips,
       )
-    }
-
-    // Main Tool Switcher Dock (Build, Wiring, Config, Overview) + Manual Book + Saves + BugTester beside the tools
-    Row(
-      modifier =
-        Modifier
-          .padding(horizontal = 10.dp, vertical = 8.dp)
-          .horizontalScroll(rememberScrollState()),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Row(
-        modifier =
-          Modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(SurfacePanel)
-            .border(1.dp, BorderSubtle, RoundedCornerShape(18.dp))
-            .padding(horizontal = 5.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        ToolChipButton(
-          label = stringResource(R.string.tool_build),
-          icon = Icons.Rounded.GridView,
-          selected = activeTool == ToolMode.BUILD,
-          accentColor = ActionConfirmGreen,
-          testTag = "tool_build_button",
-          onClick = { onSelectTool(ToolMode.BUILD) },
-        )
-        ToolChipButton(
-          label = stringResource(R.string.tool_wire),
-          icon = Icons.Rounded.Cable,
-          selected = activeTool == ToolMode.WIRING,
-          accentColor = NodeBoolOrange,
-          testTag = "tool_wire_button",
-          onClick = { onSelectTool(ToolMode.WIRING) },
-        )
-        ToolChipButton(
-          label = stringResource(R.string.tool_config),
-          icon = Icons.Rounded.Tune,
-          selected = activeTool == ToolMode.CONFIGURE,
-          accentColor = AccentCyan,
-          testTag = "tool_config_button",
-          onClick = { onSelectTool(ToolMode.CONFIGURE) },
-        )
-        ToolChipButton(
-          label = stringResource(R.string.tool_overview),
-          icon = Icons.Rounded.Visibility,
-          selected = activeTool == ToolMode.OVERVIEW,
-          accentColor = NodeVectorPurple,
-          testTag = "tool_overview_button",
-          onClick = { onSelectTool(ToolMode.OVERVIEW) },
-        )
-      }
-
-      // Separate Manual Book button beside the tools
-      Box(
-        modifier =
-          Modifier
-            .size(48.dp)
-            .clip(RoundedCornerShape(15.dp))
-            .background(SurfacePanel)
-            .border(1.dp, BorderActive, RoundedCornerShape(15.dp))
-            .clickable(onClick = onOpenManual)
-            .testTag("tool_manual_button"),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-          contentDescription = stringResource(R.string.tool_manual),
-          tint = TextPrimary,
-          modifier = Modifier.size(21.dp),
-        )
-      }
-
-      // Saves button beside the Manual Book
-      Box(
-        modifier =
-          Modifier
-            .size(48.dp)
-            .clip(RoundedCornerShape(15.dp))
-            .background(SurfacePanel)
-            .border(1.dp, ActionConfirmGreen.copy(alpha = 0.65f), RoundedCornerShape(15.dp))
-            .clickable(onClick = onOpenSaves)
-            .testTag("tool_saves_button"),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.Save,
-          contentDescription = stringResource(R.string.tool_saves),
-          tint = ActionConfirmGreen,
-          modifier = Modifier.size(21.dp),
-        )
-      }
-
-      // Bug Tester Bot button beside Saves
-      val bugAccent =
-        when {
-          isBugTesterRunning -> AccentCyan
-          hasUnreadBugReport && bugTestReportPassed == true -> ActionConfirmGreen
-          hasUnreadBugReport && bugTestReportPassed == false -> ErrorRed
-          else -> AccentCyan
-        }
-      Box(
-        modifier =
-          Modifier
-            .size(48.dp)
-            .clip(RoundedCornerShape(15.dp))
-            .background(
-              if (isBugTesterRunning || hasUnreadBugReport) {
-                bugAccent.copy(alpha = 0.16f)
-              } else {
-                SurfacePanel
-              },
-            )
-            .border(
-              width = if (isBugTesterRunning || hasUnreadBugReport) 1.5.dp else 1.dp,
-              color = bugAccent.copy(alpha = if (isBugTesterRunning || hasUnreadBugReport) 0.95f else 0.65f),
-              shape = RoundedCornerShape(15.dp),
-            )
-            .clickable(onClick = onOpenBugTester)
-            .testTag("tool_bug_tester_button"),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.BugReport,
-          contentDescription = stringResource(R.string.tool_bug_tester),
-          tint = bugAccent,
-          modifier = Modifier.size(21.dp),
-        )
-        if (isBugTesterRunning && bugTestProgress != null) {
-          val pct = (bugTestProgress.fraction * 100f).toInt().coerceIn(0, 99)
-          Text(
-            text = "$pct%",
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 8.sp),
-            fontFamily = JetBrainsMonoFontFamily,
-            fontWeight = FontWeight.Bold,
-            color = AccentCyan,
-            modifier =
-              Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 2.dp),
-          )
-        } else if (hasUnreadBugReport) {
-          Box(
-            modifier =
-              Modifier
-                .align(Alignment.TopEnd)
-                .padding(5.dp)
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(bugAccent),
-          )
-        }
-      }
-
-      // Update Logs button beside Bug Tester
-      Box(
-        modifier =
-          Modifier
-            .size(48.dp)
-            .clip(RoundedCornerShape(15.dp))
-            .background(SurfacePanel)
-            .border(1.dp, BorderActive, RoundedCornerShape(15.dp))
-            .clickable(onClick = onOpenUpdateLogs)
-            .testTag("tool_update_logs_button"),
-        contentAlignment = Alignment.Center,
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.AutoAwesome,
-          contentDescription = "Update Logs",
-          tint = AccentCyan,
-          modifier = Modifier.size(20.dp),
-        )
-      }
     }
   }
 }
@@ -714,198 +859,65 @@ private fun BackgroundPlaytestBanner(
 }
 
 @Composable
-private fun ToolChipButton(
-  label: String,
-  icon: ImageVector,
-  selected: Boolean,
-  accentColor: Color,
-  testTag: String,
-  onClick: () -> Unit,
-) {
-  Row(
-    modifier =
-      Modifier
-        .heightIn(min = 48.dp)
-        .clip(RoundedCornerShape(12.dp))
-        .background(if (selected) accentColor.copy(alpha = 0.16f) else Color.Transparent)
-        .border(
-          width = if (selected) 1.dp else 0.dp,
-          color = if (selected) accentColor.copy(alpha = 0.7f) else Color.Transparent,
-          shape = RoundedCornerShape(12.dp),
-        )
-        .clickable(onClick = onClick)
-        .padding(horizontal = 8.dp, vertical = 10.dp)
-        .testTag(testTag),
-    horizontalArrangement = Arrangement.spacedBy(4.dp),
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Icon(
-      imageVector = icon,
-      contentDescription = label,
-      tint = if (selected) accentColor else TextSecondary,
-      modifier = Modifier.size(16.dp),
-    )
-    Text(
-      text = label,
-      style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp),
-      color = if (selected) accentColor else TextSecondary,
-      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-    )
-  }
-}
-
-@Composable
 private fun BuildPanelWithConnectedCategories(
   activeCategory: ComponentCategory,
+  categoryUiStyle: CategoryUiStyle,
   selectedBuildType: ComponentType,
   onSelectCategory: (ComponentCategory) -> Unit,
   onSelectBuildType: (ComponentType) -> Unit,
 ) {
-  Column(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
+  // Constant-height Build Panel body at bottom
+  val items = remember(activeCategory) {
+    ComponentType.entries.filter { it.category == activeCategory }
+  }
+  val sections =
+    remember(items, activeCategory) {
+      val defaultLabel =
+        when (activeCategory) {
+          ComponentCategory.GATES -> "Logic"
+          ComponentCategory.CONTROL -> "Input"
+          ComponentCategory.DISPLAYS -> "Display"
+          ComponentCategory.MEMORY -> "Memory"
+          ComponentCategory.COLOR -> "Color"
+          ComponentCategory.VECTOR2 -> "Vector2"
+          ComponentCategory.SENSORS -> "Sensors"
+          ComponentCategory.UI -> "HUD Controls"
+          else -> "General"
+        }
+      val ungrouped = items.filter { it.miniCategory == null }
+      val byMini = items.filter { it.miniCategory != null }.groupBy { it.miniCategory!! }
+      buildList {
+        if (ungrouped.isNotEmpty()) {
+          add(defaultLabel to ungrouped)
+        }
+        byMini.forEach { (miniName, groupItems) ->
+          add(miniName to groupItems)
+        }
+      }
+    }
+  val subcategories =
+    remember(sections) {
+      if (sections.size > 1) listOf("All") + sections.map { it.first } else listOf("All")
+    }
+  var selectedSubcategory by remember(activeCategory) { mutableStateOf("All") }
+  if (selectedSubcategory !in subcategories) selectedSubcategory = "All"
+
+  val categoryAccent = categoryAccentColor(activeCategory)
+
+  Row(
+    modifier =
+      Modifier
+        .widthIn(max = 600.dp)
+        .fillMaxWidth()
+        .height(148.dp)
+        .clip(RoundedCornerShape(16.dp))
+        .background(SurfacePanel)
+        .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
+        .padding(horizontal = 10.dp, vertical = 8.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
   ) {
-    // Connected Category Logos sitting flush on top of the Build Panel
-    Row(
-      modifier =
-        Modifier
-          .horizontalScroll(rememberScrollState())
-          .padding(horizontal = 6.dp),
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
-      verticalAlignment = Alignment.Bottom,
-    ) {
-      for (category in ComponentCategory.entries) {
-        val isSelected = category == activeCategory
-        val icon =
-          when (category) {
-            ComponentCategory.DISPLAYS -> Icons.Rounded.Monitor
-            ComponentCategory.MATH -> Icons.Rounded.Calculate
-            ComponentCategory.GATES -> Icons.Rounded.Memory
-            ComponentCategory.CONTROL -> Icons.Rounded.TouchApp
-            ComponentCategory.STRING -> Icons.Rounded.TextFields
-            ComponentCategory.MEMORY -> Icons.Rounded.SdCard
-            ComponentCategory.COLOR -> Icons.Rounded.Palette
-            ComponentCategory.VECTOR2 -> Icons.Rounded.Explore
-            ComponentCategory.SENSORS -> Icons.Rounded.Sensors
-            ComponentCategory.UI -> Icons.Rounded.TouchApp
-          }
-        val accent = categoryAccentColor(category)
-
-        Row(
-          modifier =
-            Modifier
-              .heightIn(min = 48.dp)
-              .animateContentSize(
-                animationSpec =
-                  spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                  ),
-              )
-              .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-              .background(if (isSelected) SurfacePanel else SurfaceCard.copy(alpha = 0.85f))
-              .border(
-                width = 1.dp,
-                color = if (isSelected) accent.copy(alpha = 0.65f) else BorderSubtle,
-                shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
-              )
-              .clickable { onSelectCategory(category) }
-              .padding(horizontal = 11.dp, vertical = 10.dp)
-              .testTag("category_${category.name.lowercase()}"),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Icon(
-            imageVector = icon,
-            contentDescription = category.displayName,
-            tint = if (isSelected) accent else TextSecondary,
-            modifier = Modifier.size(19.dp),
-          )
-          AnimatedVisibility(
-            visible = isSelected,
-            enter = expandHorizontally() + fadeIn(),
-            exit = shrinkHorizontally() + fadeOut(),
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-              Text(
-                text = category.displayName,
-                style = MaterialTheme.typography.titleSmall,
-                color = accent,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-              )
-              if (category.isUpcoming) {
-                Text(
-                  text = "SOON",
-                  style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                  fontFamily = JetBrainsMonoFontFamily,
-                  color = AmoledBlack,
-                  fontWeight = FontWeight.Bold,
-                  modifier =
-                    Modifier
-                      .clip(RoundedCornerShape(4.dp))
-                      .background(accent.copy(alpha = 0.9f))
-                      .padding(horizontal = 4.dp, vertical = 1.dp),
-                )
-              }
-            }
-          }
-        }
-      }
-    }
-
-    // Constant-height Build Panel body connected directly underneath categories
-    val items = remember(activeCategory) {
-      ComponentType.entries.filter { it.category == activeCategory }
-    }
-    val sections =
-      remember(items, activeCategory) {
-        val defaultLabel =
-          when (activeCategory) {
-            ComponentCategory.GATES -> "Logic"
-            ComponentCategory.CONTROL -> "Input"
-            ComponentCategory.DISPLAYS -> "Display"
-            ComponentCategory.MEMORY -> "Memory"
-            ComponentCategory.COLOR -> "Color"
-            ComponentCategory.VECTOR2 -> "Vector2"
-            ComponentCategory.SENSORS -> "Sensors"
-            ComponentCategory.UI -> "HUD Controls"
-            else -> "General"
-          }
-        val ungrouped = items.filter { it.miniCategory == null }
-        val byMini = items.filter { it.miniCategory != null }.groupBy { it.miniCategory!! }
-        buildList {
-          if (ungrouped.isNotEmpty()) {
-            add(defaultLabel to ungrouped)
-          }
-          byMini.forEach { (miniName, groupItems) ->
-            add(miniName to groupItems)
-          }
-        }
-      }
-    val subcategories =
-      remember(sections) {
-        if (sections.size > 1) listOf("All") + sections.map { it.first } else listOf("All")
-      }
-    var selectedSubcategory by remember(activeCategory) { mutableStateOf("All") }
-    if (selectedSubcategory !in subcategories) selectedSubcategory = "All"
-
-    val categoryAccent = categoryAccentColor(activeCategory)
-
-    Box(
-      modifier =
-        Modifier
-          .widthIn(max = 600.dp)
-          .fillMaxWidth()
-          .height(148.dp)
-          .clip(RoundedCornerShape(16.dp))
-          .background(SurfacePanel)
-          .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
-          .padding(horizontal = 10.dp, vertical = 8.dp),
-    ) {
+    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
       if (activeCategory.isUpcoming || items.isEmpty()) {
         val previewDesc =
           when (activeCategory) {
@@ -1067,8 +1079,143 @@ private fun BuildPanelWithConnectedCategories(
         }
       }
     }
+
+    // Component Bar category selector (when selected in Settings):
+    // Up & Down arrows with middle category logo expanding horizontally into available space briefly on select/cycle
+    if (categoryUiStyle == CategoryUiStyle.COMPONENT_BAR) {
+      ComponentBarCategorySelector(
+        activeCategory = activeCategory,
+        onSelectCategory = onSelectCategory,
+      )
+    }
   }
 }
+
+@Composable
+private fun ComponentBarCategorySelector(
+  activeCategory: ComponentCategory,
+  onSelectCategory: (ComponentCategory) -> Unit,
+) {
+  var showName by remember { mutableStateOf(false) }
+  var revealCounter by remember { mutableIntStateOf(0) }
+
+  LaunchedEffect(activeCategory, revealCounter) {
+    if (showName) {
+      delay(1400L)
+      showName = false
+    }
+  }
+
+  val categories = ComponentCategory.entries
+  val idx = categories.indexOf(activeCategory).coerceAtLeast(0)
+  val accent = categoryAccentColor(activeCategory)
+  val icon = categoryIconForPanel(activeCategory)
+
+  Column(
+    modifier =
+      Modifier
+        .fillMaxHeight()
+        .clip(RoundedCornerShape(12.dp))
+        .background(SurfaceCard)
+        .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+        .padding(horizontal = 4.dp, vertical = 2.dp)
+        .testTag("component_bar_category_selector"),
+    horizontalAlignment = Alignment.End,
+    verticalArrangement = Arrangement.SpaceBetween,
+  ) {
+    IconButton(
+      onClick = {
+        val prev = categories[(idx - 1 + categories.size) % categories.size]
+        showName = true
+        revealCounter++
+        onSelectCategory(prev)
+      },
+      modifier = Modifier.size(38.dp).minimumInteractiveComponentSize().testTag("category_bar_up_button"),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.KeyboardArrowUp,
+        contentDescription = "Previous Category",
+        tint = TextSecondary,
+        modifier = Modifier.size(20.dp),
+      )
+    }
+
+    Row(
+      modifier =
+        Modifier
+          .heightIn(min = 38.dp)
+          .animateContentSize(
+            animationSpec =
+              spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+              ),
+          )
+          .clip(RoundedCornerShape(10.dp))
+          .background(accent.copy(alpha = 0.16f))
+          .border(1.dp, accent.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
+          .clickable {
+            showName = true
+            revealCounter++
+          }
+          .padding(horizontal = 9.dp, vertical = 6.dp)
+          .testTag("category_${activeCategory.name.lowercase()}"),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      AnimatedVisibility(
+        visible = showName,
+        enter = expandHorizontally(expandFrom = Alignment.End) + fadeIn(),
+        exit = shrinkHorizontally(shrinkTowards = Alignment.End) + fadeOut(),
+      ) {
+        Text(
+          text = activeCategory.displayName,
+          style = MaterialTheme.typography.labelMedium,
+          color = accent,
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+        )
+      }
+      Icon(
+        imageVector = icon,
+        contentDescription = activeCategory.displayName,
+        tint = accent,
+        modifier = Modifier.size(19.dp),
+      )
+    }
+
+    IconButton(
+      onClick = {
+        val next = categories[(idx + 1) % categories.size]
+        showName = true
+        revealCounter++
+        onSelectCategory(next)
+      },
+      modifier = Modifier.size(38.dp).minimumInteractiveComponentSize().testTag("category_bar_down_button"),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.KeyboardArrowDown,
+        contentDescription = "Next Category",
+        tint = TextSecondary,
+        modifier = Modifier.size(20.dp),
+      )
+    }
+  }
+}
+
+private fun categoryIconForPanel(category: ComponentCategory): ImageVector =
+  when (category) {
+    ComponentCategory.DISPLAYS -> Icons.Rounded.Monitor
+    ComponentCategory.MATH -> Icons.Rounded.Calculate
+    ComponentCategory.GATES -> Icons.Rounded.Memory
+    ComponentCategory.CONTROL -> Icons.Rounded.TouchApp
+    ComponentCategory.STRING -> Icons.Rounded.TextFields
+    ComponentCategory.MEMORY -> Icons.Rounded.SdCard
+    ComponentCategory.COLOR -> Icons.Rounded.Palette
+    ComponentCategory.VECTOR2 -> Icons.Rounded.Explore
+    ComponentCategory.SENSORS -> Icons.Rounded.Sensors
+    ComponentCategory.UI -> Icons.Rounded.Widgets
+  }
 
 private fun categoryAccentColor(category: ComponentCategory): Color {
   return when (category) {
@@ -1128,8 +1275,9 @@ private fun BuildComponentTile(
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
       type.ports.forEach { port ->
         val isInput = port.direction == NodeDirection.INPUT
-        val isRainbow = port.signalType == SignalType.RGB
-        val isDualRgbHex = port.extraAcceptedTypes.contains(SignalType.RGB)
+        val isRainbow = port.signalType == SignalType.RGB && !port.vehicleConnectionOnly
+        val isDualRgbHex = port.extraAcceptedTypes.contains(SignalType.RGB) && !port.vehicleConnectionOnly
+        val dotColor = if (port.vehicleConnectionOnly) ActionCancelGray else port.signalType.color
         val dotMod =
           when {
             isRainbow -> {
@@ -1151,8 +1299,8 @@ private fun BuildComponentTile(
               Modifier
                 .size(7.dp)
                 .clip(CircleShape)
-                .background(if (isInput) port.signalType.color else AmoledBlack)
-                .border(1.2.dp, port.signalType.color, CircleShape)
+                .background(if (isInput) dotColor else AmoledBlack)
+                .border(1.2.dp, dotColor, CircleShape)
             }
           }
         Box(modifier = dotMod)
@@ -1718,6 +1866,34 @@ private fun ConfigurationPartialPanel(
               onUpdateConfig = { tog, sz, lbl -> onUpdateUiPlacerConfig(comp.id, tog, sz, lbl) },
               onStartPlacement = { onStartUiPlacement(comp.id) },
             )
+          }
+          ComponentType.SOURCE_INPUT -> {
+            val outSig = comp.runtime.outputs["out"] ?: SignalValue.Unconnected
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text(
+                text = "Veh node accepts Vehicle Connections only (grayed out; no regular Circuitry wires). Bind a Vehicle telemetry source via Connections.",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+              )
+              CurrentOutputCard(
+                outText = outSig.formatShort(),
+                valueColor = NodeUniversalWhite,
+              )
+            }
+          }
+          ComponentType.SOURCE_OUTPUT -> {
+            val inSig = comp.runtime.inputs["in"] ?: SignalValue.Unconnected
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text(
+                text = "In accepts any Universal Circuitry wire; Veh node is exposed exclusively to Vehicle Connections (grayed out; no regular wires).",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+              )
+              CurrentOutputCard(
+                outText = inSig.formatShort(),
+                valueColor = NodeUniversalWhite,
+              )
+            }
           }
           else -> {
             val outColor =

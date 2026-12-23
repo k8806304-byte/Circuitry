@@ -1025,7 +1025,7 @@ class CircuitSimulatorTest {
     val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
 
-    assertEquals("2.0", decoded.appVersion)
+    assertEquals("2.1", decoded.appVersion)
     val decTouch = decoded.components.first { it.id == "t1" }
     val decSplit = decoded.components.first { it.id == "v1" }
     val decMem = decoded.components.first { it.id == "m1" }
@@ -1413,7 +1413,7 @@ class CircuitSimulatorTest {
         "V1.8 Color & 8MEM",
       )
     val dec = CircuitSaveCodec.decode(json).getOrThrow()
-    assertEquals("2.0", dec.appVersion)
+    assertEquals("2.1", dec.appVersion)
     assertEquals("#A855F7", dec.components.first { it.id == "rgb1" }.config.rgbSourceHex)
     assertEquals(22, dec.components.first { it.id == "hex1" }.config.hexEncoderG)
     assertEquals("#22D3EE", dec.components.first { it.id == "lamp1" }.config.lampDefaultHex)
@@ -1456,11 +1456,11 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals("2.0", report.appVersion)
-      assertEquals(59, ComponentType.entries.size)
-      val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 236 = 251
+      assertEquals("2.1", report.appVersion)
+      assertEquals(61, ComponentType.entries.size)
+      val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 244 = 259
       assertEquals(ComponentType.entries.size * expectedPerComponent, expectedCombos)
-      assertEquals(14809, finalComboCount)
+      assertEquals(15799, finalComboCount)
       assertTrue(report.entries.size >= ComponentType.entries.size + 9)
       assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.BACKEND })
       assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.COLOR })
@@ -1486,7 +1486,7 @@ class CircuitSimulatorTest {
 
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V2.0 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V2.1 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("CATEGORY: COLOR"))
       assertTrue(logText.contains("CATEGORY: UI"))
@@ -1674,8 +1674,9 @@ class CircuitSimulatorTest {
   @Test
   fun `v2_0 update logs expose present and historical versions and open on build mode`() {
     val versions = com.example.circuit.data.UpdateLogsRepository.versions
-    assertTrue(versions.any { it.isPresent && it.version.contains("2.0") })
-    assertTrue(versions.count { !it.isPresent } >= 6)
+    assertTrue(versions.any { it.isPresent && it.version.contains("2.1") })
+    assertTrue(versions.any { !it.isPresent && it.version.contains("2.0") })
+    assertTrue(versions.count { !it.isPresent } >= 7)
 
     val initialState = com.example.circuit.viewmodel.CircuitUiState()
     assertEquals(com.example.circuit.model.AppMode.BUILD, initialState.appMode)
@@ -1842,5 +1843,289 @@ class CircuitSimulatorTest {
     assertEquals(2, decoded.vehicleParts.size)
     assertEquals(1, decoded.vehicleConnections.size)
     assertEquals("wh1", decoded.vehicleConnections.first().toVehiclePartId)
+  }
+
+  @Test
+  fun `v2_1 source input and source output enforce vehicle connection only nodes and propagate signals`() {
+    val srcIn =
+      CircuitComponent(
+        id = "sin1",
+        type = ComponentType.SOURCE_INPUT,
+        gridX = 0,
+        gridY = 0,
+        runtime = ComponentRuntime(vehicleInputSignal = SignalValue.Vector2Val(12.5, 3.25)),
+      )
+    val srcOut =
+      CircuitComponent(
+        id = "sout1",
+        type = ComponentType.SOURCE_OUTPUT,
+        gridX = 3,
+        gridY = 0,
+      )
+    val cnst =
+      CircuitComponent(
+        id = "c1",
+        type = ComponentType.CONSTANT,
+        gridX = -3,
+        gridY = 0,
+        config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 42.0),
+      )
+    val scr = CircuitComponent(id = "scr1", type = ComponentType.SCREEN, gridX = 6, gridY = 0)
+
+    val sinInPort = srcIn.type.ports.first { it.id == "in" }
+    val sinOutPort = srcIn.type.ports.first { it.id == "out" }
+    val soutInPort = srcOut.type.ports.first { it.id == "in" }
+    val soutOutPort = srcOut.type.ports.first { it.id == "out" }
+    val cnstOut = cnst.type.ports.first { it.id == "out" }
+    val scrIn = scr.type.ports.first { it.id == "in" }
+
+    // vehicleConnectionOnly flags are set strictly on SOURCE_INPUT.in and SOURCE_OUTPUT.out
+    assertTrue(sinInPort.vehicleConnectionOnly)
+    assertFalse(sinOutPort.vehicleConnectionOnly)
+    assertFalse(soutInPort.vehicleConnectionOnly)
+    assertTrue(soutOutPort.vehicleConnectionOnly)
+
+    // Regular canvas wires CANNOT connect to vehicleConnectionOnly nodes
+    assertTrue(CircuitSimulator.validateWire(cnst, cnstOut, srcIn, sinInPort) is WireValidationResult.Invalid)
+    assertTrue(CircuitSimulator.validateWire(srcOut, soutOutPort, scr, scrIn) is WireValidationResult.Invalid)
+
+    // Standard Circuitry ports on SOURCE_INPUT.out and SOURCE_OUTPUT.in wire normally
+    assertTrue(CircuitSimulator.validateWire(srcIn, sinOutPort, scr, scrIn) is WireValidationResult.Valid)
+    assertTrue(CircuitSimulator.validateWire(cnst, cnstOut, srcOut, soutInPort) is WireValidationResult.Valid)
+
+    val res =
+      CircuitSimulator.step(
+        listOf(cnst, srcIn, srcOut, scr),
+        listOf(
+          Wire("w1", "sin1", "out", "scr1", "in"),
+          Wire("w2", "c1", "out", "sout1", "in"),
+        ),
+        100L,
+      ).associateBy { it.id }
+
+    assertEquals(SignalValue.Vector2Val(12.5, 3.25), res["sin1"]!!.runtime.outputs["out"])
+    assertEquals(SignalValue.Vector2Val(12.5, 3.25), res["scr1"]!!.runtime.inputs["in"])
+    assertEquals(SignalValue.NumberVal(42.0), res["sout1"]!!.runtime.outputs["out"])
+  }
+
+  @Test
+  fun `v2_1 bidirectional vehicle connections resolve telemetry and round-trip through save codec`() {
+    val speedConst =
+      CircuitComponent(
+        id = "c_spd",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 0,
+        config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 18.0),
+      )
+    val srcOut = CircuitComponent(id = "sout", type = ComponentType.SOURCE_OUTPUT, gridX = 3, gridY = 0)
+    val srcIn = CircuitComponent(id = "sin", type = ComponentType.SOURCE_INPUT, gridX = 3, gridY = 3)
+    val wheel =
+      com.example.circuit.model.VehiclePart(
+        id = "wh1",
+        type = com.example.circuit.model.VehiclePartType.WHEEL_2X2,
+        gridX = 0f,
+        gridY = 0f,
+      )
+
+    val connDrive =
+      com.example.circuit.model.VehicleConnection(
+        id = "vc_drive",
+        fromComponentId = "sout",
+        fromPortId = "out",
+        toVehiclePartId = "wh1",
+        direction = com.example.circuit.model.VehicleConnectionDirection.LOGICS_TO_VEHICLE,
+      )
+    val connTelemetryVx =
+      com.example.circuit.model.VehicleConnection(
+        id = "vc_tel_vx",
+        direction = com.example.circuit.model.VehicleConnectionDirection.VEHICLE_TO_LOGICS,
+        fromTelemetryId = com.example.circuit.model.VehicleTelemetrySource.VEHICLE_VX.id,
+        toComponentId = "sin",
+        toPortId = "in",
+      )
+    val connTelemetryWhl =
+      com.example.circuit.model.VehicleConnection(
+        id = "vc_tel_whl",
+        direction = com.example.circuit.model.VehicleConnectionDirection.VEHICLE_TO_LOGICS,
+        fromVehiclePartId = "wh1",
+        fromTelemetryId = com.example.circuit.model.VehicleTelemetrySource.WHEEL_SPEED.id,
+        toComponentId = "sin",
+        toPortId = "in",
+      )
+
+    val steppedComps =
+      CircuitSimulator.step(
+        listOf(speedConst, srcOut, srcIn),
+        listOf(Wire("w1", "c_spd", "out", "sout", "in")),
+        100L,
+      )
+    val compsById = steppedComps.associateBy { it.id }
+
+    // LOGICS_TO_VEHICLE resolves speed signal cleanly from SOURCE_OUTPUT
+    val resolvedWheelCmd =
+      com.example.circuit.engine.GroundsPhysicsEngine.resolveWheelSpeedSignal(
+        wheel = wheel,
+        connections = listOf(connDrive, connTelemetryVx),
+        componentsById = compsById,
+      )
+    assertNotNull(resolvedWheelCmd)
+    assertEquals(18.0, resolvedWheelCmd!!, 1e-6)
+
+    // VEHICLE_TO_LOGICS resolves live VX and wheel speed signals cleanly for SOURCE_INPUT
+    val phys = com.example.circuit.model.GroundsPhysicsState(vehicleX = 14.5f, vehicleY = 1.25f, vx = 9.75f)
+    val vxSig =
+      com.example.circuit.engine.GroundsPhysicsEngine.resolveVehicleTelemetrySignal(
+        conn = connTelemetryVx,
+        state = phys,
+        parts = listOf(wheel),
+        connections = listOf(connDrive, connTelemetryVx),
+        componentsById = compsById,
+      )
+    assertEquals(SignalValue.NumberVal(9.75), vxSig)
+
+    val whlSig =
+      com.example.circuit.engine.GroundsPhysicsEngine.resolveVehicleTelemetrySignal(
+        conn = connTelemetryWhl,
+        state = phys,
+        parts = listOf(wheel),
+        connections = listOf(connDrive, connTelemetryWhl),
+        componentsById = compsById,
+      )
+    assertEquals(SignalValue.NumberVal(18.0), whlSig)
+
+    // Bidirectional connections round-trip through SaveCodec
+    val encoded =
+      CircuitSaveCodec.encode(
+        SavedCircuitSnapshot(
+          appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+          components = steppedComps,
+          wires = emptyList(),
+          vehicleParts = listOf(wheel),
+          vehicleConnections = listOf(connDrive, connTelemetryVx),
+        ),
+        "V2.1 Bidirectional",
+      )
+    val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
+    assertEquals(2, decoded.vehicleConnections.size)
+    assertEquals(
+      com.example.circuit.model.VehicleConnectionDirection.VEHICLE_TO_LOGICS,
+      decoded.vehicleConnections[1].direction,
+    )
+    assertEquals(
+      com.example.circuit.model.VehicleTelemetrySource.VEHICLE_VX.id,
+      decoded.vehicleConnections[1].fromTelemetryId,
+    )
+    assertEquals("sin", decoded.vehicleConnections[1].toComponentId)
+  }
+
+  @Test
+  fun `v2_1 hud ui placer single-edge resize moves only dragged edge and preserves opposite edge`() {
+    val density = 2f
+    val screenW = 1000f
+    val screenH = 500f
+    val startX = 0.5f
+    val startY = 0.5f
+    val startW = 120f
+    val startH = 60f
+
+    // Dragging RIGHT handle rightward grows width +20dp and shifts center +10dp right -> left edge stays fixed
+    val rightRes =
+      com.example.circuit.ui.computeSingleEdgeUiResize(
+        edge = com.example.circuit.ui.UiResizeEdge.RIGHT,
+        currentNormX = startX,
+        currentNormY = startY,
+        currentWidthDp = startW,
+        currentHeightDp = startH,
+        deltaPx = 20f * density,
+        density = density,
+        screenWidthPx = screenW,
+        screenHeightPx = screenH,
+      )
+    assertEquals(140f, rightRes.nextWidthDp, 1e-4f)
+    assertEquals(startH, rightRes.nextHeightDp, 1e-4f)
+    assertEquals(startY, rightRes.nextNormY, 1e-6f)
+    val origLeftPx = startX * screenW - (startW * density) * 0.5f
+    val newLeftPxAfterRightDrag = rightRes.nextNormX * screenW - (rightRes.nextWidthDp * density) * 0.5f
+    assertEquals(origLeftPx, newLeftPxAfterRightDrag, 1e-2f)
+
+    // Dragging LEFT handle leftward grows width +20dp and shifts center -10dp left -> right edge stays fixed
+    val leftRes =
+      com.example.circuit.ui.computeSingleEdgeUiResize(
+        edge = com.example.circuit.ui.UiResizeEdge.LEFT,
+        currentNormX = startX,
+        currentNormY = startY,
+        currentWidthDp = startW,
+        currentHeightDp = startH,
+        deltaPx = -20f * density,
+        density = density,
+        screenWidthPx = screenW,
+        screenHeightPx = screenH,
+      )
+    assertEquals(140f, leftRes.nextWidthDp, 1e-4f)
+    val origRightPx = startX * screenW + (startW * density) * 0.5f
+    val newRightPxAfterLeftDrag = leftRes.nextNormX * screenW + (leftRes.nextWidthDp * density) * 0.5f
+    assertEquals(origRightPx, newRightPxAfterLeftDrag, 1e-2f)
+
+    // Dragging BOTTOM handle downward grows height +20dp -> top edge stays fixed
+    val bottomRes =
+      com.example.circuit.ui.computeSingleEdgeUiResize(
+        edge = com.example.circuit.ui.UiResizeEdge.BOTTOM,
+        currentNormX = startX,
+        currentNormY = startY,
+        currentWidthDp = startW,
+        currentHeightDp = startH,
+        deltaPx = 20f * density,
+        density = density,
+        screenWidthPx = screenW,
+        screenHeightPx = screenH,
+      )
+    assertEquals(80f, bottomRes.nextHeightDp, 1e-4f)
+    assertEquals(startX, bottomRes.nextNormX, 1e-6f)
+    val origTopPx = startY * screenH - (startH * density) * 0.5f
+    val newTopPxAfterBottomDrag = bottomRes.nextNormY * screenH - (bottomRes.nextHeightDp * density) * 0.5f
+    assertEquals(origTopPx, newTopPxAfterBottomDrag, 1e-2f)
+
+    // Dragging TOP handle upward grows height +20dp -> bottom edge stays fixed
+    val topRes =
+      com.example.circuit.ui.computeSingleEdgeUiResize(
+        edge = com.example.circuit.ui.UiResizeEdge.TOP,
+        currentNormX = startX,
+        currentNormY = startY,
+        currentWidthDp = startW,
+        currentHeightDp = startH,
+        deltaPx = -20f * density,
+        density = density,
+        screenWidthPx = screenW,
+        screenHeightPx = screenH,
+      )
+    assertEquals(80f, topRes.nextHeightDp, 1e-4f)
+    val origBottomPx = startY * screenH + (startH * density) * 0.5f
+    val newBottomPxAfterTopDrag = topRes.nextNormY * screenH + (topRes.nextHeightDp * density) * 0.5f
+    assertEquals(origBottomPx, newBottomPxAfterTopDrag, 1e-2f)
+  }
+
+  @Test
+  fun `v2_1 vehicle part move and anchored edge scaling plus settings category ui default`() {
+    val block =
+      com.example.circuit.model.VehiclePart(
+        id = "b_anchor",
+        type = com.example.circuit.model.VehiclePartType.BLOCK_1X1,
+        gridX = 2f,
+        gridY = 3f,
+        width = 2f,
+        height = 2f,
+      )
+    val scaledLeft = block.scaledHorizontally(newWidth = 3.5f, anchorRight = true)
+    assertEquals(3.5f, scaledLeft.width, 1e-6f)
+    assertEquals(4f, scaledLeft.gridX + scaledLeft.width, 1e-6f) // Right edge stays anchored at 2 + 2 = 4
+
+    val scaledTop = block.scaledVertically(newHeight = 4f, anchorBottom = true)
+    assertEquals(4f, scaledTop.height, 1e-6f)
+    assertEquals(5f, scaledTop.gridY + scaledTop.height, 1e-6f) // Bottom edge stays anchored at 3 + 2 = 5
+
+    val defaultState = com.example.circuit.viewmodel.CircuitUiState()
+    assertEquals(com.example.circuit.model.CategoryUiStyle.VERTICAL_BAR, defaultState.categoryUiStyle)
+    assertFalse(defaultState.isSettingsOpen)
   }
 }

@@ -59,6 +59,10 @@ object CircuitSimulator {
         Quad(compB, portB, compA, portA)
       }
 
+    if (outPort.vehicleConnectionOnly || inPort.vehicleConnectionOnly) {
+      return WireValidationResult.Invalid("Vehicle connection node only (use Connections)")
+    }
+
     if (!inPort.accepts(outPort.signalType)) {
       val acceptedDesc =
         if (inPort.extraAcceptedTypes.isEmpty()) {
@@ -78,6 +82,9 @@ object CircuitSimulator {
       inputPortId = inPort.id,
     )
   }
+
+  fun arePortsWireCompatible(outPort: PortSpec, inPort: PortSpec): Boolean =
+    !outPort.vehicleConnectionOnly && !inPort.vehicleConnectionOnly && inPort.accepts(outPort.signalType)
 
   private data class Quad(
     val outComp: CircuitComponent,
@@ -400,6 +407,12 @@ object CircuitSimulator {
     val result = mutableMapOf<String, SignalValue>()
     for (port in comp.effectivePorts()) {
       if (port.direction != NodeDirection.INPUT) continue
+      if (port.vehicleConnectionOnly) {
+        result[port.id] =
+          if (comp.type == ComponentType.SOURCE_INPUT) comp.runtime.vehicleInputSignal
+          else SignalValue.Unconnected
+        continue
+      }
       val wire = wiresByTarget[comp.id to port.id]
       if (wire == null) {
         result[port.id] = SignalValue.Unconnected
@@ -484,6 +497,12 @@ object CircuitSimulator {
           }
         mapOf("out" to outVal) to false
       }
+
+      ComponentType.SOURCE_INPUT ->
+        mapOf("out" to (inputs["in"] ?: comp.runtime.vehicleInputSignal)) to false
+
+      ComponentType.SOURCE_OUTPUT ->
+        mapOf("out" to (inputs["in"] ?: SignalValue.Unconnected)) to false
 
       ComponentType.COUNTER ->
         mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(comp.runtime.counterValue))) to false

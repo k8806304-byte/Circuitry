@@ -4,8 +4,11 @@ import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.GroundsPhysicsState
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.VehicleConnection
+import com.example.circuit.model.VehicleConnectionDirection
 import com.example.circuit.model.VehiclePart
 import com.example.circuit.model.VehiclePartType
+import com.example.circuit.model.VehicleTelemetrySource
+import com.example.circuit.model.roundMax3Decimals
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -58,7 +61,9 @@ object GroundsPhysicsEngine {
   ): Double? {
     val conn =
       connections.lastOrNull {
-        it.toVehiclePartId == wheel.id && it.toInputId == "speed"
+        it.direction == VehicleConnectionDirection.LOGICS_TO_VEHICLE &&
+          it.toVehiclePartId == wheel.id &&
+          it.toInputId == "speed"
       } ?: return null
     val srcComp = componentsById[conn.fromComponentId] ?: return null
     val signal = srcComp.runtime.outputs[conn.fromPortId] ?: return null
@@ -66,6 +71,40 @@ object GroundsPhysicsEngine {
       is SignalValue.NumberVal -> if (signal.value.isNaN() || signal.value.isInfinite()) 0.0 else signal.value
       is SignalValue.BoolVal -> if (signal.value) wheel.wheelSpeed else 0.0
       else -> null
+    }
+  }
+
+  fun resolveVehicleTelemetrySignal(
+    conn: VehicleConnection,
+    state: GroundsPhysicsState,
+    parts: List<VehiclePart>,
+    connections: List<VehicleConnection>,
+    componentsById: Map<String, CircuitComponent>,
+  ): SignalValue {
+    val source = VehicleTelemetrySource.entries.find { it.id == conn.fromTelemetryId }
+      ?: return SignalValue.Unconnected
+    return when (source) {
+      VehicleTelemetrySource.VEHICLE_VX ->
+        SignalValue.NumberVal(roundMax3Decimals(state.vx.toDouble()))
+      VehicleTelemetrySource.VEHICLE_X ->
+        SignalValue.NumberVal(roundMax3Decimals(state.vehicleX.toDouble()))
+      VehicleTelemetrySource.VEHICLE_Y ->
+        SignalValue.NumberVal(roundMax3Decimals(state.vehicleY.toDouble()))
+      VehicleTelemetrySource.VEHICLE_POS ->
+        SignalValue.Vector2Val(
+          roundMax3Decimals(state.vehicleX.toDouble()),
+          roundMax3Decimals(state.vehicleY.toDouble()),
+        )
+      VehicleTelemetrySource.WHEEL_SPEED -> {
+        val part = parts.find { it.id == conn.fromVehiclePartId }
+        val spd =
+          if (part != null) {
+            resolveWheelSpeedSignal(part, connections, componentsById) ?: 0.0
+          } else {
+            state.activeSpeedCmd.toDouble()
+          }
+        SignalValue.NumberVal(roundMax3Decimals(spd))
+      }
     }
   }
 

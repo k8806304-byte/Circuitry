@@ -11,9 +11,23 @@ object UpdateLogsRepository {
   val versions: List<UpdateLogVersion> =
     listOf(
       UpdateLogVersion(
+        version = "2.1",
+        title = "Landscape Workbench, Settings & Vehicle Bridge",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Updated Logics Landscape UI: Left vertical tool rail (briefly expands name on tap) and bottom Component Panel.",
+            "Merged Debugger and Update Logs into a 2-in-1 Settings hub paired with Manual Book and Saves in the bottom-right corner.",
+            "Added configurable Category UI in Settings: Vertical Bar (right-middle expanding logos, default) or Component Bar (Up/Down arrows inside Component Panel).",
+            "Fixed Ingrounds Build part move, opposite-side scaling handles, tray drag-and-drop, and single-edge HUD resize arrows.",
+            "Removed Drag/Scaleable text subtitles from Build items for a cleaner Ingrounds tray.",
+            "Added Universal Source Input & Source Output components with grayed-out Vehicle Connection-only nodes and Guide Book documentation.",
+          ),
+      ),
+      UpdateLogVersion(
         version = "2.0",
         title = "Ingrounds Build: Live Vehicles & Infinite Terrain",
-        isPresent = true,
+        isPresent = false,
         highlights =
           listOf(
             "Locked app to Landscape Fullscreen with Top-Left navigation across Grounds, Build, Logics, and Connections.",

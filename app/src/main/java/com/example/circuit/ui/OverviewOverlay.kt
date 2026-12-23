@@ -390,6 +390,8 @@ fun describeComponentBackend(
       ComponentType.TOUCHSCREEN -> "Screen tap (wx, wy) -> Vector2"
       ComponentType.TOUCHSCREEN_COMPONENT -> "Component-only tap (wx, wy) -> Vector2"
       ComponentType.UI_PLACER -> "On-screen Grounds HUD button (${comp.config.uiPlacerLabel}) -> Bool"
+      ComponentType.SOURCE_INPUT -> "Vehicle telemetry connection (grayed node) -> Out (Uni)"
+      ComponentType.SOURCE_OUTPUT -> "Logics Universal In -> Vehicle Connection node (grayed out)"
     }
 
   val fallbacksList = buildList {
@@ -527,6 +529,10 @@ fun describeComponentBackend(
       ComponentType.TOUCHSCREEN,
       ComponentType.TOUCHSCREEN_COMPONENT ->
         "Tap=(${formatNumberClean(comp.runtime.touchX)},${formatNumberClean(comp.runtime.touchY)})"
+      ComponentType.SOURCE_INPUT ->
+        "VehIn=${comp.runtime.vehicleInputSignal.formatShort()} (No wire)"
+      ComponentType.SOURCE_OUTPUT ->
+        "Out=${(comp.runtime.inputs["in"] ?: SignalValue.Unconnected).formatShort()} (Veh only)"
       else ->
         if (comp.runtime.divideByZero) {
           "Fault: divByZero=TRUE"

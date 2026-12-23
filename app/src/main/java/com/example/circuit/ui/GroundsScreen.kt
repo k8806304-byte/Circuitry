@@ -542,7 +542,7 @@ fun GroundsScreen(
           }
         }
 
-        // Left & Right Red Horizontal Resize Arrows
+        // Left & Right Red Horizontal Resize Arrows (each scales only its own edge)
         PlacementResizeArrow(
           icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
           contentDescription = "Resize Width Left",
@@ -550,8 +550,19 @@ fun GroundsScreen(
           offset = IntOffset((leftPx - arrowSizePx - gapPx).roundToInt(), (centerY - arrowSizePx * 0.5f).roundToInt()),
           testTag = "ui_placer_red_left",
           onDragDelta = { dx, _ ->
-            val dxDp = dx / density.density
-            onUpdateUiPlacementRect(placingComponent.id, null, null, latestCfg.uiPlacerWidthDp - dxDp * 2f, null)
+            val res =
+              computeSingleEdgeUiResize(
+                edge = UiResizeEdge.LEFT,
+                currentNormX = latestCfg.uiPlacerX,
+                currentNormY = latestCfg.uiPlacerY,
+                currentWidthDp = latestCfg.uiPlacerWidthDp,
+                currentHeightDp = latestCfg.uiPlacerHeightDp,
+                deltaPx = dx,
+                density = density.density,
+                screenWidthPx = screenW,
+                screenHeightPx = screenH,
+              )
+            onUpdateUiPlacementRect(placingComponent.id, res.nextNormX, null, res.nextWidthDp, null)
           },
         )
         PlacementResizeArrow(
@@ -561,12 +572,23 @@ fun GroundsScreen(
           offset = IntOffset((leftPx + wPx + gapPx).roundToInt(), (centerY - arrowSizePx * 0.5f).roundToInt()),
           testTag = "ui_placer_red_right",
           onDragDelta = { dx, _ ->
-            val dxDp = dx / density.density
-            onUpdateUiPlacementRect(placingComponent.id, null, null, latestCfg.uiPlacerWidthDp + dxDp * 2f, null)
+            val res =
+              computeSingleEdgeUiResize(
+                edge = UiResizeEdge.RIGHT,
+                currentNormX = latestCfg.uiPlacerX,
+                currentNormY = latestCfg.uiPlacerY,
+                currentWidthDp = latestCfg.uiPlacerWidthDp,
+                currentHeightDp = latestCfg.uiPlacerHeightDp,
+                deltaPx = dx,
+                density = density.density,
+                screenWidthPx = screenW,
+                screenHeightPx = screenH,
+              )
+            onUpdateUiPlacementRect(placingComponent.id, res.nextNormX, null, res.nextWidthDp, null)
           },
         )
 
-        // Top & Bottom Blue Vertical Resize Arrows
+        // Top & Bottom Blue Vertical Resize Arrows (each scales only its own edge)
         PlacementResizeArrow(
           icon = Icons.Rounded.KeyboardArrowUp,
           contentDescription = "Resize Height Top",
@@ -574,8 +596,19 @@ fun GroundsScreen(
           offset = IntOffset((centerX - arrowSizePx * 0.5f).roundToInt(), (topPx - arrowSizePx - gapPx).roundToInt()),
           testTag = "ui_placer_blue_top",
           onDragDelta = { _, dy ->
-            val dyDp = dy / density.density
-            onUpdateUiPlacementRect(placingComponent.id, null, null, null, latestCfg.uiPlacerHeightDp - dyDp * 2f)
+            val res =
+              computeSingleEdgeUiResize(
+                edge = UiResizeEdge.TOP,
+                currentNormX = latestCfg.uiPlacerX,
+                currentNormY = latestCfg.uiPlacerY,
+                currentWidthDp = latestCfg.uiPlacerWidthDp,
+                currentHeightDp = latestCfg.uiPlacerHeightDp,
+                deltaPx = dy,
+                density = density.density,
+                screenWidthPx = screenW,
+                screenHeightPx = screenH,
+              )
+            onUpdateUiPlacementRect(placingComponent.id, null, res.nextNormY, null, res.nextHeightDp)
           },
         )
         PlacementResizeArrow(
@@ -585,11 +618,99 @@ fun GroundsScreen(
           offset = IntOffset((centerX - arrowSizePx * 0.5f).roundToInt(), (topPx + hPx + gapPx).roundToInt()),
           testTag = "ui_placer_blue_bottom",
           onDragDelta = { _, dy ->
-            val dyDp = dy / density.density
-            onUpdateUiPlacementRect(placingComponent.id, null, null, null, latestCfg.uiPlacerHeightDp + dyDp * 2f)
+            val res =
+              computeSingleEdgeUiResize(
+                edge = UiResizeEdge.BOTTOM,
+                currentNormX = latestCfg.uiPlacerX,
+                currentNormY = latestCfg.uiPlacerY,
+                currentWidthDp = latestCfg.uiPlacerWidthDp,
+                currentHeightDp = latestCfg.uiPlacerHeightDp,
+                deltaPx = dy,
+                density = density.density,
+                screenWidthPx = screenW,
+                screenHeightPx = screenH,
+              )
+            onUpdateUiPlacementRect(placingComponent.id, null, res.nextNormY, null, res.nextHeightDp)
           },
         )
       }
+    }
+  }
+}
+
+enum class UiResizeEdge {
+  LEFT,
+  RIGHT,
+  TOP,
+  BOTTOM,
+}
+
+data class UiResizeResult(
+  val nextNormX: Float,
+  val nextNormY: Float,
+  val nextWidthDp: Float,
+  val nextHeightDp: Float,
+)
+
+fun computeSingleEdgeUiResize(
+  edge: UiResizeEdge,
+  currentNormX: Float,
+  currentNormY: Float,
+  currentWidthDp: Float,
+  currentHeightDp: Float,
+  deltaPx: Float,
+  density: Float,
+  screenWidthPx: Float,
+  screenHeightPx: Float,
+): UiResizeResult {
+  val safeDensity = density.coerceAtLeast(0.5f)
+  val deltaDp = deltaPx / safeDensity
+  val safeScreenW = screenWidthPx.coerceAtLeast(1f)
+  val safeScreenH = screenHeightPx.coerceAtLeast(1f)
+  return when (edge) {
+    UiResizeEdge.LEFT -> {
+      val nextW = (currentWidthDp - deltaDp).coerceIn(48f, 240f)
+      val actualGrowthDp = nextW - currentWidthDp
+      val shiftPx = -(actualGrowthDp * safeDensity) * 0.5f
+      UiResizeResult(
+        nextNormX = (currentNormX + shiftPx / safeScreenW).coerceIn(0.04f, 0.96f),
+        nextNormY = currentNormY,
+        nextWidthDp = nextW,
+        nextHeightDp = currentHeightDp,
+      )
+    }
+    UiResizeEdge.RIGHT -> {
+      val nextW = (currentWidthDp + deltaDp).coerceIn(48f, 240f)
+      val actualGrowthDp = nextW - currentWidthDp
+      val shiftPx = (actualGrowthDp * safeDensity) * 0.5f
+      UiResizeResult(
+        nextNormX = (currentNormX + shiftPx / safeScreenW).coerceIn(0.04f, 0.96f),
+        nextNormY = currentNormY,
+        nextWidthDp = nextW,
+        nextHeightDp = currentHeightDp,
+      )
+    }
+    UiResizeEdge.TOP -> {
+      val nextH = (currentHeightDp - deltaDp).coerceIn(48f, 200f)
+      val actualGrowthDp = nextH - currentHeightDp
+      val shiftPx = -(actualGrowthDp * safeDensity) * 0.5f
+      UiResizeResult(
+        nextNormX = currentNormX,
+        nextNormY = (currentNormY + shiftPx / safeScreenH).coerceIn(0.06f, 0.94f),
+        nextWidthDp = currentWidthDp,
+        nextHeightDp = nextH,
+      )
+    }
+    UiResizeEdge.BOTTOM -> {
+      val nextH = (currentHeightDp + deltaDp).coerceIn(48f, 200f)
+      val actualGrowthDp = nextH - currentHeightDp
+      val shiftPx = (actualGrowthDp * safeDensity) * 0.5f
+      UiResizeResult(
+        nextNormX = currentNormX,
+        nextNormY = (currentNormY + shiftPx / safeScreenH).coerceIn(0.06f, 0.94f),
+        nextWidthDp = currentWidthDp,
+        nextHeightDp = nextH,
+      )
     }
   }
 }

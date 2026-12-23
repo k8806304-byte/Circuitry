@@ -59,6 +59,7 @@ import com.example.circuit.model.rotateNormCoords
 import com.example.circuit.viewmodel.CircuitUiState
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.AccentMemoryTeal
+import com.example.ui.theme.ActionCancelGray
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.BorderActive
@@ -210,6 +211,24 @@ fun CircuitCanvas(
               }
 
             if (hitStartPort != null) {
+              if (hitStartPort.port.vehicleConnectionOnly) {
+                // Vehicle connection nodes show no regular wire drag/preview; only report tap feedback
+                while (true) {
+                  val event = awaitPointerEvent()
+                  val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
+                  if (pointer.positionChanged()) {
+                    pointer.consume()
+                  }
+                  if (!pointer.pressed) {
+                    break
+                  }
+                }
+                currentOnNodeTapped(hitStartPort.nodeRef)
+                dragWireStart = null
+                dragWirePos = null
+                return@awaitEachGesture
+              }
+
               // Drag-to-connect OR click-to-connect on a node
               dragWireStart = hitStartPort.nodeRef
               dragWirePos = down.position
@@ -1848,6 +1867,62 @@ private fun DrawScope.drawCircuitComponent(
           ),
       )
     }
+
+    ComponentType.SOURCE_INPUT,
+    ComponentType.SOURCE_OUTPUT -> {
+      val sig =
+        if (comp.type == ComponentType.SOURCE_INPUT) {
+          comp.runtime.outputs["out"] ?: SignalValue.Unconnected
+        } else {
+          comp.runtime.inputs["in"] ?: SignalValue.Unconnected
+        }
+      val hasSignal = sig != SignalValue.Unconnected
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color =
+          when {
+            isSelected -> AccentCyan
+            hasSignal -> AccentCyan.copy(alpha = 0.8f)
+            else -> BorderSubtle
+          },
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected) 2.2f else 1.4f),
+      )
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = comp.type.shortLabel,
+        center = Offset(center.x, center.y - rectSize.height * 0.17f),
+        maxWidth = rectSize.width * 0.88f,
+        style =
+          TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.135f).coerceIn(8f, 15f).sp / density,
+            color = AccentCyan,
+          ),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = if (hasSignal) sig.formatShort().take(9) else "VEH",
+        center = Offset(center.x, center.y + rectSize.height * 0.17f),
+        maxWidth = rectSize.width * 0.88f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.135f).coerceIn(8f, 15f).sp / density,
+            color = if (hasSignal) NodeUniversalWhite else TextMuted,
+          ),
+      )
+    }
   }
 }
 
@@ -1951,6 +2026,15 @@ private fun DrawScope.drawPendingPreview(
   for (port in pending.type.ports) {
     val (rx, ry) = rotateNormCoords(port.normX, port.normY, pending.rotationSteps)
     val pos = Offset(topLeft.x + rx * spanPx, topLeft.y + ry * spanPx)
+    if (port.vehicleConnectionOnly) {
+      if (port.direction == NodeDirection.INPUT) {
+        drawCircle(color = ActionCancelGray, radius = 6f, center = pos)
+      } else {
+        drawCircle(color = AmoledBlack, radius = 6f, center = pos)
+        drawCircle(color = ActionCancelGray, radius = 6f, center = pos, style = Stroke(width = 2f))
+      }
+      continue
+    }
     val isRainbow = port.signalType == SignalType.RGB
     val isDualRgbHex = port.extraAcceptedTypes.contains(SignalType.RGB)
     if (port.direction == NodeDirection.INPUT) {
@@ -2073,10 +2157,11 @@ private fun DrawScope.drawWiringNodes(
   }
 
   for (item in ports) {
-    val isSelected = item.nodeRef == selectedOrigin || item.nodeRef == dragStart
-    val nodeColor = item.port.signalType.color
-    val isRainbow = item.port.signalType == SignalType.RGB
-    val isDualRgbHex = item.port.extraAcceptedTypes.contains(SignalType.RGB)
+    val isVehicleOnly = item.port.vehicleConnectionOnly
+    val isSelected = !isVehicleOnly && (item.nodeRef == selectedOrigin || item.nodeRef == dragStart)
+    val nodeColor = if (isVehicleOnly) ActionCancelGray else item.port.signalType.color
+    val isRainbow = !isVehicleOnly && item.port.signalType == SignalType.RGB
+    val isDualRgbHex = !isVehicleOnly && item.port.extraAcceptedTypes.contains(SignalType.RGB)
 
     if (isSelected) {
       if (isRainbow) {
@@ -2101,8 +2186,34 @@ private fun DrawScope.drawWiringNodes(
       )
     }
 
-    // Filled dot = Input, Hollow dot = Output
-    if (item.port.direction == NodeDirection.INPUT) {
+    // Filled dot = Input, Hollow dot = Output; Vehicle Connection nodes render grayed out
+    if (isVehicleOnly) {
+      if (item.port.direction == NodeDirection.INPUT) {
+        drawCircle(
+          color = ActionCancelGray.copy(alpha = 0.72f),
+          radius = dotRadius,
+          center = item.screenPos,
+        )
+        drawCircle(
+          color = TextMuted,
+          radius = dotRadius,
+          center = item.screenPos,
+          style = Stroke(width = 1.6f),
+        )
+      } else {
+        drawCircle(
+          color = AmoledBlack,
+          radius = dotRadius,
+          center = item.screenPos,
+        )
+        drawCircle(
+          color = ActionCancelGray.copy(alpha = 0.78f),
+          radius = dotRadius,
+          center = item.screenPos,
+          style = Stroke(width = 2.2f),
+        )
+      }
+    } else if (item.port.direction == NodeDirection.INPUT) {
       when {
         isRainbow ->
           drawCircle(
@@ -2162,7 +2273,12 @@ private fun DrawScope.drawWiringNodes(
             fontFamily = JetBrainsMonoFontFamily,
             fontWeight = FontWeight.Medium,
             fontSize = 10.sp,
-            color = if (isRainbow) NodeRgbCyan else nodeColor,
+            color =
+              when {
+                isVehicleOnly -> TextMuted
+                isRainbow -> NodeRgbCyan
+                else -> nodeColor
+              },
           ),
       )
     val labelOffset =

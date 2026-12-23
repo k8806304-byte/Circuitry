@@ -110,12 +110,34 @@ data class VehiclePart(
     round(value).coerceIn(type.minSize, type.maxSize)
 }
 
+enum class VehicleConnectionDirection {
+  LOGICS_TO_VEHICLE,
+  VEHICLE_TO_LOGICS,
+}
+
+enum class VehicleTelemetrySource(
+  val id: String,
+  val displayName: String,
+  val shortLabel: String,
+) {
+  VEHICLE_VX("veh_vx", "Vehicle Speed (vx)", "Vel X"),
+  VEHICLE_X("veh_x", "Vehicle Position X (m)", "Pos X"),
+  VEHICLE_Y("veh_y", "Vehicle Altitude Y (m)", "Alt Y"),
+  VEHICLE_POS("veh_pos", "Vehicle Pos (X, Y)", "Pos Vec2"),
+  WHEEL_SPEED("wheel_speed", "Wheel Driven Speed", "Whl Spd"),
+}
+
 data class VehicleConnection(
   val id: String = UUID.randomUUID().toString(),
-  val fromComponentId: String,
-  val fromPortId: String,
-  val toVehiclePartId: String,
+  val fromComponentId: String = "",
+  val fromPortId: String = "",
+  val toVehiclePartId: String = "",
   val toInputId: String = "speed",
+  val direction: VehicleConnectionDirection = VehicleConnectionDirection.LOGICS_TO_VEHICLE,
+  val fromVehiclePartId: String = "",
+  val fromTelemetryId: String = "",
+  val toComponentId: String = "",
+  val toPortId: String = "in",
 )
 
 data class GroundsPhysicsState(

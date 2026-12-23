@@ -24,6 +24,11 @@ enum class ToolMode {
   OVERVIEW,
 }
 
+enum class CategoryUiStyle(val displayName: String) {
+  VERTICAL_BAR("Vertical Bar"),
+  COMPONENT_BAR("Component Bar"),
+}
+
 enum class ComponentCategory(val displayName: String, val isUpcoming: Boolean = false) {
   DISPLAYS("Displays"),
   MATH("Math"),
@@ -88,6 +93,7 @@ data class PortSpec(
   val normX: Float,
   val normY: Float,
   val extraAcceptedTypes: Set<SignalType> = emptySet(),
+  val vehicleConnectionOnly: Boolean = false,
 ) {
   fun accepts(otherOutType: SignalType): Boolean =
     otherOutType == signalType ||
@@ -624,6 +630,32 @@ enum class ComponentType(
         PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.50f),
       ),
   ),
+  SOURCE_INPUT(
+    displayName = "Source Input",
+    shortLabel = "SRCIN",
+    category = ComponentCategory.CONTROL,
+    miniCategory = "Universal",
+    gridSpan = 2,
+    description = "One input accepting only Vehicle Connections, outputting that live signal into Circuitry.",
+    ports =
+      listOf(
+        PortSpec("in", "Veh", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.50f, vehicleConnectionOnly = true),
+        PortSpec("out", "Out", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.50f),
+      ),
+  ),
+  SOURCE_OUTPUT(
+    displayName = "Source Output",
+    shortLabel = "SRCOUT",
+    category = ComponentCategory.CONTROL,
+    miniCategory = "Universal",
+    gridSpan = 2,
+    description = "One Universal Circuitry input exposed exclusively to Vehicle Connections on output.",
+    ports =
+      listOf(
+        PortSpec("in", "In", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.50f),
+        PortSpec("out", "Veh", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.50f, vehicleConnectionOnly = true),
+      ),
+  ),
 
   // --- STRING: (Basic) ---
   STRING_CONCAT(
@@ -1062,6 +1094,7 @@ data class ComponentRuntime(
   val touchY: Double = 0.0,
   val divideByZero: Boolean = false,
   val uiButtonActive: Boolean = false,
+  val vehicleInputSignal: SignalValue = SignalValue.Unconnected,
 )
 
 data class CircuitComponent(

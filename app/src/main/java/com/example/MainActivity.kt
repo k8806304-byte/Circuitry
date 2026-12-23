@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -32,17 +33,22 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.circuit.data.CircuitSaveCodec
 import com.example.circuit.model.AppMode
+import com.example.circuit.model.CategoryUiStyle
 import com.example.circuit.model.ToolMode
 import com.example.circuit.ui.BottomCircuitDock
+import com.example.circuit.ui.BottomRightUtilitiesCorner
 import com.example.circuit.ui.BugTesterOverlay
 import com.example.circuit.ui.CircuitCanvas
 import com.example.circuit.ui.GroundsScreen
+import com.example.circuit.ui.LeftVerticalToolsRail
 import com.example.circuit.ui.ManualBookOverlay
 import com.example.circuit.ui.OverviewDisplayInspectorModal
 import com.example.circuit.ui.OverviewDistancePlaneModal
 import com.example.circuit.ui.OverviewTipsModal
 import com.example.circuit.ui.RightBuildControls
+import com.example.circuit.ui.RightVerticalCategoriesRail
 import com.example.circuit.ui.SavesOverlay
+import com.example.circuit.ui.SettingsOverlay
 import com.example.circuit.ui.TopComponentInfoBar
 import com.example.circuit.ui.TopLeftModeNavigationBar
 import com.example.circuit.ui.UpdateLogsOverlay
@@ -152,7 +158,8 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         !uiState.isManualOpen &&
         !uiState.isSavesOpen &&
         !uiState.isBugTesterOpen &&
-        (uiState.isConnectionsOpen ||
+        (uiState.isSettingsOpen ||
+          uiState.isConnectionsOpen ||
           uiState.placingUiComponentId != null ||
           (uiState.appMode == AppMode.BUILD && uiState.selectedVehiclePartId != null) ||
           uiState.overviewTipStep != null ||
@@ -161,6 +168,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           (uiState.appMode == AppMode.LOGICS && uiState.activeTool != ToolMode.INTERACT)),
   ) {
     when {
+      uiState.isSettingsOpen -> viewModel.closeSettings()
       uiState.isConnectionsOpen -> viewModel.toggleConnectionsPanel(false)
       uiState.placingUiComponentId != null -> viewModel.finishUiPlacement()
       uiState.appMode == AppMode.BUILD && uiState.selectedVehiclePartId != null ->
@@ -199,8 +207,6 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           selectedPartType = uiState.selectedVehiclePartType,
           cameraOffset = uiState.vehicleCameraOffset,
           zoom = uiState.vehicleZoom,
-          hasUnreadBugReport = uiState.hasUnreadBugReport,
-          isBugTesterRunning = uiState.isBugTesterRunning,
           onSelectCategory = viewModel::selectVehicleCategory,
           onSelectPartType = viewModel::selectVehiclePartType,
           onPlacePart = viewModel::placeVehiclePartAt,
@@ -213,10 +219,6 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           onUpdateWheelConfig = viewModel::updateSelectedWheelConfig,
           onPan = viewModel::panVehicleCanvas,
           onZoom = viewModel::zoomVehicleCanvas,
-          onOpenManual = viewModel::openManual,
-          onOpenSaves = viewModel::openSaves,
-          onOpenBugTester = viewModel::openBugTester,
-          onOpenUpdateLogs = viewModel::openUpdateLogs,
           modifier = Modifier.fillMaxSize(),
         )
       }
@@ -243,26 +245,46 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           modifier = Modifier.align(Alignment.TopCenter),
         )
 
-        // 3. Side Right: Double-step build Confirm (Green), Cancel (Gray), Rotate
+        // 3a. Left Vertical Tools Rail (expands briefly on selection)
+        LeftVerticalToolsRail(
+          activeTool = uiState.activeTool,
+          onSelectTool = viewModel::selectTool,
+          modifier = Modifier.align(Alignment.CenterStart),
+        )
+
+        // 3b. Right-Middle Vertical Categories Rail (when Build tool & Vertical Bar style)
+        val showVerticalCategories =
+          uiState.activeTool == ToolMode.BUILD &&
+            uiState.categoryUiStyle == CategoryUiStyle.VERTICAL_BAR
+        if (showVerticalCategories) {
+          RightVerticalCategoriesRail(
+            activeCategory = uiState.activeCategory,
+            onSelectCategory = viewModel::selectCategory,
+            modifier = Modifier.align(Alignment.CenterEnd),
+          )
+        }
+
+        // 3c. Side Right: Double-step build Confirm (Green), Cancel (Gray), Rotate
         RightBuildControls(
           pendingPlacement = uiState.pendingPlacement,
           onConfirm = viewModel::confirmPendingPlacement,
           onCancel = viewModel::cancelPendingPlacement,
           onRotate = viewModel::rotatePendingPlacement,
+          extraEndPadding = if (showVerticalCategories) 74.dp else 14.dp,
           modifier = Modifier.align(Alignment.CenterEnd),
         )
 
-        // 4. Bottom: Build panel, Config partial panel, Overview panel, Tool Dock, Manual Book & Saves buttons
+        // 4. Bottom: Component panel / Config partial panel / Overview panel
         BottomCircuitDock(
           activeTool = uiState.activeTool,
           activeCategory = uiState.activeCategory,
+          categoryUiStyle = uiState.categoryUiStyle,
           selectedBuildType = uiState.selectedBuildType,
           selectedComponent = uiState.selectedComponent,
           components = uiState.components,
           wires = uiState.wires,
           statusHint = uiState.statusHint,
           statusHintIsError = uiState.statusHintIsError,
-          onSelectTool = viewModel::selectTool,
           onSelectCategory = viewModel::selectCategory,
           onSelectBuildType = viewModel::selectBuildComponent,
           onRotateSelected = viewModel::rotateSelectedComponent,
@@ -301,10 +323,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           onClear8x8Pixels = viewModel::clear8x8Pixels,
           onOpenOverviewInspector = viewModel::openOverviewInspector,
           onReplayOverviewTips = viewModel::replayOverviewTips,
-          onOpenManual = viewModel::openManual,
-          onOpenSaves = viewModel::openSaves,
           onOpenBugTester = viewModel::openBugTester,
-          onOpenUpdateLogs = viewModel::openUpdateLogs,
           isBugTesterOpen = uiState.isBugTesterOpen,
           isBugTesterRunning = uiState.isBugTesterRunning,
           bugTestProgress = uiState.bugTestProgress,
@@ -367,6 +386,20 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       )
     }
 
+    // Bottom-Right Corner Utilities (Manual Book, Saves, Two-in-One Settings)
+    if (uiState.appMode != AppMode.GROUNDS) {
+      BottomRightUtilitiesCorner(
+        onOpenManual = viewModel::openManual,
+        onOpenSaves = viewModel::openSaves,
+        onOpenSettings = viewModel::openSettings,
+        isBugTesterRunning = uiState.isBugTesterRunning,
+        bugTestProgress = uiState.bugTestProgress,
+        hasUnreadBugReport = uiState.hasUnreadBugReport,
+        bugTestReportPassed = uiState.bugTestReport?.allPassed,
+        modifier = Modifier.align(Alignment.BottomEnd),
+      )
+    }
+
     // Vehicle Build <-> Logics Connections Overlay
     AnimatedVisibility(
       visible = uiState.isConnectionsOpen,
@@ -379,6 +412,9 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         connections = uiState.vehicleConnections,
         onConnect = { compId, portId, wheelId ->
           viewModel.connectCircuitOutputToWheel(compId, portId, wheelId)
+        },
+        onConnectTelemetry = { source, partId, compId ->
+          viewModel.connectVehicleTelemetryToSourceInput(source, partId, compId)
         },
         onDisconnect = viewModel::removeVehicleConnection,
         onClose = { viewModel.toggleConnectionsPanel(false) },
@@ -447,7 +483,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         },
         onExportLog = { logText ->
           pendingBugLogText = logText
-          createBugLogLauncher.launch("circuitry_v20_debugger_log.txt")
+          createBugLogLauncher.launch("circuitry_v21_debugger_log.txt")
         },
         onClose = viewModel::closeBugTester,
         onStepTick = viewModel::stepSimulationOnce,
@@ -486,7 +522,26 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       )
     }
 
-    // 8. One-time-per-launch Update Logs modal (also reopenable from dock)
+    // 7b. Two-in-One Settings Modal (Debugger + Update Logs + Category UI Style)
+    AnimatedVisibility(
+      visible = uiState.isSettingsOpen,
+      enter = fadeIn(),
+      exit = fadeOut(),
+    ) {
+      SettingsOverlay(
+        categoryUiStyle = uiState.categoryUiStyle,
+        isBugTesterRunning = uiState.isBugTesterRunning,
+        bugTestProgress = uiState.bugTestProgress,
+        hasUnreadBugReport = uiState.hasUnreadBugReport,
+        bugTestReportPassed = uiState.bugTestReport?.allPassed,
+        onSelectCategoryUiStyle = viewModel::setCategoryUiStyle,
+        onOpenBugTester = viewModel::openBugTester,
+        onOpenUpdateLogs = viewModel::openUpdateLogs,
+        onClose = viewModel::closeSettings,
+      )
+    }
+
+    // 8. One-time-per-launch Update Logs modal (also reopenable from Settings)
     AnimatedVisibility(
       visible = uiState.isUpdateLogOpen,
       enter = fadeIn(),

@@ -65,6 +65,7 @@ import com.example.circuit.model.NodeDirection
 import com.example.circuit.model.SignalType
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.AccentMemoryTeal
+import com.example.ui.theme.ActionCancelGray
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -337,8 +338,10 @@ fun ManualBookOverlay(
             ) {
               type.ports.forEach { port ->
                 val isInput = port.direction == NodeDirection.INPUT
-                val isRainbow = port.signalType == SignalType.RGB
-                val isDualRgbHex = port.extraAcceptedTypes.contains(SignalType.RGB)
+                val isVehicleOnly = port.vehicleConnectionOnly
+                val isRainbow = port.signalType == SignalType.RGB && !isVehicleOnly
+                val isDualRgbHex = port.extraAcceptedTypes.contains(SignalType.RGB) && !isVehicleOnly
+                val dotColor = if (isVehicleOnly) ActionCancelGray else port.signalType.color
                 val dotMod =
                   when {
                     isRainbow -> {
@@ -362,8 +365,8 @@ fun ManualBookOverlay(
                       Modifier
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(if (isInput) port.signalType.color else AmoledBlack)
-                        .border(1.2.dp, port.signalType.color, CircleShape)
+                        .background(if (isInput) dotColor else AmoledBlack)
+                        .border(1.2.dp, dotColor, CircleShape)
                     }
                   }
                 Box(modifier = dotMod)
@@ -455,8 +458,10 @@ private fun ManualDetailView(entry: ManualEntry) {
       ) {
         entry.type.ports.forEach { port ->
           val isInput = port.direction == NodeDirection.INPUT
-          val isRainbow = port.signalType == SignalType.RGB
-          val isDualRgbHex = port.extraAcceptedTypes.contains(SignalType.RGB)
+          val isVehicleOnly = port.vehicleConnectionOnly
+          val isRainbow = port.signalType == SignalType.RGB && !isVehicleOnly
+          val isDualRgbHex = port.extraAcceptedTypes.contains(SignalType.RGB) && !isVehicleOnly
+          val dotColor = if (isVehicleOnly) ActionCancelGray else port.signalType.color
           val dotMod =
             when {
               isRainbow -> {
@@ -480,12 +485,16 @@ private fun ManualDetailView(entry: ManualEntry) {
                 Modifier
                   .size(8.dp)
                   .clip(CircleShape)
-                  .background(if (isInput) port.signalType.color else AmoledBlack)
-                  .border(1.5.dp, port.signalType.color, CircleShape)
+                  .background(if (isInput) dotColor else AmoledBlack)
+                  .border(1.5.dp, dotColor, CircleShape)
               }
             }
           val typeDesc =
-            if (isDualRgbHex) "Rgb/Hx" else port.signalType.displayName
+            when {
+              isVehicleOnly -> "Vehicle Connection (Grayed • No wires)"
+              isDualRgbHex -> "Rgb/Hx"
+              else -> port.signalType.displayName
+            }
           Row(
             modifier =
               Modifier
@@ -499,7 +508,7 @@ private fun ManualDetailView(entry: ManualEntry) {
             Text(
               text = "${port.label}: ${if (isInput) "In" else "Out"} ($typeDesc)",
               style = MaterialTheme.typography.labelSmall,
-              color = TextSecondary,
+              color = if (isVehicleOnly) TextMuted else TextSecondary,
             )
           }
         }
@@ -614,6 +623,50 @@ private fun ShortenedIoGlossaryView() {
       )
     }
 
+    // Vehicle Connection visual guide card
+    Column(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(14.dp))
+          .background(SurfacePanel)
+          .border(1.dp, ActionCancelGray.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+          .padding(14.dp)
+          .testTag("manual_vehicle_connection_card"),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Box(
+          modifier =
+            Modifier
+              .size(12.dp)
+              .clip(CircleShape)
+              .background(ActionCancelGray.copy(alpha = 0.72f))
+              .border(1.5.dp, TextMuted, CircleShape),
+        )
+        Text(
+          text = "Vehicle Connection",
+          style = MaterialTheme.typography.titleSmall,
+          color = TextPrimary,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text = "NO WIRES • GRAYED NODE",
+          style = MaterialTheme.typography.labelSmall,
+          fontFamily = JetBrainsMonoFontFamily,
+          color = TextMuted,
+        )
+      }
+      Text(
+        text = "Shows no regular Circuitry wires or canvas wire drag preview — instead the node appears grayed out on Source Input / Source Output and binds inside Connections between your Vehicle and Logics.",
+        style = MaterialTheme.typography.bodySmall,
+        color = TextSecondary,
+      )
+    }
+
     ManualRepository.shortenedIoGlossary.forEach { item ->
       val badgeColor =
         when (item.symbol) {
@@ -624,6 +677,7 @@ private fun ShortenedIoGlossaryView() {
           "Vec2" -> NodeVectorPurple
           "Rgb", "RGB" -> NodeRgbCyan
           "Hx", "Hex" -> NodeHexOrange
+          "Veh" -> ActionCancelGray
           else -> AccentCyan
         }
       val isRainbowBadge = item.symbol == "Rgb" || item.symbol == "RGB"

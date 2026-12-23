@@ -7,6 +7,7 @@ import com.example.circuit.model.ComponentType
 import com.example.circuit.model.ConstantMode
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.VehicleConnection
+import com.example.circuit.model.VehicleConnectionDirection
 import com.example.circuit.model.VehiclePart
 import com.example.circuit.model.VehiclePartType
 import com.example.circuit.model.Wire
@@ -26,7 +27,7 @@ data class SaveSlotInfo(
 )
 
 data class SavedCircuitSnapshot(
-  val appVersion: String = "2.0",
+  val appVersion: String = "2.1",
   val savedAtMs: Long = 0L,
   val cameraOffsetX: Float = 0f,
   val cameraOffsetY: Float = 0f,
@@ -39,7 +40,7 @@ data class SavedCircuitSnapshot(
 
 object CircuitSaveCodec {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "2.0"
+  const val CURRENT_APP_VERSION = "2.1"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)
@@ -108,10 +109,15 @@ object CircuitSaveCodec {
     snapshot.vehicleConnections.forEachIndexed { idx, conn ->
       sb.append("    {")
       sb.append("\"id\": ").append(jsonString(conn.id)).append(", ")
+      sb.append("\"direction\": ").append(jsonString(conn.direction.name)).append(", ")
       sb.append("\"fromComponentId\": ").append(jsonString(conn.fromComponentId)).append(", ")
       sb.append("\"fromPortId\": ").append(jsonString(conn.fromPortId)).append(", ")
       sb.append("\"toVehiclePartId\": ").append(jsonString(conn.toVehiclePartId)).append(", ")
-      sb.append("\"toInputId\": ").append(jsonString(conn.toInputId))
+      sb.append("\"toInputId\": ").append(jsonString(conn.toInputId)).append(", ")
+      sb.append("\"fromVehiclePartId\": ").append(jsonString(conn.fromVehiclePartId)).append(", ")
+      sb.append("\"fromTelemetryId\": ").append(jsonString(conn.fromTelemetryId)).append(", ")
+      sb.append("\"toComponentId\": ").append(jsonString(conn.toComponentId)).append(", ")
+      sb.append("\"toPortId\": ").append(jsonString(conn.toPortId))
       sb.append("}")
       if (idx < snapshot.vehicleConnections.lastIndex) sb.append(",")
       sb.append("\n")
@@ -225,17 +231,35 @@ object CircuitSaveCodec {
         rawVehicleConns.mapNotNull { item ->
           val map = item as? Map<*, *> ?: return@mapNotNull null
           val id = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-          val fromComp = map["fromComponentId"] as? String ?: return@mapNotNull null
-          val fromPort = map["fromPortId"] as? String ?: return@mapNotNull null
-          val toPart = map["toVehiclePartId"] as? String ?: return@mapNotNull null
+          val dirName = map["direction"] as? String
+          val direction =
+            VehicleConnectionDirection.entries.find { it.name == dirName }
+              ?: VehicleConnectionDirection.LOGICS_TO_VEHICLE
+          val fromComp = map["fromComponentId"] as? String ?: ""
+          val fromPort = map["fromPortId"] as? String ?: ""
+          val toPart = map["toVehiclePartId"] as? String ?: ""
           val toInput = map["toInputId"] as? String ?: "speed"
-          if (!compIds.contains(fromComp) || !partIds.contains(toPart)) return@mapNotNull null
+          val fromPart = map["fromVehiclePartId"] as? String ?: ""
+          val fromTelemetry = map["fromTelemetryId"] as? String ?: ""
+          val toComp = map["toComponentId"] as? String ?: ""
+          val toPort = map["toPortId"] as? String ?: "in"
+          if (direction == VehicleConnectionDirection.LOGICS_TO_VEHICLE) {
+            if (!compIds.contains(fromComp) || !partIds.contains(toPart)) return@mapNotNull null
+          } else {
+            if (!compIds.contains(toComp)) return@mapNotNull null
+            if (fromPart.isNotBlank() && !partIds.contains(fromPart)) return@mapNotNull null
+          }
           VehicleConnection(
             id = id,
             fromComponentId = fromComp,
             fromPortId = fromPort,
             toVehiclePartId = toPart,
             toInputId = toInput,
+            direction = direction,
+            fromVehiclePartId = fromPart,
+            fromTelemetryId = fromTelemetry,
+            toComponentId = toComp,
+            toPortId = toPort,
           )
         }
 

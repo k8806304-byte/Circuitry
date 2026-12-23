@@ -87,6 +87,12 @@ object ManualRepository {
         detail = "Orange #RRGGBB color signal accepted together with Rgb on Display and Lamp color inputs.",
         example = "#FF5500",
       ),
+      ShortenedIoEntry(
+        symbol = "Veh",
+        meaning = "Vehicle Connection (Grayed)",
+        detail = "Shows no regular wires or canvas wire previews; instead the node is grayed out and binds through the Connections menu between Build and Logics.",
+        example = "Grayed Node -> Connections",
+      ),
     )
 
   fun getEntry(type: ComponentType): ManualEntry =
@@ -978,6 +984,36 @@ object ManualRepository {
             ),
           futureUseTitle = "On-Screen Vehicle Throttle & Reverse Controls",
           futureUseRecipe = "Place two UI Placers (Left & Right), route them through Mux components with +25 / -25 Constants, and bind via Connections to your 2x2 Wheels.",
+        )
+
+      ComponentType.SOURCE_INPUT ->
+        ManualEntry(
+          type = type,
+          explanation = "Universal Vehicle-to-Logics receiver. Its Veh input accepts ONLY a Vehicle Connection (shows no wires on the canvas and appears grayed out) and emits the live vehicle telemetry signal cleanly out of its Out node.",
+          formula = "Vehicle Connection (Grayed Veh In) -> Out (Universal)",
+          computations =
+            listOf(
+              ComputationRow("Bind Vehicle Forward Velocity (VX)", "Out emits live horizontal velocity Number"),
+              ComputationRow("Bind Vehicle Position (X, Y)", "Out emits Vector2(X, Y) coordinates"),
+              ComputationRow("Try regular wire to Veh node", "Rejected — Veh node is grayed out & Connection-only"),
+            ),
+          futureUseTitle = "Live Speedometer & Auto-Brake",
+          futureUseRecipe = "Bind Vehicle Velocity (VX) into Source Input -> Round -> Screen to display live speed, or compare against a threshold to auto-brake.",
+        )
+
+      ComponentType.SOURCE_OUTPUT ->
+        ManualEntry(
+          type = type,
+          explanation = "Universal Logics-to-Vehicle bridge. Accepts any Universal Circuitry wire on its left In node and exposes it on a grayed-out Veh output node (shows no regular wires on canvas) exclusively for Vehicle Connections.",
+          formula = "In (Universal Wire) -> Vehicle Connection (Grayed Veh Out)",
+          computations =
+            listOf(
+              ComputationRow("In = +25 (from Mux / Math)", "Available in Connections to drive Wheel Speed"),
+              ComputationRow("In = Bool TRUE / FALSE", "Drives Wheel active (+1 / 0) via Connections"),
+              ComputationRow("Try regular wire from Veh node", "Rejected — Veh node is grayed out & Connection-only"),
+            ),
+          futureUseTitle = "Clean Vehicle Bus Output",
+          futureUseRecipe = "Route computed throttle math through Source Output so Vehicle Wheels link cleanly to one labeled hub in Connections.",
         )
     }
 }

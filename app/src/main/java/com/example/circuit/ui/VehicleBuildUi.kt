@@ -7,9 +7,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,14 +35,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Construction
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,17 +60,18 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import com.example.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
 import com.example.circuit.model.VehicleCategory
 import com.example.circuit.model.VehiclePart
 import com.example.circuit.model.VehiclePartType
@@ -125,8 +124,6 @@ fun VehicleBuildWorkspace(
   selectedPartType: VehiclePartType,
   cameraOffset: Offset,
   zoom: Float,
-  hasUnreadBugReport: Boolean,
-  isBugTesterRunning: Boolean,
   onSelectCategory: (VehicleCategory) -> Unit,
   onSelectPartType: (VehiclePartType) -> Unit,
   onPlacePart: (VehiclePartType, Float, Float) -> Unit,
@@ -139,10 +136,6 @@ fun VehicleBuildWorkspace(
   onUpdateWheelConfig: (Double?, Double?) -> Unit,
   onPan: (Offset) -> Unit,
   onZoom: (Float) -> Unit,
-  onOpenManual: () -> Unit,
-  onOpenSaves: () -> Unit,
-  onOpenBugTester: () -> Unit,
-  onOpenUpdateLogs: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val density = LocalDensity.current
@@ -196,12 +189,10 @@ fun VehicleBuildWorkspace(
       modifier = Modifier.align(Alignment.TopEnd),
     )
 
-    // 3. Bottom Build Menu Dock (matching Circuitry constant panel & aesthetics)
+    // 3. Bottom Build Menu Dock (centered compact tray, reserving bottom-right for global utilities)
     VehicleBuildBottomDock(
       activeCategory = activeCategory,
       selectedPartType = selectedPartType,
-      hasUnreadBugReport = hasUnreadBugReport,
-      isBugTesterRunning = isBugTesterRunning,
       onSelectCategory = onSelectCategory,
       onSelectPartType = onSelectPartType,
       onTrayDragStart = { type, rootPos ->
@@ -211,17 +202,13 @@ fun VehicleBuildWorkspace(
       onTrayDragMove = { rootPos -> trayDragPosRoot = rootPos },
       onTrayDragEnd = { type, rootPos ->
         val (gx, gy) = rootToGrid(rootPos)
-        // Only drop onto canvas above the bottom dock area
-        if (rootPos.y < canvasOriginRoot.y + canvasSizePx.height - with(density) { 170.dp.toPx() }) {
+        // Only drop onto canvas above the bottom dock tray
+        if (rootPos.y < canvasOriginRoot.y + canvasSizePx.height - with(density) { 116.dp.toPx() }) {
           onPlacePart(type, gx - type.defaultWidth * 0.5f, gy - type.defaultHeight * 0.5f)
         }
         trayDragType = null
       },
       onTrayDragCancel = { trayDragType = null },
-      onOpenManual = onOpenManual,
-      onOpenSaves = onOpenSaves,
-      onOpenBugTester = onOpenBugTester,
-      onOpenUpdateLogs = onOpenUpdateLogs,
       modifier = Modifier.align(Alignment.BottomCenter),
     )
 
@@ -271,8 +258,14 @@ private fun VehicleBuildCanvas(
   val latestSelected by rememberUpdatedState(selectedPart)
   val latestCam by rememberUpdatedState(cameraOffset)
   val latestCellPx by rememberUpdatedState(cellPx)
+  val latestOnTapPart by rememberUpdatedState(onTapPart)
+  val latestOnMovePart by rememberUpdatedState(onMovePart)
+  val latestOnScaleH by rememberUpdatedState(onScaleHorizontally)
+  val latestOnScaleV by rememberUpdatedState(onScaleVertically)
+  val latestOnPan by rememberUpdatedState(onPan)
+  val latestOnZoom by rememberUpdatedState(onZoom)
   val handleSpacingPx = with(LocalDensity.current) { 20.dp.toPx() }
-  val handleHitRadius = with(LocalDensity.current) { 28.dp.toPx() }
+  val handleHitRadius = with(LocalDensity.current) { 34.dp.toPx() }
 
   Canvas(
     modifier =
@@ -285,114 +278,148 @@ private fun VehicleBuildCanvas(
           )
         }
         .pointerInput(Unit) {
-          detectTapGestures { pos ->
-            val ox = size.width / 2f + latestCam.x
-            val oy = size.height * 0.42f + latestCam.y
-            val wx = (pos.x - ox) / latestCellPx
-            val wy = (pos.y - oy) / latestCellPx
-            val hit = latestParts.lastOrNull { it.containsPoint(wx, wy) }
-            onTapPart(hit?.id)
-          }
-        }
-        .pointerInput(Unit) {
-          var dragPartId: String? = null
-          var dragStartPartPos = 0f to 0f
-          var dragStartPointer = Offset.Zero
-          var activeHandle = ActiveScaleHandle.NONE
+          awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val ox0 = size.width / 2f + latestCam.x
+            val oy0 = size.height * 0.42f + latestCam.y
+            val cPx0 = latestCellPx
+            val sel0 = latestSelected
 
-          detectDragGestures(
-            onDragStart = { startPos ->
-              val ox = size.width / 2f + latestCam.x
-              val oy = size.height * 0.42f + latestCam.y
-              val cPx = latestCellPx
-              val sel = latestSelected
+            var activeHandle = ActiveScaleHandle.NONE
+            var anchorEdge = 0f
+            var dragPartId: String? = null
+            var dragStartPartPos = 0f to 0f
 
-              activeHandle = ActiveScaleHandle.NONE
-              dragPartId = null
+            if (sel0 != null) {
+              val leftX = ox0 + sel0.gridX * cPx0 - handleSpacingPx
+              val rightX = ox0 + (sel0.gridX + sel0.width) * cPx0 + handleSpacingPx
+              val midY = oy0 + sel0.centerY * cPx0
+              val midX = ox0 + sel0.centerX * cPx0
+              val topY = oy0 + sel0.gridY * cPx0 - handleSpacingPx
+              val botY = oy0 + (sel0.gridY + sel0.height) * cPx0 + handleSpacingPx
 
-              if (sel != null) {
-                val leftX = ox + sel.gridX * cPx - handleSpacingPx
-                val rightX = ox + (sel.gridX + sel.width) * cPx + handleSpacingPx
-                val midY = oy + sel.centerY * cPx
-                val midX = ox + sel.centerX * cPx
-                val topY = oy + sel.gridY * cPx - handleSpacingPx
-                val botY = oy + (sel.gridY + sel.height) * cPx + handleSpacingPx
-
-                when {
-                  hypot(startPos.x - leftX, startPos.y - midY) <= handleHitRadius ->
-                    activeHandle = ActiveScaleHandle.RED_LEFT
-                  hypot(startPos.x - rightX, startPos.y - midY) <= handleHitRadius ->
-                    activeHandle = ActiveScaleHandle.RED_RIGHT
-                  hypot(startPos.x - midX, startPos.y - topY) <= handleHitRadius ->
-                    activeHandle = ActiveScaleHandle.BLUE_TOP
-                  hypot(startPos.x - midX, startPos.y - botY) <= handleHitRadius ->
-                    activeHandle = ActiveScaleHandle.BLUE_BOTTOM
+              when {
+                hypot(down.position.x - leftX, down.position.y - midY) <= handleHitRadius -> {
+                  activeHandle = ActiveScaleHandle.RED_LEFT
+                  anchorEdge = sel0.gridX + sel0.width
+                }
+                hypot(down.position.x - rightX, down.position.y - midY) <= handleHitRadius -> {
+                  activeHandle = ActiveScaleHandle.RED_RIGHT
+                  anchorEdge = sel0.gridX
+                }
+                hypot(down.position.x - midX, down.position.y - topY) <= handleHitRadius -> {
+                  activeHandle = ActiveScaleHandle.BLUE_TOP
+                  anchorEdge = sel0.gridY + sel0.height
+                }
+                hypot(down.position.x - midX, down.position.y - botY) <= handleHitRadius -> {
+                  activeHandle = ActiveScaleHandle.BLUE_BOTTOM
+                  anchorEdge = sel0.gridY
                 }
               }
+            }
 
-              if (activeHandle == ActiveScaleHandle.NONE) {
-                val wx = (startPos.x - ox) / cPx
-                val wy = (startPos.y - oy) / cPx
-                val hit = latestParts.lastOrNull { it.containsPoint(wx, wy) }
-                if (hit != null) {
-                  // Dragging moves the part without selecting it!
-                  dragPartId = hit.id
-                  dragStartPartPos = hit.gridX to hit.gridY
-                  dragStartPointer = startPos
-                }
+            if (activeHandle == ActiveScaleHandle.NONE) {
+              val wx = (down.position.x - ox0) / cPx0
+              val wy = (down.position.y - oy0) / cPx0
+              val hit = latestParts.lastOrNull { it.containsPoint(wx, wy, padding = 0.25f) }
+              if (hit != null) {
+                dragPartId = hit.id
+                dragStartPartPos = hit.gridX to hit.gridY
               }
-            },
-            onDrag = { change, dragAmount ->
-              change.consume()
-              val ox = size.width / 2f + latestCam.x
-              val oy = size.height * 0.42f + latestCam.y
-              val cPx = latestCellPx
-              val sel = latestSelected
-              when (activeHandle) {
-                ActiveScaleHandle.RED_LEFT -> if (sel != null) {
-                  val ptrWorldX = (change.position.x + handleSpacingPx - ox) / cPx
-                  val anchorX = sel.gridX + sel.width
-                  onScaleHorizontally(anchorX - ptrWorldX, true)
+            }
+
+            var movedPastSlop = false
+            var wasMultiTouch = false
+            var lastCentroid = down.position
+            var prevPointerCount = 1
+
+            while (true) {
+              val event = awaitPointerEvent()
+              val pressed = event.changes.filter { it.pressed }
+              if (pressed.isEmpty()) break
+
+              if (pressed.size >= 2) {
+                wasMultiTouch = true
+                if (prevPointerCount < 2) {
+                  lastCentroid = event.calculateCentroid(useCurrent = true)
+                  prevPointerCount = pressed.size
+                  continue
                 }
-                ActiveScaleHandle.RED_RIGHT -> if (sel != null) {
-                  val ptrWorldX = (change.position.x - handleSpacingPx - ox) / cPx
-                  onScaleHorizontally(ptrWorldX - sel.gridX, false)
+                val zoomChange = event.calculateZoom()
+                val panChange = event.calculatePan()
+                if (kotlin.math.abs(zoomChange - 1f) > 0.005f) {
+                  latestOnZoom(zoomChange)
                 }
-                ActiveScaleHandle.BLUE_TOP -> if (sel != null) {
-                  val ptrWorldY = (change.position.y + handleSpacingPx - oy) / cPx
-                  val anchorY = sel.gridY + sel.height
-                  onScaleVertically(anchorY - ptrWorldY, true)
+                if (panChange != Offset.Zero) {
+                  latestOnPan(panChange)
                 }
-                ActiveScaleHandle.BLUE_BOTTOM -> if (sel != null) {
-                  val ptrWorldY = (change.position.y - handleSpacingPx - oy) / cPx
-                  onScaleVertically(ptrWorldY - sel.gridY, false)
+                lastCentroid = event.calculateCentroid(useCurrent = true)
+                prevPointerCount = pressed.size
+                event.changes.forEach { if (it.positionChanged()) it.consume() }
+              } else {
+                val primary = pressed.first()
+                if (prevPointerCount >= 2) {
+                  lastCentroid = primary.position
+                  prevPointerCount = 1
+                  continue
                 }
-                ActiveScaleHandle.NONE -> {
-                  val movingId = dragPartId
-                  if (movingId != null) {
-                    val dxGrid = (change.position.x - dragStartPointer.x) / cPx
-                    val dyGrid = (change.position.y - dragStartPointer.y) / cPx
-                    onMovePart(movingId, dragStartPartPos.first + dxGrid, dragStartPartPos.second + dyGrid)
-                  } else {
-                    onPan(dragAmount)
+                prevPointerCount = 1
+
+                if (!movedPastSlop) {
+                  val dist = hypot(primary.position.x - down.position.x, primary.position.y - down.position.y)
+                  if (dist > viewConfiguration.touchSlop * 0.6f) {
+                    movedPastSlop = true
+                    lastCentroid = down.position
                   }
                 }
+
+                if (movedPastSlop && !wasMultiTouch) {
+                  val ox = size.width / 2f + latestCam.x
+                  val oy = size.height * 0.42f + latestCam.y
+                  val cPx = latestCellPx
+                  primary.consume()
+
+                  when (activeHandle) {
+                    ActiveScaleHandle.RED_LEFT -> {
+                      val ptrWorldX = (primary.position.x + handleSpacingPx - ox) / cPx
+                      latestOnScaleH(anchorEdge - ptrWorldX, true)
+                    }
+                    ActiveScaleHandle.RED_RIGHT -> {
+                      val ptrWorldX = (primary.position.x - handleSpacingPx - ox) / cPx
+                      latestOnScaleH(ptrWorldX - anchorEdge, false)
+                    }
+                    ActiveScaleHandle.BLUE_TOP -> {
+                      val ptrWorldY = (primary.position.y + handleSpacingPx - oy) / cPx
+                      latestOnScaleV(anchorEdge - ptrWorldY, true)
+                    }
+                    ActiveScaleHandle.BLUE_BOTTOM -> {
+                      val ptrWorldY = (primary.position.y - handleSpacingPx - oy) / cPx
+                      latestOnScaleV(ptrWorldY - anchorEdge, false)
+                    }
+                    ActiveScaleHandle.NONE -> {
+                      val movingId = dragPartId
+                      if (movingId != null) {
+                        val dxGrid = (primary.position.x - down.position.x) / cPx
+                        val dyGrid = (primary.position.y - down.position.y) / cPx
+                        latestOnMovePart(movingId, dragStartPartPos.first + dxGrid, dragStartPartPos.second + dyGrid)
+                      } else {
+                        val delta = primary.position - lastCentroid
+                        if (delta != Offset.Zero) {
+                          latestOnPan(delta)
+                        }
+                      }
+                    }
+                  }
+                  lastCentroid = primary.position
+                }
               }
-            },
-            onDragEnd = {
-              dragPartId = null
-              activeHandle = ActiveScaleHandle.NONE
-            },
-            onDragCancel = {
-              dragPartId = null
-              activeHandle = ActiveScaleHandle.NONE
-            },
-          )
-        }
-        .pointerInput(Unit) {
-          detectTransformGestures { _, _, zoomChange, _ ->
-            if (kotlin.math.abs(zoomChange - 1f) > 0.01f) {
-              onZoom(zoomChange)
+            }
+
+            if (!movedPastSlop && !wasMultiTouch) {
+              val wx = (down.position.x - ox0) / cPx0
+              val wy = (down.position.y - oy0) / cPx0
+              val hit = latestParts.lastOrNull { it.containsPoint(wx, wy, padding = 0.25f) }
+              latestOnTapPart(hit?.id)
             }
           }
         }
@@ -742,28 +769,33 @@ private fun VehicleConfigCornerPanel(
 private fun VehicleBuildBottomDock(
   activeCategory: VehicleCategory,
   selectedPartType: VehiclePartType,
-  hasUnreadBugReport: Boolean,
-  isBugTesterRunning: Boolean,
   onSelectCategory: (VehicleCategory) -> Unit,
   onSelectPartType: (VehiclePartType) -> Unit,
   onTrayDragStart: (VehiclePartType, Offset) -> Unit,
   onTrayDragMove: (Offset) -> Unit,
   onTrayDragEnd: (VehiclePartType, Offset) -> Unit,
   onTrayDragCancel: () -> Unit,
-  onOpenManual: () -> Unit,
-  onOpenSaves: () -> Unit,
-  onOpenBugTester: () -> Unit,
-  onOpenUpdateLogs: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val scrollState = rememberScrollState()
+  val latestOnSelectPart by rememberUpdatedState(onSelectPartType)
+  val latestOnDragStart by rememberUpdatedState(onTrayDragStart)
+  val latestOnDragMove by rememberUpdatedState(onTrayDragMove)
+  val latestOnDragEnd by rememberUpdatedState(onTrayDragEnd)
+  val latestOnDragCancel by rememberUpdatedState(onTrayDragCancel)
+
   Column(
-    modifier = modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .navigationBarsPadding()
+        .padding(start = 12.dp, end = 176.dp, top = 4.dp, bottom = 6.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
     // Categories tabs flush on top of Build Tray
     Row(
-      modifier = Modifier.widthIn(max = 620.dp).fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
+      modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+      horizontalArrangement = Arrangement.Start,
       verticalAlignment = Alignment.Bottom,
     ) {
       Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -799,42 +831,6 @@ private fun VehicleBuildBottomDock(
           }
         }
       }
-
-      // Utility shortcuts beside Build tray categories
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        DockUtilityIconButton(
-          icon = Icons.AutoMirrored.Rounded.MenuBook,
-          contentDescription = stringResource(R.string.tool_manual),
-          tint = TextPrimary,
-          borderColor = BorderActive,
-          testTag = "vehicle_manual_button",
-          onClick = onOpenManual,
-        )
-        DockUtilityIconButton(
-          icon = Icons.Rounded.Save,
-          contentDescription = stringResource(R.string.tool_saves),
-          tint = ActionConfirmGreen,
-          borderColor = ActionConfirmGreen.copy(alpha = 0.65f),
-          testTag = "vehicle_saves_button",
-          onClick = onOpenSaves,
-        )
-        DockUtilityIconButton(
-          icon = Icons.Rounded.BugReport,
-          contentDescription = stringResource(R.string.tool_bug_tester),
-          tint = if (hasUnreadBugReport) ActionConfirmGreen else if (isBugTesterRunning) AccentCyan else NodeVectorPurple,
-          borderColor = NodeVectorPurple.copy(alpha = 0.65f),
-          testTag = "vehicle_debugger_button",
-          onClick = onOpenBugTester,
-        )
-        DockUtilityIconButton(
-          icon = Icons.Rounded.AutoAwesome,
-          contentDescription = "Update Logs",
-          tint = AccentCyan,
-          borderColor = AccentCyan.copy(alpha = 0.65f),
-          testTag = "vehicle_logs_button",
-          onClick = onOpenUpdateLogs,
-        )
-      }
     }
 
     // Constant-height tray
@@ -842,13 +838,13 @@ private fun VehicleBuildBottomDock(
     Row(
       modifier =
         Modifier
-          .widthIn(max = 620.dp)
+          .widthIn(max = 460.dp)
           .fillMaxWidth()
-          .height(92.dp)
+          .height(78.dp)
           .clip(RoundedCornerShape(topStart = 0.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 16.dp))
           .background(SurfacePanel)
           .border(1.dp, BorderSubtle, RoundedCornerShape(topStart = 0.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 16.dp))
-          .horizontalScroll(rememberScrollState())
+          .horizontalScroll(scrollState)
           .padding(horizontal = 10.dp, vertical = 8.dp),
       horizontalArrangement = Arrangement.spacedBy(10.dp),
       verticalAlignment = Alignment.CenterVertically,
@@ -870,29 +866,55 @@ private fun VehicleBuildBottomDock(
                 shape = RoundedCornerShape(12.dp),
               )
               .pointerInput(partType) {
-                detectTapGestures { onSelectPartType(partType) }
-              }
-              .pointerInput(partType) {
-                var currentRoot = Offset.Zero
-                detectDragGestures(
-                  onDragStart = { start ->
-                    onSelectPartType(partType)
-                    currentRoot = tilePosRoot + start
-                    onTrayDragStart(partType, currentRoot)
-                  },
-                  onDrag = { change, dragAmount ->
-                    change.consume()
-                    currentRoot += dragAmount
-                    onTrayDragMove(currentRoot)
-                  },
-                  onDragEnd = { onTrayDragEnd(partType, currentRoot) },
-                  onDragCancel = { onTrayDragCancel() },
-                )
+                awaitEachGesture {
+                  val down = awaitFirstDown(requireUnconsumed = false)
+                  var dragging = false
+                  var latestRoot = tilePosRoot + down.position
+                  var cancelled = false
+
+                  while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                    if (change == null || !change.pressed) {
+                      break
+                    }
+                    latestRoot = tilePosRoot + change.position
+                    val dx = change.position.x - down.position.x
+                    val dy = change.position.y - down.position.y
+                    if (!dragging) {
+                      val dist = hypot(dx, dy)
+                      if (dist > viewConfiguration.touchSlop * 0.5f) {
+                        val trayCanScroll = scrollState.canScrollForward || scrollState.canScrollBackward
+                        if (!trayCanScroll || dy < -0.35f * kotlin.math.abs(dx) || kotlin.math.abs(dy) > 10f) {
+                          dragging = true
+                          latestOnSelectPart(partType)
+                          change.consume()
+                          latestOnDragStart(partType, latestRoot)
+                        } else {
+                          // User scrolling horizontally inside overflowing tray
+                          cancelled = true
+                          break
+                        }
+                      }
+                    } else {
+                      change.consume()
+                      latestOnDragMove(latestRoot)
+                    }
+                  }
+
+                  if (dragging) {
+                    latestOnDragEnd(partType, latestRoot)
+                  } else if (!cancelled) {
+                    latestOnSelectPart(partType)
+                  } else {
+                    latestOnDragCancel()
+                  }
+                }
               }
               .padding(horizontal = 8.dp, vertical = 6.dp)
               .testTag("vehicle_tile_${partType.name.lowercase()}"),
           horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.SpaceBetween,
+          verticalArrangement = Arrangement.Center,
         ) {
           Text(
             text = partType.shortLabel,
@@ -901,6 +923,7 @@ private fun VehicleBuildBottomDock(
             color = if (isSel) ModeAccentBuild else TextPrimary,
             fontWeight = FontWeight.Bold,
           )
+          Spacer(Modifier.height(2.dp))
           Text(
             text = partType.displayName,
             style = MaterialTheme.typography.labelSmall,
@@ -908,37 +931,8 @@ private fun VehicleBuildBottomDock(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
-          Text(
-            text = if (partType.uniformScale) "Drag • 1x1..5x5" else "Drag • Free Scale",
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-            color = TextMuted,
-          )
         }
       }
     }
-  }
-}
-
-@Composable
-private fun DockUtilityIconButton(
-  icon: androidx.compose.ui.graphics.vector.ImageVector,
-  contentDescription: String,
-  tint: Color,
-  borderColor: Color,
-  testTag: String,
-  onClick: () -> Unit,
-) {
-  Box(
-    modifier =
-      Modifier
-        .size(48.dp)
-        .clip(RoundedCornerShape(12.dp))
-        .background(SurfacePanel)
-        .border(1.dp, borderColor, RoundedCornerShape(12.dp))
-        .clickable(onClick = onClick)
-        .testTag(testTag),
-    contentAlignment = Alignment.Center,
-  ) {
-    Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(20.dp))
   }
 }

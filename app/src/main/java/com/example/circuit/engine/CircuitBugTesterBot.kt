@@ -1669,6 +1669,38 @@ object CircuitBugTesterBot {
         }
       }
 
+      ComponentType.SOURCE_INPUT -> {
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 0, gridY = 0)
+        val s1 = runSim("Unconnected Vehicle Bridge -> --", 100L, listOf(dut), emptyList(), "dut", "Out=--", "Core") {
+          (it.runtime.outputs["out"] == SignalValue.Unconnected) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val driven = s1.map { it.copy(runtime = it.runtime.copy(vehicleInputSignal = SignalValue.NumberVal(18.5))) }
+        val s2 = runSim("Vehicle Connection Number(18.5) -> Out=18.5", 200L, driven, emptyList(), "dut", "Out=18.5", "Reaction") {
+          (it.runtime.outputs["out"] == SignalValue.NumberVal(18.5)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val vecDriven = s2.map { it.copy(runtime = it.runtime.copy(vehicleInputSignal = SignalValue.Vector2Val(12.25, 0.5))) }
+        runSim("Adapt Vehicle Connection to Vector2(12.25, 0.5)", 300L, vecDriven, emptyList(), "dut", "Out=(12.25, 0.5)", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.Vector2Val(12.25, 0.5)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+      }
+
+      ComponentType.SOURCE_OUTPUT -> {
+        val num = numConst("n", 25.0)
+        val str = strConst("s", "DRIVE")
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
+        val s1 = runSim("Unwired Universal input -> --", 100L, listOf(dut), emptyList(), "dut", "Out=--", "Core") {
+          (it.runtime.outputs["out"] == SignalValue.Unconnected) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val wNum = listOf(Wire("wn", "n", "out", "dut", "in"))
+        runSim("Wired Number(25) exposed on Vehicle Output node", 200L, listOf(num, s1.first()), wNum, "dut", "Out=25", "Reaction") {
+          (it.runtime.outputs["out"] == SignalValue.NumberVal(25.0)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+        val wStr = listOf(Wire("ws", "s", "out", "dut", "in"))
+        runSim("Adapt Universal input to String(\"DRIVE\")", 300L, listOf(str, s1.first()), wStr, "dut", "Out=\"DRIVE\"", "Adaptability") {
+          (it.runtime.outputs["out"] == SignalValue.StringVal("DRIVE")) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
+        }
+      }
+
       ComponentType.STRING_CONCAT -> {
         val a = strConst("a", "Hello"); val b = strConst("b", "World")
         val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(constStrA = "CfgA_", constStrB = "CfgB"))
@@ -2192,7 +2224,7 @@ object CircuitBugTesterBot {
       // Inbound to DUT: peer.out -> dut.in (proper / improper mismatch) & peer.in -> dut.in (In->In improper)
       for (dutIn in inPorts) {
         for (pOut in peerOuts) {
-          val ok = dutIn.accepts(pOut.signalType)
+          val ok = CircuitSimulator.arePortsWireCompatible(pOut, dutIn)
           val item =
             ComboCase(
               label = "${peer.type.shortLabel}.${pOut.label} -> ${type.shortLabel}.${dutIn.label}",
@@ -2223,7 +2255,7 @@ object CircuitBugTesterBot {
       // Outbound from DUT: dut.out -> peer.in (proper / improper mismatch) & dut.out -> peer.out (Out->Out improper)
       for (dutOut in outPorts) {
         for (pIn in peerIns) {
-          val ok = pIn.accepts(dutOut.signalType)
+          val ok = CircuitSimulator.arePortsWireCompatible(dutOut, pIn)
           val item =
             ComboCase(
               label = "${type.shortLabel}.${dutOut.label} -> ${peer.type.shortLabel}.${pIn.label}",
@@ -2649,7 +2681,7 @@ object CircuitBugTesterBot {
     val bridgeScreen = CircuitComponent(id = "br_scr", type = ComponentType.SCREEN, gridX = 8, gridY = 4)
 
     fun isCompat(outPort: com.example.circuit.model.PortSpec, inPort: com.example.circuit.model.PortSpec): Boolean =
-      inPort.accepts(outPort.signalType)
+      CircuitSimulator.arePortsWireCompatible(outPort, inPort)
 
     var doneCount = 0
     var ticks = 0
@@ -2682,16 +2714,24 @@ object CircuitBugTesterBot {
       }
       if (properPool.size < 2) {
         for (pi in peerIns) {
-          properPool.add(MatrixProbe("BridgeConst -> ${peerType.shortLabel}.${pi.label}", bridgeConst, "out", peer, pi.id, true, listOf(bridgeConst)))
+          if (!pi.vehicleConnectionOnly) {
+            properPool.add(MatrixProbe("BridgeConst -> ${peerType.shortLabel}.${pi.label}", bridgeConst, "out", peer, pi.id, true, listOf(bridgeConst)))
+          }
         }
         for (pi in dutIns) {
-          properPool.add(MatrixProbe("BridgeConst -> ${dutType.shortLabel}.${pi.label}", bridgeConst, "out", dut, pi.id, true, listOf(bridgeConst)))
+          if (!pi.vehicleConnectionOnly) {
+            properPool.add(MatrixProbe("BridgeConst -> ${dutType.shortLabel}.${pi.label}", bridgeConst, "out", dut, pi.id, true, listOf(bridgeConst)))
+          }
         }
         for (po in dutOuts) {
-          properPool.add(MatrixProbe("${dutType.shortLabel}.${po.label} -> BridgeScreen", dut, po.id, bridgeScreen, "in", true, listOf(bridgeScreen)))
+          if (!po.vehicleConnectionOnly) {
+            properPool.add(MatrixProbe("${dutType.shortLabel}.${po.label} -> BridgeScreen", dut, po.id, bridgeScreen, "in", true, listOf(bridgeScreen)))
+          }
         }
         for (po in peerOuts) {
-          properPool.add(MatrixProbe("${peerType.shortLabel}.${po.label} -> BridgeScreen", peer, po.id, bridgeScreen, "in", true, listOf(bridgeScreen)))
+          if (!po.vehicleConnectionOnly) {
+            properPool.add(MatrixProbe("${peerType.shortLabel}.${po.label} -> BridgeScreen", peer, po.id, bridgeScreen, "in", true, listOf(bridgeScreen)))
+          }
         }
       }
 
@@ -3097,6 +3137,13 @@ object CircuitBugTesterBot {
     checkRule("Output -> Output rejected", btn, "out", add, "out", false)
     checkRule("Bool -> Number mismatch rejected", btn, "out", add, "a", false)
     checkRule("Number -> String mismatch rejected", add, "out", strCat, "a", false)
+
+    val srcInComp = CircuitComponent(id = "src_in", type = ComponentType.SOURCE_INPUT, gridX = 12, gridY = 12)
+    val srcOutComp = CircuitComponent(id = "src_out", type = ComponentType.SOURCE_OUTPUT, gridX = 15, gridY = 12)
+    checkRule("Source Input Veh In rejects regular canvas wires", cst, "out", srcInComp, "in", false)
+    checkRule("Source Input Out -> Universal Screen", srcInComp, "out", scr, "in", true)
+    checkRule("Constant Out -> Source Output Universal In", cst, "out", srcOutComp, "in", true)
+    checkRule("Source Output Veh Out rejects regular canvas wires", srcOutComp, "out", scr, "in", false)
 
     return traces
   }

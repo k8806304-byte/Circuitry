@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import com.example.circuit.model.rgbToHex
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.AccentMemoryTeal
+import com.example.ui.theme.ActionCancelGray
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -288,7 +289,9 @@ fun TopComponentInfoBar(
               val valueText =
                 if (port.direction == NodeDirection.INPUT) {
                   val wired = wires.any { it.toComponentId == comp.id && it.toPortId == port.id }
-                  if (wired) {
+                  if (port.vehicleConnectionOnly) {
+                    comp.runtime.vehicleInputSignal.formatShort()
+                  } else if (wired) {
                     (comp.runtime.inputs[port.id] ?: SignalValue.Unconnected).formatShort()
                   } else if (port.signalType == SignalType.NUMBER &&
                     comp.type != ComponentType.SCREEN_8X8
@@ -324,6 +327,8 @@ fun TopComponentInfoBar(
                       .clip(CircleShape)
                       .let { base ->
                         when {
+                          port.vehicleConnectionOnly ->
+                            base.background(ActionCancelGray)
                           port.signalType == SignalType.RGB ->
                             base.background(Brush.sweepGradient(RainbowColors))
                           port.extraAcceptedTypes.contains(SignalType.RGB) ->
@@ -485,5 +490,9 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
       val act = if (comp.runtime.uiButtonActive) "TRUE" else "FALSE"
       "$mode • $act • ${formatNumberClean(comp.config.uiPlacerSize)}dp"
     }
+    ComponentType.SOURCE_INPUT ->
+      "VEH -> ${(comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()}"
+    ComponentType.SOURCE_OUTPUT ->
+      "${(comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()} -> VEH"
   }
 }
