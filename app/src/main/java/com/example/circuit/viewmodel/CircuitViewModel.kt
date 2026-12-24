@@ -74,6 +74,7 @@ data class CircuitUiState(
   val vehicleCameraOffset: Offset = Offset.Zero,
   val vehicleZoom: Float = 1f,
   val isConnectionsOpen: Boolean = false,
+  val selectedConnectionPartId: String? = null,
   val placingUiComponentId: String? = null,
   val groundsState: GroundsPhysicsState = GroundsPhysicsState(),
   val activeTool: ToolMode = ToolMode.INTERACT,
@@ -135,6 +136,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   private var bugTesterJob: Job? = null
   private var cachedClusterSource: List<VehiclePart>? = null
+  private var cachedClusterWeldsSource: List<VehicleWeld>? = null
   private var cachedClusters: List<BodyCluster> = emptyList()
   private var lastNodeSyncKey: Triple<Int, Int, Int>? = null
 
@@ -257,10 +259,14 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
-  private fun getCachedClusters(parts: List<VehiclePart>): List<BodyCluster> {
-    if (parts !== cachedClusterSource) {
+  private fun getCachedClusters(
+    parts: List<VehiclePart>,
+    welds: List<VehicleWeld>,
+  ): List<BodyCluster> {
+    if (parts !== cachedClusterSource || welds !== cachedClusterWeldsSource) {
       cachedClusterSource = parts
-      cachedClusters = GroundsPhysicsEngine.clusterParts(parts)
+      cachedClusterWeldsSource = welds
+      cachedClusters = GroundsPhysicsEngine.clusterParts(parts, welds)
     }
     return cachedClusters
   }
@@ -312,7 +318,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
             connections = state.vehicleConnections,
             components = updated,
             dtSec = 0.05f,
-            cachedClusters = getCachedClusters(state.vehicleParts),
+            cachedClusters = getCachedClusters(state.vehicleParts, state.vehicleWelds),
+            welds = state.vehicleWelds,
           )
         } else {
           state.groundsState
@@ -354,11 +361,29 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
+  fun openConnectionsForPart(partId: String) {
+    _uiState.update { state ->
+      val part = state.vehicleParts.find { it.id == partId } ?: return@update state
+      if (!part.hasConnections) return@update state
+      state.copy(
+        selectedVehiclePartId = partId,
+        selectedConnectionPartId = partId,
+        isConnectionsOpen = true,
+        isManualOpen = false,
+        isSavesOpen = false,
+        isSettingsOpen = false,
+        isBugTesterOpen = false,
+        isUpdateLogOpen = false,
+      )
+    }
+  }
+
   fun toggleConnectionsPanel(open: Boolean? = null) {
     _uiState.update { state ->
       val target = open ?: !state.isConnectionsOpen
       state.copy(
         isConnectionsOpen = target,
+        selectedConnectionPartId = if (target) state.selectedConnectionPartId ?: state.selectedVehiclePartId else null,
         isManualOpen = false,
         isSavesOpen = false,
         isSettingsOpen = false,
@@ -569,6 +594,26 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
+  fun toggleWeldPair(partAId: String, partBId: String) {
+    if (partAId == partBId) return
+    _uiState.update { state ->
+      if (state.vehicleParts.none { it.id == partAId } || state.vehicleParts.none { it.id == partBId }) {
+        return@update state
+      }
+      val existing = state.vehicleWelds.find { it.connects(partAId, partBId) }
+      val nextWelds =
+        if (existing != null) {
+          state.vehicleWelds.filterNot { it.id == existing.id }
+        } else {
+          state.vehicleWelds + VehicleWeld(partAId = partAId, partBId = partBId)
+        }
+      state.copy(
+        vehicleWelds = nextWelds,
+        pendingWeldPartId = null,
+      )
+    }
+  }
+
   fun panVehicleCanvas(delta: Offset) {
     _uiState.update { it.copy(vehicleCameraOffset = it.vehicleCameraOffset + delta) }
   }
@@ -678,7 +723,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   fun updateUiPlacerConfig(
     componentId: String,
-    toggleable: Boolean? = null,
+    holdable: Boolean? = null,
     size: Double? = null,
     label: String? = null,
   ) {
@@ -688,7 +733,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
           if (comp.id != componentId || comp.type != ComponentType.UI_PLACER) {
             comp
           } else {
-            val nextToggle = toggleable ?: comp.config.uiPlacerToggleable
+            val nextHoldable = holdable ?: comp.config.uiPlacerHoldable
+            val nextToggle = !nextHoldable
             val nextSize =
               if (size != null) roundMax3Decimals(size).coerceIn(36.0, 200.0)
               else comp.config.uiPlacerSize
@@ -696,6 +742,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
             comp.copy(
               config =
                 comp.config.copy(
+                  uiPlacerHoldable = nextHoldable,
                   uiPlacerToggleable = nextToggle,
                   uiPlacerSize = nextSize,
                   uiPlacerWidthDp = (comp.config.uiPlacerWidthDp * ratio).coerceIn(48f, 240f),
@@ -703,13 +750,39 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
                   uiPlacerLabel = label?.take(8) ?: comp.config.uiPlacerLabel,
                 ),
               runtime =
-                if (toggleable == false) comp.runtime.copy(uiButtonActive = false)
+                if (holdable == true) comp.runtime.copy(uiButtonActive = false)
                 else comp.runtime,
             )
           }
         }
       val stepped = CircuitSimulator.step(updated, state.wires, System.currentTimeMillis())
       state.copy(components = stepped)
+    }
+  }
+
+  fun updateScreenUiConfig(
+    componentId: String,
+    label: String? = null,
+    defaultHex: String? = null,
+  ) {
+    _uiState.update { state ->
+      val updated =
+        state.components.map { comp ->
+          if (comp.id != componentId || comp.type != ComponentType.SCREEN_UI) {
+            comp
+          } else {
+            comp.copy(
+              config =
+                comp.config.copy(
+                  uiPlacerLabel = label?.take(10) ?: comp.config.uiPlacerLabel,
+                  screenUiDefaultHex =
+                    if (defaultHex != null) normalizeHexColor(defaultHex, comp.config.screenUiDefaultHex)
+                    else comp.config.screenUiDefaultHex,
+                ),
+            )
+          }
+        }
+      state.copy(components = updated)
     }
   }
 
@@ -720,7 +793,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         state.components.map { comp ->
           if (comp.id != componentId || comp.type != ComponentType.UI_PLACER) {
             comp
-          } else if (comp.config.uiPlacerToggleable) {
+          } else if (!comp.config.uiPlacerHoldable) {
             if (pressed) {
               comp.copy(runtime = comp.runtime.copy(uiButtonActive = !comp.runtime.uiButtonActive))
             } else {
@@ -737,14 +810,17 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   fun startUiPlacement(componentId: String) {
     _uiState.update { state ->
-      if (state.components.none { it.id == componentId && it.type == ComponentType.UI_PLACER }) {
+      if (state.components.none {
+          it.id == componentId && (it.type == ComponentType.UI_PLACER || it.type == ComponentType.SCREEN_UI)
+        }
+      ) {
         return@update state
       }
       state.copy(
         appMode = AppMode.GROUNDS,
         placingUiComponentId = componentId,
         isConnectionsOpen = false,
-        statusHint = "Drag HUD button or Red/Blue resize arrows",
+        statusHint = "Drag HUD box or Red/Blue resize arrows",
         statusHintIsError = false,
       )
     }
@@ -1578,7 +1654,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       _uiState.update {
         it.copy(
           selectedWireOrigin = null,
-          statusHint = "Vehicle connection node only (use Connections)",
+          statusHint = "Vehicle node only — tap part in Build to connect",
           statusHintIsError = true,
         )
       }

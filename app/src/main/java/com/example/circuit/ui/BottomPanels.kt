@@ -84,8 +84,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -610,6 +610,7 @@ fun BottomCircuitDock(
   onUpdateConstStrIn: (String, String) -> Unit,
   onUpdateTouchscreenCoords: (String, Double, Double) -> Unit,
   onUpdateUiPlacerConfig: (String, Boolean?, Double?, String?) -> Unit = { _, _, _, _ -> },
+  onUpdateScreenUiConfig: (String, String?, String?) -> Unit = { _, _, _ -> },
   onStartUiPlacement: (String) -> Unit = {},
   onClear8x8Pixels: (String) -> Unit,
   onOpenOverviewInspector: (String) -> Unit,
@@ -734,6 +735,7 @@ fun BottomCircuitDock(
         onUpdateConstStrIn = onUpdateConstStrIn,
         onUpdateTouchscreenCoords = onUpdateTouchscreenCoords,
         onUpdateUiPlacerConfig = onUpdateUiPlacerConfig,
+        onUpdateScreenUiConfig = onUpdateScreenUiConfig,
         onStartUiPlacement = onStartUiPlacement,
         onClear8x8Pixels = onClear8x8Pixels,
         onShowHint = { /* optional inline feedback */ },
@@ -1345,6 +1347,7 @@ private fun ConfigurationPartialPanel(
   onUpdateConstStrIn: (String, String) -> Unit,
   onUpdateTouchscreenCoords: (String, Double, Double) -> Unit,
   onUpdateUiPlacerConfig: (String, Boolean?, Double?, String?) -> Unit,
+  onUpdateScreenUiConfig: (String, String?, String?) -> Unit,
   onStartUiPlacement: (String) -> Unit,
   onClear8x8Pixels: (String) -> Unit,
   onShowHint: (String) -> Unit,
@@ -1891,7 +1894,14 @@ private fun ConfigurationPartialPanel(
           ComponentType.UI_PLACER -> {
             UiPlacerConfigSection(
               comp = comp,
-              onUpdateConfig = { tog, sz, lbl -> onUpdateUiPlacerConfig(comp.id, tog, sz, lbl) },
+              onUpdateConfig = { hold, sz, lbl -> onUpdateUiPlacerConfig(comp.id, hold, sz, lbl) },
+              onStartPlacement = { onStartUiPlacement(comp.id) },
+            )
+          }
+          ComponentType.SCREEN_UI -> {
+            ScreenUiConfigSection(
+              comp = comp,
+              onUpdateConfig = { lbl, hex -> onUpdateScreenUiConfig(comp.id, lbl, hex) },
               onStartPlacement = { onStartUiPlacement(comp.id) },
             )
           }
@@ -3448,17 +3458,16 @@ private fun UniversalModeValueEditor(
             fontFamily = JetBrainsMonoFontFamily,
             color = if (boolVal) NodeBoolOrange else TextSecondary,
           )
-          Switch(
+          Checkbox(
             checked = boolVal,
             onCheckedChange = onBoolChanged,
             colors =
-              SwitchDefaults.colors(
-                checkedThumbColor = AmoledBlack,
-                checkedTrackColor = NodeBoolOrange,
-                uncheckedThumbColor = TextSecondary,
-                uncheckedTrackColor = SurfaceElevated,
+              CheckboxDefaults.colors(
+                checkedColor = NodeBoolOrange,
+                uncheckedColor = TextSecondary,
+                checkmarkColor = AmoledBlack,
               ),
-            modifier = Modifier.testTag("${tagPrefix}_bool_switch"),
+            modifier = Modifier.testTag("${tagPrefix}_bool_checkbox"),
           )
         }
       }
@@ -3680,17 +3689,16 @@ private fun ButtonConfigSection(
         color = TextSecondary,
       )
     }
-    Switch(
+    Checkbox(
       checked = comp.config.buttonToggleable,
       onCheckedChange = onToggleableChanged,
       colors =
-        SwitchDefaults.colors(
-          checkedThumbColor = AmoledBlack,
-          checkedTrackColor = NodeBoolOrange,
-          uncheckedThumbColor = TextSecondary,
-          uncheckedTrackColor = SurfaceElevated,
+        CheckboxDefaults.colors(
+          checkedColor = NodeBoolOrange,
+          uncheckedColor = TextSecondary,
+          checkmarkColor = AmoledBlack,
         ),
-      modifier = Modifier.testTag("button_toggleable_switch"),
+      modifier = Modifier.testTag("button_toggleable_checkbox"),
     )
   }
 }
@@ -3823,17 +3831,16 @@ private fun Screen8x8ConfigSection(
           color = TextMuted,
         )
       }
-      Switch(
+      Checkbox(
         checked = comp.config.screen8x8UseVector2Input,
         onCheckedChange = { onUpdateConfig(null, null, null, it) },
         colors =
-          SwitchDefaults.colors(
-            checkedThumbColor = AmoledBlack,
-            checkedTrackColor = NodeVectorPurple,
-            uncheckedThumbColor = TextSecondary,
-            uncheckedTrackColor = SurfaceElevated,
+          CheckboxDefaults.colors(
+            checkedColor = NodeVectorPurple,
+            uncheckedColor = TextSecondary,
+            checkmarkColor = AmoledBlack,
           ),
-        modifier = Modifier.testTag("pixel_vector2_input_switch"),
+        modifier = Modifier.testTag("pixel_vector2_input_checkbox"),
       )
     }
 
@@ -3883,13 +3890,14 @@ private fun Screen8x8ConfigSection(
           style = MaterialTheme.typography.bodyMedium,
           color = TextSecondary,
         )
-        Switch(
+        Checkbox(
           checked = comp.config.screen8x8KeepTrail,
           onCheckedChange = { onUpdateConfig(null, it, null, null) },
           colors =
-            SwitchDefaults.colors(
-              checkedThumbColor = AmoledBlack,
-              checkedTrackColor = AccentCyan,
+            CheckboxDefaults.colors(
+              checkedColor = AccentCyan,
+              uncheckedColor = TextSecondary,
+              checkmarkColor = AmoledBlack,
             ),
         )
       }
@@ -3975,23 +3983,23 @@ private fun DualButtonConfigSection(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text("Button A Toggleable", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-      Switch(
+      Checkbox(
         checked = comp.config.dualButtonAToggleable,
         onCheckedChange = onToggleableChangedA,
         colors =
-          SwitchDefaults.colors(
-            checkedThumbColor = AmoledBlack,
-            checkedTrackColor = NodeBoolOrange,
-            uncheckedThumbColor = TextSecondary,
-            uncheckedTrackColor = SurfaceElevated,
+          CheckboxDefaults.colors(
+            checkedColor = NodeBoolOrange,
+            uncheckedColor = TextSecondary,
+            checkmarkColor = AmoledBlack,
           ),
-        modifier = Modifier.testTag("dual_button_a_toggleable_switch"),
+        modifier = Modifier.testTag("dual_button_a_toggleable_checkbox"),
       )
     }
     Row(
       modifier =
         Modifier
           .fillMaxWidth()
+          .heightIn(min = 48.dp)
           .clip(RoundedCornerShape(12.dp))
           .background(SurfaceCard)
           .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -3999,17 +4007,16 @@ private fun DualButtonConfigSection(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text("Button B Toggleable", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-      Switch(
+      Checkbox(
         checked = comp.config.dualButtonBToggleable,
         onCheckedChange = onToggleableChangedB,
         colors =
-          SwitchDefaults.colors(
-            checkedThumbColor = AmoledBlack,
-            checkedTrackColor = NodeBoolOrange,
-            uncheckedThumbColor = TextSecondary,
-            uncheckedTrackColor = SurfaceElevated,
+          CheckboxDefaults.colors(
+            checkedColor = NodeBoolOrange,
+            uncheckedColor = TextSecondary,
+            checkmarkColor = AmoledBlack,
           ),
-        modifier = Modifier.testTag("dual_button_b_toggleable_switch"),
+        modifier = Modifier.testTag("dual_button_b_toggleable_checkbox"),
       )
     }
   }
@@ -4236,33 +4243,33 @@ private fun UiPlacerConfigSection(
           .heightIn(min = 48.dp)
           .clip(RoundedCornerShape(10.dp))
           .background(SurfaceCard)
+          .clickable { onUpdateConfig(!comp.config.uiPlacerHoldable, null, null) }
           .padding(horizontal = 12.dp, vertical = 6.dp),
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Column(modifier = Modifier.weight(1f)) {
         Text(
-          text = "Toggleable",
+          text = "Holdable",
           style = MaterialTheme.typography.titleSmall,
           color = TextPrimary,
         )
         Text(
-          text = if (comp.config.uiPlacerToggleable) "Tap toggles Rel latch" else "Hold active while pressed",
+          text = if (comp.config.uiPlacerHoldable) "Hold active while pressed" else "Tap toggles Rel latch",
           style = MaterialTheme.typography.labelSmall,
           color = TextMuted,
         )
       }
-      Switch(
-        checked = comp.config.uiPlacerToggleable,
+      Checkbox(
+        checked = comp.config.uiPlacerHoldable,
         onCheckedChange = { onUpdateConfig(it, null, null) },
         colors =
-          SwitchDefaults.colors(
-            checkedThumbColor = AmoledBlack,
-            checkedTrackColor = NodeBoolOrange,
-            uncheckedThumbColor = TextSecondary,
-            uncheckedTrackColor = SurfaceElevated,
+          CheckboxDefaults.colors(
+            checkedColor = NodeBoolOrange,
+            uncheckedColor = TextSecondary,
+            checkmarkColor = AmoledBlack,
           ),
-        modifier = Modifier.testTag("ui_placer_toggleable_switch"),
+        modifier = Modifier.testTag("ui_placer_holdable_checkbox"),
       )
     }
 
@@ -4322,6 +4329,109 @@ private fun UiPlacerConfigSection(
     CurrentOutputCard(
       outText = "Rel: ${if (isActive) "TRUE" else "FALSE"}",
       valueColor = if (isActive) NodeBoolOrange else TextSecondary,
+    )
+  }
+}
+
+@Composable
+private fun ScreenUiConfigSection(
+  comp: CircuitComponent,
+  onUpdateConfig: (String?, String?) -> Unit,
+  onStartPlacement: () -> Unit,
+) {
+  var hexText by remember(comp.id, comp.config.screenUiDefaultHex) {
+    mutableStateOf(comp.config.screenUiDefaultHex)
+  }
+  val liveColor =
+    resolveHexSignalColor(comp.runtime.inputs["color"])
+      ?: hexToComposeColor(comp.config.screenUiDefaultHex, AccentCyan)
+  val liveVal = comp.runtime.inputs["value"]?.formatShort() ?: "--"
+
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    OutlinedTextField(
+      value = comp.config.uiPlacerLabel,
+      onValueChange = { onUpdateConfig(it.take(10), null) },
+      label = { Text("HUD Label") },
+      singleLine = true,
+      textStyle =
+        MaterialTheme.typography.bodyMedium.copy(
+          fontFamily = JetBrainsMonoFontFamily,
+          color = liveColor,
+        ),
+      colors =
+        OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = liveColor,
+          unfocusedBorderColor = BorderSubtle,
+          focusedContainerColor = AmoledBlack,
+          unfocusedContainerColor = AmoledBlack,
+        ),
+      modifier = Modifier.fillMaxWidth().testTag("screen_ui_label_input"),
+    )
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Box(
+        modifier =
+          Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(liveColor)
+            .border(1.5.dp, Color.White.copy(alpha = 0.7f), CircleShape),
+      )
+      OutlinedTextField(
+        value = hexText,
+        onValueChange = { raw ->
+          hexText = raw.take(7)
+          if (isValidHexColor(raw)) {
+            onUpdateConfig(null, normalizeHexColor(raw))
+          }
+        },
+        label = { Text("Default Hex Color") },
+        singleLine = true,
+        textStyle =
+          MaterialTheme.typography.bodyMedium.copy(
+            fontFamily = JetBrainsMonoFontFamily,
+            color = liveColor,
+          ),
+        colors =
+          OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = liveColor,
+            unfocusedBorderColor = BorderSubtle,
+            focusedContainerColor = AmoledBlack,
+            unfocusedContainerColor = AmoledBlack,
+          ),
+        modifier = Modifier.weight(1f).testTag("screen_ui_hex_input"),
+      )
+    }
+
+    Button(
+      onClick = onStartPlacement,
+      colors =
+        ButtonDefaults.buttonColors(
+          containerColor = AccentCyan,
+          contentColor = AmoledBlack,
+        ),
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .heightIn(min = 48.dp)
+          .testTag("screen_ui_placement_button"),
+    ) {
+      Icon(Icons.Rounded.GridOn, contentDescription = "Placement on Grounds", modifier = Modifier.size(18.dp))
+      Spacer(Modifier.width(8.dp))
+      Text(
+        text = "Placement",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+      )
+    }
+
+    CurrentOutputCard(
+      outText = "${comp.config.uiPlacerLabel.ifBlank { "UI" }}: $liveVal",
+      valueColor = liveColor,
     )
   }
 }

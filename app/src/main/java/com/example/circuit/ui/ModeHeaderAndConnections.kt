@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,11 +22,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,7 +32,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,26 +51,24 @@ import com.example.circuit.engine.GroundsPhysicsEngine
 import com.example.circuit.model.AppMode
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentType
+import com.example.circuit.model.ContentConnectionPortSpec
 import com.example.circuit.model.NodeDirection
 import com.example.circuit.model.SignalType
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.VehicleConnection
 import com.example.circuit.model.VehicleConnectionDirection
 import com.example.circuit.model.VehiclePart
-import com.example.circuit.model.VehiclePartType
 import com.example.circuit.model.VehicleTelemetrySource
 import com.example.circuit.model.formatNumberClean
 import com.example.circuit.model.formatShort
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.AmoledBlack
-import com.example.ui.theme.BorderActive
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.ModeAccentBuild
 import com.example.ui.theme.ModeAccentGrounds
-import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.SurfacePanel
@@ -85,10 +79,13 @@ import com.example.ui.theme.TextSecondary
 @Composable
 fun TopLeftModeNavigationBar(
   appMode: AppMode,
-  connectionCount: Int,
-  showConnectionsButton: Boolean,
+  @Suppress("UNUSED_PARAMETER")
+  connectionCount: Int = 0,
+  @Suppress("UNUSED_PARAMETER")
+  showConnectionsButton: Boolean = false,
   onSelectMode: (AppMode) -> Unit,
-  onOpenConnections: () -> Unit,
+  @Suppress("UNUSED_PARAMETER")
+  onOpenConnections: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   Row(
@@ -133,42 +130,6 @@ fun TopLeftModeNavigationBar(
         testTag = "mode_logics_button",
         onClick = { onSelectMode(AppMode.LOGICS) },
       )
-    }
-
-    if (showConnectionsButton) {
-      Row(
-        modifier =
-          Modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(SurfacePanel.copy(alpha = 0.94f))
-            .border(
-              1.dp,
-              if (connectionCount > 0) NodeNumberGreen.copy(alpha = 0.7f) else BorderActive,
-              RoundedCornerShape(14.dp),
-            )
-            .clickable(onClick = onOpenConnections)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-            .testTag("connections_button"),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.Cable,
-          contentDescription = stringResource(R.string.action_connections),
-          tint = if (connectionCount > 0) NodeNumberGreen else AccentCyan,
-          modifier = Modifier.size(16.dp),
-        )
-        Text(
-          text =
-            if (connectionCount > 0) "${stringResource(R.string.action_connections)} ($connectionCount)"
-            else stringResource(R.string.action_connections),
-          style = MaterialTheme.typography.labelMedium,
-          color = TextPrimary,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-        )
-      }
     }
   }
 }
@@ -215,11 +176,24 @@ private fun ModeSwitchChip(
   }
 }
 
+/**
+ * Revamped V2.4 Connections Overlay:
+ * ```
+ * Content name | #Tag
+ * In/out | Src
+ * In/out | Src
+ * In/out | Src
+ * ```
+ * Clicking any In/out slot filters the pairing list to ONLY applicable Src components:
+ * - INPUT slot -> compatible `SOURCE_OUTPUT` components
+ * - OUTPUT slot -> compatible `SOURCE_INPUT` components
+ */
 @Composable
 fun VehicleConnectionsOverlay(
   vehicleParts: List<VehiclePart>,
   components: List<CircuitComponent>,
   connections: List<VehicleConnection>,
+  initialSelectedPartId: String? = null,
   onConnect: (fromComponentId: String, fromPortId: String, partId: String, inputId: String) -> Unit,
   onConnectTelemetry: (telemetrySource: VehicleTelemetrySource, fromPartId: String, toComponentId: String) -> Unit = { _, _, _ -> },
   onDisconnect: (connectionId: String) -> Unit,
@@ -228,17 +202,25 @@ fun VehicleConnectionsOverlay(
   val connectableContents = remember(vehicleParts) { vehicleParts.filter { it.hasConnections } }
   val sourceOutputs = remember(components) { components.filter { it.type == ComponentType.SOURCE_OUTPUT } }
   val sourceInputs = remember(components) { components.filter { it.type == ComponentType.SOURCE_INPUT } }
-  var activeTab by remember { mutableIntStateOf(0) } // 0 = Contents (2-col -> detail), 1 = Vehicle -> Source Input
-  var selectedContentId by remember { mutableStateOf<String?>(null) }
-  if (selectedContentId != null && connectableContents.none { it.id == selectedContentId }) {
-    selectedContentId = null
-  }
-  var activePortSpecId by remember { mutableStateOf<String?>(null) }
-  var selectedSourceInputId by remember(sourceInputs) { mutableStateOf(sourceInputs.firstOrNull()?.id) }
-  if (selectedSourceInputId != null && sourceInputs.none { it.id == selectedSourceInputId }) {
-    selectedSourceInputId = sourceInputs.firstOrNull()?.id
-  }
   val componentsById = remember(components) { components.associateBy { it.id } }
+
+  var selectedContentId by remember(initialSelectedPartId) {
+    mutableStateOf(
+      if (initialSelectedPartId != null && connectableContents.any { it.id == initialSelectedPartId }) {
+        initialSelectedPartId
+      } else {
+        connectableContents.firstOrNull()?.id
+      },
+    )
+  }
+  if (selectedContentId != null && connectableContents.none { it.id == selectedContentId }) {
+    selectedContentId = connectableContents.firstOrNull()?.id
+  }
+
+  val selectedContent = connectableContents.find { it.id == selectedContentId }
+  var activePortSpecId by remember(selectedContent?.id) {
+    mutableStateOf(selectedContent?.type?.connectionPorts?.firstOrNull()?.id)
+  }
 
   Box(
     modifier =
@@ -252,9 +234,9 @@ fun VehicleConnectionsOverlay(
     Column(
       modifier =
         Modifier
-          .widthIn(max = 740.dp)
+          .widthIn(max = 680.dp)
           .fillMaxWidth()
-          .heightIn(max = 370.dp)
+          .heightIn(max = 350.dp)
           .clip(RoundedCornerShape(18.dp))
           .background(SurfacePanel)
           .border(1.dp, AccentCyan.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
@@ -263,728 +245,395 @@ fun VehicleConnectionsOverlay(
           .testTag("connections_overlay"),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = "Connections",
-          style = MaterialTheme.typography.titleMedium,
-          color = TextPrimary,
-          fontWeight = FontWeight.Bold,
-          modifier = Modifier.weight(1f),
-        )
-        IconButton(
-          onClick = onClose,
-          modifier = Modifier.size(48.dp).testTag("connections_close_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Close,
-            contentDescription = "Close Connections",
-            tint = TextPrimary,
-          )
-        }
-      }
-
-      // Direction tabs
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
+      if (selectedContent == null) {
         Row(
-          modifier =
-            Modifier
-              .weight(1f)
-              .heightIn(min = 42.dp)
-              .clip(RoundedCornerShape(10.dp))
-              .background(if (activeTab == 0) ModeAccentBuild.copy(alpha = 0.16f) else SurfaceCard)
-              .border(
-                1.dp,
-                if (activeTab == 0) ModeAccentBuild else BorderSubtle,
-                RoundedCornerShape(10.dp),
-              )
-              .clickable {
-                activeTab = 0
-              }
-              .padding(horizontal = 12.dp, vertical = 6.dp)
-              .testTag("conn_tab_logics_to_wheel"),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Icon(
-            imageVector = Icons.Rounded.Build,
-            contentDescription = null,
-            tint = if (activeTab == 0) ModeAccentBuild else TextSecondary,
-            modifier = Modifier.size(16.dp),
-          )
           Text(
-            text = "Contents (${connectableContents.size})",
-            style = MaterialTheme.typography.labelMedium,
-            color = if (activeTab == 0) ModeAccentBuild else TextSecondary,
+            text = "Connections",
+            style = MaterialTheme.typography.titleMedium,
+            color = TextPrimary,
             fontWeight = FontWeight.Bold,
           )
-        }
-        Row(
-          modifier =
-            Modifier
-              .weight(1f)
-              .heightIn(min = 42.dp)
-              .clip(RoundedCornerShape(10.dp))
-              .background(if (activeTab == 1) AccentCyan.copy(alpha = 0.16f) else SurfaceCard)
-              .border(
-                1.dp,
-                if (activeTab == 1) AccentCyan else BorderSubtle,
-                RoundedCornerShape(10.dp),
-              )
-              .clickable { activeTab = 1 }
-              .padding(horizontal = 12.dp, vertical = 6.dp)
-              .testTag("conn_tab_vehicle_to_logics"),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Sensors,
-            contentDescription = null,
-            tint = if (activeTab == 1) AccentCyan else TextSecondary,
-            modifier = Modifier.size(16.dp),
-          )
-          Text(
-            text = "Source Inputs (${sourceInputs.size})",
-            style = MaterialTheme.typography.labelMedium,
-            color = if (activeTab == 1) AccentCyan else TextSecondary,
-            fontWeight = FontWeight.Bold,
-          )
-        }
-      }
-
-      if (activeTab == 0) {
-        val selectedContent = connectableContents.find { it.id == selectedContentId }
-        if (connectableContents.isEmpty()) {
-          Box(
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(SurfaceCard)
-                .padding(16.dp),
-            contentAlignment = Alignment.Center,
+          IconButton(
+            onClick = onClose,
+            modifier = Modifier.size(48.dp).testTag("connections_close_button"),
           ) {
-            Text(
-              text = "No connectable Contents placed in Build yet.",
-              style = MaterialTheme.typography.bodyMedium,
-              color = TextSecondary,
+            Icon(
+              imageVector = Icons.Rounded.Close,
+              contentDescription = "Close Connections",
+              tint = TextPrimary,
             )
           }
-        } else if (selectedContent == null) {
-          // 2-Column List of Contents
+        }
+        Box(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .weight(1f)
+              .clip(RoundedCornerShape(12.dp))
+              .background(SurfaceCard)
+              .padding(16.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = "Tap any Wheel, Sensor, or Servo in Build to manage its Src connections.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextSecondary,
+          )
+        }
+      } else {
+        val specs = selectedContent.type.connectionPorts
+        val selectedSpec = specs.find { it.id == activePortSpecId } ?: specs.firstOrNull()
+        val tagStr = selectedContent.tag.ifBlank { "---" }
+
+        // Header: Content name | #Tag
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f),
+          ) {
+            Text(
+              text = selectedContent.type.displayName,
+              style = MaterialTheme.typography.titleMedium,
+              color = TextPrimary,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = "|",
+              style = MaterialTheme.typography.titleMedium,
+              color = TextMuted,
+            )
+            Text(
+              text = "#$tagStr",
+              style = MaterialTheme.typography.titleMedium,
+              fontFamily = JetBrainsMonoFontFamily,
+              color = AccentCyan,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+          IconButton(
+            onClick = onClose,
+            modifier = Modifier.size(48.dp).testTag("connections_close_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Close,
+              contentDescription = "Close Connections",
+              tint = TextPrimary,
+            )
+          }
+        }
+
+        // Main two-pane body: Left = In/out | Src table rows, Right = Applicable Src picker for selected slot
+        Row(
+          modifier = Modifier.fillMaxWidth().weight(1f),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          // Left pane: In/out | Src rows
           Column(
             modifier =
               Modifier
-                .fillMaxWidth()
-                .weight(1f)
+                .weight(1.05f)
                 .clip(RoundedCornerShape(12.dp))
                 .background(SurfaceCard)
                 .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
-                .padding(10.dp)
+                .padding(8.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            connectableContents.chunked(2).forEachIndexed { rowIdx, pair ->
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                pair.forEachIndexed { colIdx, part ->
-                  val displayIdx = rowIdx * 2 + colIdx + 1
-                  val tagStr = part.tag.ifBlank { "---" }
-                  val sizeInt = part.width.toInt().coerceIn(1, 5)
-                  val linkedCount =
-                    connections.count {
-                      it.direction == VehicleConnectionDirection.LOGICS_TO_VEHICLE &&
-                        it.toVehiclePartId == part.id
-                    }
-                  val totalPorts = part.type.connectionPorts.size
-                  Column(
-                    modifier =
-                      Modifier
-                        .weight(1f)
-                        .heightIn(min = 58.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(SurfaceElevated.copy(alpha = 0.65f))
-                        .border(
-                          1.dp,
-                          if (linkedCount > 0) NodeNumberGreen.copy(alpha = 0.7f) else BorderSubtle,
-                          RoundedCornerShape(12.dp),
-                        )
-                        .clickable {
-                          selectedContentId = part.id
-                          activePortSpecId = part.type.connectionPorts.firstOrNull()?.id
-                        }
-                        .padding(horizontal = 12.dp, vertical = 9.dp)
-                        .testTag("conn_content_card_$displayIdx"),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                  ) {
-                    Row(
-                      modifier = Modifier.fillMaxWidth(),
-                      horizontalArrangement = Arrangement.SpaceBetween,
-                      verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                      Text(
-                        text = "${part.type.displayName} (${sizeInt}x$sizeInt)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                      )
-                      Text(
-                        text = "#$tagStr",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        color = AccentCyan,
-                        fontWeight = FontWeight.Bold,
-                      )
-                    }
-                    Row(
-                      modifier = Modifier.fillMaxWidth(),
-                      horizontalArrangement = Arrangement.SpaceBetween,
-                      verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                      Text(
-                        text = "${part.type.connectionPorts.joinToString(" • ") { it.label }}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                      )
-                      Text(
-                        text = "$linkedCount/$totalPorts",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        color = if (linkedCount > 0) NodeNumberGreen else TextMuted,
-                        fontWeight = FontWeight.Bold,
-                      )
-                    }
-                  }
+            // Column header
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = "In/out",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = "Src",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+
+            specs.forEach { spec ->
+              val isSel = selectedSpec?.id == spec.id
+              val existingConn = findConnectionForPort(selectedContent.id, spec, connections)
+              val linkedSrc =
+                existingConn?.let { c ->
+                  if (spec.direction == NodeDirection.INPUT) componentsById[c.fromComponentId]
+                  else componentsById[c.toComponentId]
                 }
-                if (pair.size == 1) {
-                  Spacer(Modifier.weight(1f))
+              val dirPrefix = if (spec.direction == NodeDirection.INPUT) "IN" else "OUT"
+              val srcText =
+                when {
+                  linkedSrc == null -> "--"
+                  spec.direction == NodeDirection.INPUT -> "SRCOUT #${linkedSrc.connectionTag.ifBlank { "---" }}"
+                  else -> "SRCIN #${linkedSrc.connectionTag.ifBlank { "---" }}"
+                }
+              val liveReadout =
+                when {
+                  spec.direction == NodeDirection.INPUT && spec.id == "speed" ->
+                    GroundsPhysicsEngine.resolveWheelSpeedSignal(selectedContent, connections, componentsById)
+                      ?.let { formatNumberClean(it) }
+                  spec.direction == NodeDirection.INPUT && spec.id == "torque" ->
+                    GroundsPhysicsEngine.resolveWheelTorqueSignal(selectedContent, connections, componentsById)
+                      ?.let { formatNumberClean(it) }
+                  spec.direction == NodeDirection.INPUT && spec.id == "angle" ->
+                    formatNumberClean(
+                      Math.toDegrees(
+                        GroundsPhysicsEngine.resolveServoAngleSignal(selectedContent, connections, componentsById).toDouble(),
+                      ),
+                    ) + "°"
+                  spec.direction == NodeDirection.OUTPUT && linkedSrc != null ->
+                    (linkedSrc.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()
+                  else -> null
+                }
+
+              Row(
+                modifier =
+                  Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                      if (isSel) ModeAccentBuild.copy(alpha = 0.16f)
+                      else SurfaceElevated.copy(alpha = 0.55f),
+                    )
+                    .border(
+                      1.dp,
+                      if (isSel) ModeAccentBuild else BorderSubtle,
+                      RoundedCornerShape(10.dp),
+                    )
+                    .clickable { activePortSpecId = spec.id }
+                    .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                    .testTag("conn_port_${spec.id}"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "${spec.label} ($dirPrefix)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (isSel) ModeAccentBuild else TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text =
+                      if (liveReadout != null) "${spec.signalType.displayName} • $liveReadout"
+                      else spec.signalType.displayName,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    fontFamily = JetBrainsMonoFontFamily,
+                    color = if (liveReadout != null) spec.signalType.color else TextMuted,
+                  )
+                }
+                Text(
+                  text = "|",
+                  style = MaterialTheme.typography.labelLarge,
+                  color = TextMuted,
+                  modifier = Modifier.padding(horizontal = 6.dp),
+                )
+                Text(
+                  text = srcText,
+                  style = MaterialTheme.typography.labelSmall,
+                  fontFamily = JetBrainsMonoFontFamily,
+                  color = if (linkedSrc != null) AccentCyan else TextMuted,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                )
+                if (existingConn != null) {
+                  IconButton(
+                    onClick = { onDisconnect(existingConn.id) },
+                    modifier = Modifier.size(48.dp).testTag("conn_unlink_${spec.id}"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.LinkOff,
+                      contentDescription = "Disconnect ${spec.label}",
+                      tint = ErrorRed,
+                      modifier = Modifier.size(16.dp),
+                    )
+                  }
+                } else {
+                  Spacer(Modifier.width(8.dp))
                 }
               }
             }
           }
-        } else {
-          // Connection Selected UI:
-          // Header: Content name | #Tag
-          // Rows: Connection | Node (only eligible Source Outputs shown)
-          val specs = selectedContent.type.connectionPorts
-          val selectedSpec = specs.find { it.id == activePortSpecId } ?: specs.firstOrNull()
-          val tagStr = selectedContent.tag.ifBlank { "---" }
-          val contentSize = selectedContent.width.toInt().coerceIn(1, 5)
-          val eligibleSourceOutputs =
-            remember(sourceOutputs, selectedSpec, connections, selectedContent.id) {
-              if (selectedSpec == null) {
-                emptyList()
-              } else {
-                sourceOutputs.filter { srcOut ->
-                  val bound = srcOut.runtime.vehicleBoundSignalType
-                  val compatibleType = bound == null || bound == selectedSpec.signalType
-                  val linkedHere =
-                    connections.any {
-                      it.direction == VehicleConnectionDirection.LOGICS_TO_VEHICLE &&
-                        it.fromComponentId == srcOut.id &&
-                        it.toVehiclePartId == selectedContent.id &&
-                        it.toInputId == selectedSpec.id
-                    }
-                  compatibleType || linkedHere
-                }
-              }
-            }
 
+          // Right pane: ONLY applicable Src components for the currently selected In/out slot
           Column(
             modifier =
               Modifier
-                .fillMaxWidth()
                 .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
                 .background(SurfaceCard)
                 .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(8.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            // Content name | #Tag header with back chip
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Box(
-                  modifier =
-                    Modifier
-                      .heightIn(min = 36.dp)
-                      .clip(RoundedCornerShape(8.dp))
-                      .background(SurfaceElevated)
-                      .border(1.dp, BorderSubtle, RoundedCornerShape(8.dp))
-                      .clickable { selectedContentId = null }
-                      .padding(horizontal = 10.dp, vertical = 6.dp)
-                      .testTag("conn_back_to_contents"),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  Text(
-                    text = "< List",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                  )
-                }
-                Text(
-                  text = "${selectedContent.type.displayName} (${contentSize}x$contentSize)",
-                  style = MaterialTheme.typography.titleSmall,
-                  color = TextPrimary,
-                  fontWeight = FontWeight.Bold,
-                )
-                Text(
-                  text = "|",
-                  style = MaterialTheme.typography.titleSmall,
-                  color = TextMuted,
-                )
-                Text(
-                  text = "#$tagStr",
-                  style = MaterialTheme.typography.titleSmall,
-                  fontFamily = JetBrainsMonoFontFamily,
-                  color = AccentCyan,
-                  fontWeight = FontWeight.Bold,
-                )
-              }
-            }
-
-            Row(
-              modifier = Modifier.fillMaxWidth().weight(1f),
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              // Left column: Connection | Node slots on this Content
-              Column(
-                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
-                specs.forEach { spec ->
-                  val isSel = selectedSpec?.id == spec.id
-                  val existingConn =
-                    connections.find {
-                      it.direction == VehicleConnectionDirection.LOGICS_TO_VEHICLE &&
-                        it.toVehiclePartId == selectedContent.id &&
-                        it.toInputId == spec.id
-                    }
-                  val linkedSrc = existingConn?.let { componentsById[it.fromComponentId] }
-                  val liveVal =
-                    when (spec.id) {
-                      "speed" -> GroundsPhysicsEngine.resolveWheelSpeedSignal(selectedContent, connections, componentsById)
-                      "torque" -> GroundsPhysicsEngine.resolveWheelTorqueSignal(selectedContent, connections, componentsById)
-                      else -> null
-                    }
-                  Column(
-                    modifier =
-                      Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (isSel) ModeAccentBuild.copy(alpha = 0.16f) else SurfaceElevated.copy(alpha = 0.55f))
-                        .border(
-                          1.dp,
-                          if (isSel) ModeAccentBuild else BorderSubtle,
-                          RoundedCornerShape(10.dp),
-                        )
-                        .clickable { activePortSpecId = spec.id }
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                        .testTag("conn_port_${spec.id}"),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                  ) {
-                    Row(
-                      modifier = Modifier.fillMaxWidth(),
-                      horizontalArrangement = Arrangement.SpaceBetween,
-                      verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                      Text(
-                        text = "${spec.label} | ${spec.signalType.displayName}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (isSel) ModeAccentBuild else TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                      )
-                      Text(
-                        text =
-                          if (liveVal != null) formatNumberClean(liveVal)
-                          else "UNWIRED",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        color = if (liveVal != null) spec.signalType.color else TextMuted,
-                      )
-                    }
-                    if (existingConn != null && linkedSrc != null) {
-                      Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                      ) {
-                        Text(
-                          text = "SRCOUT #${linkedSrc.connectionTag.ifBlank { "---" }}",
-                          style = MaterialTheme.typography.labelSmall,
-                          fontFamily = JetBrainsMonoFontFamily,
-                          color = AccentCyan,
-                          modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                          onClick = { onDisconnect(existingConn.id) },
-                          modifier = Modifier.size(48.dp).testTag("conn_unlink_${spec.id}"),
-                        ) {
-                          Icon(
-                            imageVector = Icons.Rounded.LinkOff,
-                            contentDescription = "Disconnect ${spec.label}",
-                            tint = ErrorRed,
-                            modifier = Modifier.size(16.dp),
-                          )
+            if (selectedSpec == null) {
+              Text(
+                text = "Select an In/out slot on the left.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextMuted,
+              )
+            } else {
+              val isInput = selectedSpec.direction == NodeDirection.INPUT
+              val headerTitle = if (isInput) "Applicable Src Outputs" else "Applicable Src Inputs"
+              val applicableSrcs =
+                remember(isInput, sourceOutputs, sourceInputs, selectedSpec, connections, selectedContent.id) {
+                  val pool = if (isInput) sourceOutputs else sourceInputs
+                  pool.filter { src ->
+                    val bound = src.runtime.vehicleBoundSignalType
+                    val compatible = bound == null || bound == selectedSpec.signalType
+                    val alreadyLinkedHere =
+                      if (isInput) {
+                        connections.any {
+                          it.direction == VehicleConnectionDirection.LOGICS_TO_VEHICLE &&
+                            it.fromComponentId == src.id &&
+                            it.toVehiclePartId == selectedContent.id &&
+                            it.toInputId == selectedSpec.id
                         }
+                      } else {
+                        val telemetry = telemetrySourceForPortId(selectedSpec.id)
+                        telemetry != null &&
+                          connections.any {
+                            it.direction == VehicleConnectionDirection.VEHICLE_TO_LOGICS &&
+                              it.toComponentId == src.id &&
+                              it.fromVehiclePartId == selectedContent.id &&
+                              it.fromTelemetryId == telemetry.id
+                          }
                       }
-                    }
+                    compatible || alreadyLinkedHere
                   }
                 }
-              }
 
-              // Right column: Eligible Source Output nodes ONLY (never unavailable/mismatched)
-              Column(
-                modifier =
-                  Modifier
-                    .weight(1.1f)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-              ) {
+              Text(
+                text = headerTitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = AccentCyan,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 4.dp),
+              )
+
+              if (applicableSrcs.isEmpty()) {
                 Text(
                   text =
-                    if (selectedSpec != null) "Available Nodes (${selectedSpec.signalType.displayName})"
-                    else "Available Nodes",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = AccentCyan,
-                  fontWeight = FontWeight.Bold,
+                    if (isInput) "Place a compatible Source Output in Logics to pair."
+                    else "Place a compatible Source Input in Logics to pair.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = TextMuted,
+                  modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
                 )
-                if (eligibleSourceOutputs.isEmpty()) {
-                  Text(
-                    text = "No compatible Source Output placed in Logics.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted,
-                    modifier = Modifier.padding(vertical = 8.dp),
-                  )
-                } else if (selectedSpec != null) {
-                  eligibleSourceOutputs.forEach { srcComp ->
-                    val boundType = srcComp.runtime.vehicleBoundSignalType
-                    val outColor = boundType?.color ?: selectedSpec.signalType.color
-                    val activeInput = srcComp.runtime.inputs["in"]
-                    val isLinked =
+              } else {
+                applicableSrcs.forEach { srcComp ->
+                  val boundType = srcComp.runtime.vehicleBoundSignalType
+                  val accentColor = boundType?.color ?: selectedSpec.signalType.color
+                  val telemetry = telemetrySourceForPortId(selectedSpec.id)
+                  val isLinked =
+                    if (isInput) {
                       connections.any {
                         it.direction == VehicleConnectionDirection.LOGICS_TO_VEHICLE &&
                           it.fromComponentId == srcComp.id &&
                           it.toVehiclePartId == selectedContent.id &&
                           it.toInputId == selectedSpec.id
                       }
-                    Row(
-                      modifier =
-                        Modifier
-                          .fillMaxWidth()
-                          .heightIn(min = 48.dp)
-                          .clip(RoundedCornerShape(10.dp))
-                          .background(
-                            if (isLinked) ActionConfirmGreen.copy(alpha = 0.16f)
-                            else SurfaceElevated.copy(alpha = 0.55f),
-                          )
-                          .border(
-                            1.dp,
-                            if (isLinked) ActionConfirmGreen else BorderSubtle,
-                            RoundedCornerShape(10.dp),
-                          )
-                          .clickable {
-                            onConnect(srcComp.id, "out", selectedContent.id, selectedSpec.id)
-                          }
-                          .padding(horizontal = 10.dp, vertical = 6.dp)
-                          .testTag("conn_src_${srcComp.id}_${selectedSpec.id}"),
-                      horizontalArrangement = Arrangement.SpaceBetween,
-                      verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                      Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                      ) {
-                        Box(
-                          modifier =
-                            Modifier
-                              .size(8.dp)
-                              .clip(CircleShape)
-                              .background(outColor),
-                        )
-                        Column {
-                          Text(
-                            text = "SRCOUT #${srcComp.connectionTag.ifBlank { "---" }}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                          )
-                          Text(
-                            text = "${(boundType ?: SignalType.UNIVERSAL).displayName} = ${activeInput?.formatShort() ?: "--"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            color = outColor,
-                          )
+                    } else {
+                      telemetry != null &&
+                        connections.any {
+                          it.direction == VehicleConnectionDirection.VEHICLE_TO_LOGICS &&
+                            it.toComponentId == srcComp.id &&
+                            it.fromVehiclePartId == selectedContent.id &&
+                            it.fromTelemetryId == telemetry.id
                         }
-                      }
-                      Spacer(Modifier.width(6.dp))
-                      Text(
-                        text = if (isLinked) "LINKED" else "BIND",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isLinked) ActionConfirmGreen else AccentCyan,
-                      )
                     }
-                  }
-                }
-              }
-            }
-          }
-        }
-      } else {
-        // Tab 1: Vehicle Telemetry -> Circuitry Source Input (only compatible feeds shown)
-        if (sourceInputs.isEmpty()) {
-          Box(
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(SurfaceCard)
-                .padding(16.dp),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text(
-              text = "No Source Input placed in Logics yet.",
-              style = MaterialTheme.typography.bodyMedium,
-              color = TextSecondary,
-            )
-          }
-        } else {
-          Row(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            // Left pane: Source Input receivers
-            Column(
-              modifier =
-                Modifier
-                  .weight(1f)
-                  .clip(RoundedCornerShape(12.dp))
-                  .background(SurfaceCard)
-                  .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
-                  .padding(10.dp)
-                  .verticalScroll(rememberScrollState()),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Text(
-                text = "Source Inputs (${sourceInputs.size})",
-                style = MaterialTheme.typography.labelMedium,
-                color = AccentCyan,
-                fontWeight = FontWeight.Bold,
-              )
-              sourceInputs.forEachIndexed { idx, srcComp ->
-                val isSel = srcComp.id == selectedSourceInputId
-                val existingConn =
-                  connections.find {
-                    it.direction == VehicleConnectionDirection.VEHICLE_TO_LOGICS &&
-                      it.toComponentId == srcComp.id &&
-                      it.toPortId == "in"
-                  }
-                val liveOut = (srcComp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()
-                val boundType = srcComp.runtime.vehicleBoundSignalType
-                Column(
-                  modifier =
-                    Modifier
-                      .fillMaxWidth()
-                      .clip(RoundedCornerShape(10.dp))
-                      .background(if (isSel) AccentCyan.copy(alpha = 0.16f) else SurfaceElevated.copy(alpha = 0.55f))
-                      .border(
-                        1.dp,
-                        if (isSel) AccentCyan else BorderSubtle,
-                        RoundedCornerShape(10.dp),
-                      )
-                      .clickable { selectedSourceInputId = srcComp.id }
-                      .padding(horizontal = 10.dp, vertical = 8.dp)
-                      .testTag("conn_srcin_${idx + 1}"),
-                  verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
+                  val srcLabel =
+                    if (isInput) "SRCOUT #${srcComp.connectionTag.ifBlank { "---" }}"
+                    else "SRCIN #${srcComp.connectionTag.ifBlank { "---" }}"
+                  val valStr =
+                    if (isInput) srcComp.runtime.inputs["in"]?.formatShort() ?: "--"
+                    else srcComp.runtime.outputs["out"]?.formatShort() ?: "--"
+
                   Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier =
+                      Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                          if (isLinked) ActionConfirmGreen.copy(alpha = 0.16f)
+                          else SurfaceElevated.copy(alpha = 0.55f),
+                        )
+                        .border(
+                          1.dp,
+                          if (isLinked) ActionConfirmGreen else BorderSubtle,
+                          RoundedCornerShape(10.dp),
+                        )
+                        .clickable {
+                          if (isInput) {
+                            onConnect(srcComp.id, "out", selectedContent.id, selectedSpec.id)
+                          } else if (telemetry != null) {
+                            onConnectTelemetry(telemetry, selectedContent.id, srcComp.id)
+                          }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("conn_src_${srcComp.id}_${selectedSpec.id}"),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                   ) {
-                    Text(
-                      text = "SRCIN #${srcComp.connectionTag.ifBlank { "---" }}",
-                      style = MaterialTheme.typography.labelLarge,
-                      fontFamily = JetBrainsMonoFontFamily,
-                      color = if (isSel) AccentCyan else TextPrimary,
-                      fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                      text = boundType?.displayName ?: "UNI",
-                      style = MaterialTheme.typography.labelSmall,
-                      fontFamily = JetBrainsMonoFontFamily,
-                      color = boundType?.color ?: TextMuted,
-                    )
-                  }
-                  Text(
-                    text = "OUT: $liveOut",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    color = if (existingConn != null) NodeNumberGreen else TextMuted,
-                  )
-                  if (existingConn != null) {
-                    val srcLabel =
-                      VehicleTelemetrySource.entries
-                        .find { it.id == existingConn.fromTelemetryId }
-                        ?.displayName
-                        ?: existingConn.fromTelemetryId
                     Row(
-                      modifier = Modifier.fillMaxWidth(),
-                      horizontalArrangement = Arrangement.SpaceBetween,
+                      modifier = Modifier.weight(1f),
+                      horizontalArrangement = Arrangement.spacedBy(8.dp),
                       verticalAlignment = Alignment.CenterVertically,
                     ) {
-                      Text(
-                        text = srcLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ModeAccentBuild,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                      Box(
+                        modifier =
+                          Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(accentColor),
                       )
-                      IconButton(
-                        onClick = { onDisconnect(existingConn.id) },
-                        modifier = Modifier.size(48.dp).testTag("conn_srcin_unlink_${idx + 1}"),
-                      ) {
-                        Icon(
-                          imageVector = Icons.Rounded.LinkOff,
-                          contentDescription = "Disconnect Source Input",
-                          tint = ErrorRed,
-                          modifier = Modifier.size(16.dp),
+                      Column {
+                        Text(
+                          text = srcLabel,
+                          style = MaterialTheme.typography.labelMedium,
+                          fontFamily = JetBrainsMonoFontFamily,
+                          color = TextPrimary,
+                          fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                          text = "${(boundType ?: SignalType.UNIVERSAL).displayName} • $valStr",
+                          style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                          fontFamily = JetBrainsMonoFontFamily,
+                          color = accentColor,
                         )
                       }
                     }
-                  }
-                }
-              }
-            }
-
-            // Right pane: Available Telemetry Feeds
-            Column(
-              modifier =
-                Modifier
-                  .weight(1.15f)
-                  .clip(RoundedCornerShape(12.dp))
-                  .background(SurfaceCard)
-                  .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
-                  .padding(10.dp)
-                  .verticalScroll(rememberScrollState()),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Text(
-                text = "Available Feeds",
-                style = MaterialTheme.typography.labelMedium,
-                color = ModeAccentBuild,
-                fontWeight = FontWeight.Bold,
-              )
-              val targetSrcIn = sourceInputs.find { it.id == selectedSourceInputId }
-              val vehicleFeeds =
-                buildList {
-                  add(VehicleTelemetrySource.VEHICLE_VX to "")
-                  add(VehicleTelemetrySource.VEHICLE_X to "")
-                  add(VehicleTelemetrySource.VEHICLE_Y to "")
-                  add(VehicleTelemetrySource.VEHICLE_POS to "")
-                  connectableContents.filter { it.type == VehiclePartType.WHEEL_2X2 }.forEach { w ->
-                    add(VehicleTelemetrySource.WHEEL_SPEED to w.id)
-                  }
-                }
-              vehicleFeeds.forEachIndexed { feedIdx, (telemetry, partId) ->
-                val isLinked =
-                  targetSrcIn != null &&
-                    connections.any {
-                      it.direction == VehicleConnectionDirection.VEHICLE_TO_LOGICS &&
-                        it.toComponentId == targetSrcIn.id &&
-                        it.fromTelemetryId == telemetry.id &&
-                        it.fromVehiclePartId == partId
-                    }
-                val label =
-                  if (telemetry == VehicleTelemetrySource.WHEEL_SPEED) {
-                    val part = connectableContents.find { it.id == partId }
-                    "Wheel #${part?.tag?.ifBlank { "---" } ?: "---"} Speed"
-                  } else {
-                    telemetry.displayName
-                  }
-                Row(
-                  modifier =
-                    Modifier
-                      .fillMaxWidth()
-                      .heightIn(min = 48.dp)
-                      .clip(RoundedCornerShape(10.dp))
-                      .background(
-                        if (isLinked) ActionConfirmGreen.copy(alpha = 0.16f)
-                        else SurfaceElevated.copy(alpha = 0.55f),
-                      )
-                      .border(
-                        1.dp,
-                        if (isLinked) ActionConfirmGreen else BorderSubtle,
-                        RoundedCornerShape(10.dp),
-                      )
-                      .clickable(enabled = targetSrcIn != null) {
-                        if (targetSrcIn != null) {
-                          onConnectTelemetry(telemetry, partId, targetSrcIn.id)
-                        }
-                      }
-                      .padding(horizontal = 10.dp, vertical = 6.dp)
-                      .testTag("conn_telemetry_${feedIdx}"),
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Box(
-                      modifier =
-                        Modifier
-                          .size(8.dp)
-                          .clip(CircleShape)
-                          .background(telemetry.signalType.color),
-                    )
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                      text = label,
-                      style = MaterialTheme.typography.labelMedium,
-                      color = TextPrimary,
-                      modifier = Modifier.weight(1f),
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
+                      text = if (isLinked) "PAIRED" else "PAIR",
+                      style = MaterialTheme.typography.labelSmall,
+                      fontFamily = JetBrainsMonoFontFamily,
+                      fontWeight = FontWeight.Bold,
+                      color = if (isLinked) ActionConfirmGreen else AccentCyan,
                     )
                   }
-                  Spacer(Modifier.width(6.dp))
-                  Text(
-                    text = if (isLinked) "LINKED" else "BIND",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isLinked) ActionConfirmGreen else AccentCyan,
-                  )
                 }
               }
             }
@@ -994,3 +643,32 @@ fun VehicleConnectionsOverlay(
     }
   }
 }
+
+private fun telemetrySourceForPortId(portId: String): VehicleTelemetrySource? =
+  when (portId) {
+    "block_angle" -> VehicleTelemetrySource.BLOCK_ANGLE
+    "vehicle_angle" -> VehicleTelemetrySource.VEHICLE_ANGLE
+    "weight" -> VehicleTelemetrySource.SENSOR_WEIGHT
+    "wheel_speed" -> VehicleTelemetrySource.WHEEL_SPEED
+    else -> null
+  }
+
+private fun findConnectionForPort(
+  partId: String,
+  spec: ContentConnectionPortSpec,
+  connections: List<VehicleConnection>,
+): VehicleConnection? =
+  if (spec.direction == NodeDirection.INPUT) {
+    connections.find {
+      it.direction == VehicleConnectionDirection.LOGICS_TO_VEHICLE &&
+        it.toVehiclePartId == partId &&
+        it.toInputId == spec.id
+    }
+  } else {
+    val telemetry = telemetrySourceForPortId(spec.id) ?: return null
+    connections.find {
+      it.direction == VehicleConnectionDirection.VEHICLE_TO_LOGICS &&
+        it.fromVehiclePartId == partId &&
+        it.fromTelemetryId == telemetry.id
+    }
+  }

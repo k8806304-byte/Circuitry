@@ -1025,7 +1025,7 @@ class CircuitSimulatorTest {
     val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
 
-    assertEquals("2.3", decoded.appVersion)
+    assertEquals("2.4", decoded.appVersion)
     val decTouch = decoded.components.first { it.id == "t1" }
     val decSplit = decoded.components.first { it.id == "v1" }
     val decMem = decoded.components.first { it.id == "m1" }
@@ -1413,7 +1413,7 @@ class CircuitSimulatorTest {
         "V1.8 Color & 8MEM",
       )
     val dec = CircuitSaveCodec.decode(json).getOrThrow()
-    assertEquals("2.3", dec.appVersion)
+    assertEquals("2.4", dec.appVersion)
     assertEquals("#A855F7", dec.components.first { it.id == "rgb1" }.config.rgbSourceHex)
     assertEquals(22, dec.components.first { it.id == "hex1" }.config.hexEncoderG)
     assertEquals("#22D3EE", dec.components.first { it.id == "lamp1" }.config.lampDefaultHex)
@@ -1456,11 +1456,11 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals("2.3", report.appVersion)
-      assertEquals(62, ComponentType.entries.size)
-      val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 248 = 263
+      assertEquals("2.4", report.appVersion)
+      assertEquals(63, ComponentType.entries.size)
+      val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 252 = 267
       assertEquals(ComponentType.entries.size * expectedPerComponent, expectedCombos)
-      assertEquals(16306, finalComboCount)
+      assertEquals(16821, finalComboCount)
       assertTrue(report.entries.size >= ComponentType.entries.size + 9)
       assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.BACKEND })
       assertTrue(report.entries.any { it.category == com.example.circuit.engine.DebuggerCategory.COLOR })
@@ -1486,7 +1486,7 @@ class CircuitSimulatorTest {
 
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V2.3 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V2.4 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("CATEGORY: COLOR"))
       assertTrue(logText.contains("CATEGORY: UI"))
@@ -1674,7 +1674,7 @@ class CircuitSimulatorTest {
   @Test
   fun `v2_0 update logs expose present and historical versions and open on build mode`() {
     val versions = com.example.circuit.data.UpdateLogsRepository.versions
-    assertTrue(versions.any { it.isPresent && it.version.contains("2.3") })
+    assertTrue(versions.any { it.isPresent && it.version.contains("2.4") })
     assertTrue(versions.any { !it.isPresent && it.version.contains("2.1") })
     assertTrue(versions.count { !it.isPresent } >= 8)
 
@@ -2345,5 +2345,126 @@ class CircuitSimulatorTest {
       )
     spinState = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(spinState, listOf(bA), emptyList(), emptyList(), 0.05f, blockClusters)
     assertTrue("Angle must not be clamped to 1.92f during free airborne rotation", spinState.angleRad > 2.0f)
+  }
+
+  @Test
+  fun `v2_4 sequential tags sensors servo two type welding physics telemetry and screen ui`() {
+    // 1. Sequential tags 001..999 (lowest unused slot)
+    val used = mutableSetOf<String>()
+    val t1 = com.example.circuit.model.generateUniqueConnectionTag(used)
+    used.add(t1)
+    val t2 = com.example.circuit.model.generateUniqueConnectionTag(used)
+    used.add(t2)
+    val t3 = com.example.circuit.model.generateUniqueConnectionTag(used)
+    assertEquals("001", t1)
+    assertEquals("002", t2)
+    assertEquals("003", t3)
+    used.remove("002")
+    assertEquals("002", com.example.circuit.model.generateUniqueConnectionTag(used))
+
+    // 2. Two-Type Welding: Type 1 auto-weld ignores Type 2 weld-tool group
+    val auto1 = com.example.circuit.model.VehiclePart(id = "a1", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = 0f)
+    val auto2 = com.example.circuit.model.VehiclePart(id = "a2", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 1f, gridY = 0f)
+    val wt1 = com.example.circuit.model.VehiclePart(id = "w1", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = 1f)
+    val wt2 = com.example.circuit.model.VehiclePart(id = "w2", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 1f, gridY = 1f)
+    val welds = listOf(com.example.circuit.model.VehicleWeld(id = "wl1", partAId = "w1", partBId = "w2"))
+    val twoTypeClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(auto1, auto2, wt1, wt2), welds)
+    assertEquals("Type 1 and Type 2 touching groups must stay separate", 2, twoTypeClusters.size)
+
+    // 3. Servo valid on-top weld rule (rot=0 -> up = -Y) + transitive child group
+    val chassis = com.example.circuit.model.VehiclePart(id = "ch", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = 2f)
+    val servo = com.example.circuit.model.VehiclePart(id = "srv", type = com.example.circuit.model.VehiclePartType.SERVO, gridX = 0f, gridY = 1f, rotationSteps = 0)
+    val arm = com.example.circuit.model.VehiclePart(id = "arm", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = 0f)
+    val tip = com.example.circuit.model.VehiclePart(id = "tip", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 1f, gridY = 0f)
+    val validWelds =
+      listOf(
+        com.example.circuit.model.VehicleWeld(partAId = "ch", partBId = "srv"),
+        com.example.circuit.model.VehicleWeld(partAId = "srv", partBId = "arm"),
+        com.example.circuit.model.VehicleWeld(partAId = "arm", partBId = "tip"),
+      )
+    val servoClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(chassis, servo, arm, tip), validWelds)
+    assertEquals(1, servoClusters.size)
+    val sMeta = servoClusters.first().servoGroups.first()
+    assertTrue("arm must be controlled", "arm" in sMeta.controlledPartIds)
+    assertTrue("tip must be transitively controlled", "tip" in sMeta.controlledPartIds)
+    assertTrue("chassis must NOT be controlled", "ch" !in sMeta.controlledPartIds)
+
+    // 4. Servo drawback rule: bridging welded part back to chassis via side splits it into separate body
+    val sideBridge = com.example.circuit.model.VehiclePart(id = "sb", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 1f, gridY = 1f)
+    val badWelds =
+      validWelds +
+        listOf(
+          com.example.circuit.model.VehicleWeld(partAId = "srv", partBId = "sb"),
+          com.example.circuit.model.VehicleWeld(partAId = "sb", partBId = "ch"),
+          com.example.circuit.model.VehicleWeld(partAId = "sb", partBId = "tip"),
+        )
+    val splitClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(chassis, servo, arm, tip, sideBridge), badWelds)
+    assertTrue("Improper non-top welded loop should split into multiple rigid bodies", splitClusters.size >= 2)
+
+    // 5. Servo target angle stepping + Momentum / Speed / Force / Trajectory telemetry
+    val cAng = CircuitComponent(id = "cAng", type = ComponentType.CONSTANT, gridX = 0, gridY = 0, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 45.0))
+    val soAng = CircuitComponent(id = "soAng", type = ComponentType.SOURCE_OUTPUT, gridX = 2, gridY = 0, connectionTag = "001")
+    val stepped = CircuitSimulator.step(listOf(cAng, soAng), listOf(Wire(fromComponentId = "cAng", fromPortId = "out", toComponentId = "soAng", toPortId = "in")), 100L)
+    val srvConn = listOf(com.example.circuit.model.VehicleConnection(id = "sc1", fromComponentId = "soAng", fromPortId = "out", toVehiclePartId = "srv", toInputId = "angle"))
+    var phys =
+      com.example.circuit.model.GroundsPhysicsState(
+        bodies =
+          listOf(
+            com.example.circuit.model.RigidBodyState(
+              bodyId = servoClusters.first().bodyId,
+              partIds = servoClusters.first().parts.map { it.id },
+              comX = 0f,
+              comY = 10f,
+              vx = 6f,
+              vy = 4f,
+              comGridX = servoClusters.first().massProps.comGridX,
+              comGridY = servoClusters.first().massProps.comGridY,
+            ),
+          ),
+      )
+    repeat(8) {
+      phys = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(phys, listOf(chassis, servo, arm, tip), srvConn, stepped, 0.05f, servoClusters, validWelds)
+    }
+    assertTrue("Servo angle should rotate toward +45°", (phys.servoAnglesRad["srv"] ?: 0f) > 0.2f)
+    assertTrue("Speed must be positive when moving", phys.speed > 0.5f)
+    assertTrue("Momentum magnitude must be positive", phys.momentumMag > 0.5f)
+    assertTrue("Trajectory arc points must be generated", phys.trajectoryPoints.isNotEmpty())
+    assertTrue("Net vertical force must be non-zero", kotlin.math.abs(phys.netForceY) > 0.1f)
+
+    // 6. Angle Sensor & Weight Sensor telemetry resolution
+    val angSensor = com.example.circuit.model.VehiclePart(id = "as1", type = com.example.circuit.model.VehiclePartType.ANGLE_SENSOR, gridX = 0f, gridY = 0f, rotationSteps = 1)
+    val wgtSensor = com.example.circuit.model.VehiclePart(id = "ws1", type = com.example.circuit.model.VehiclePartType.WEIGHT_SENSOR, gridX = 0f, gridY = 0f)
+    val angConn = com.example.circuit.model.VehicleConnection(id = "ac1", direction = com.example.circuit.model.VehicleConnectionDirection.VEHICLE_TO_LOGICS, fromVehiclePartId = "as1", fromTelemetryId = "block_angle", toComponentId = "si1")
+    val wgtConn = com.example.circuit.model.VehicleConnection(id = "wc1", direction = com.example.circuit.model.VehicleConnectionDirection.VEHICLE_TO_LOGICS, fromVehiclePartId = "ws1", fromTelemetryId = "weight", toComponentId = "si2")
+    val angSig = com.example.circuit.engine.GroundsPhysicsEngine.resolveVehicleTelemetrySignal(angConn, phys, listOf(angSensor, wgtSensor), emptyList(), emptyMap())
+    val wgtSig = com.example.circuit.engine.GroundsPhysicsEngine.resolveVehicleTelemetrySignal(wgtConn, phys, listOf(angSensor, wgtSensor), emptyList(), emptyMap())
+    assertTrue("Block angle should include 90° rotation offset", angSig is SignalValue.NumberVal && angSig.value >= 80.0)
+    assertTrue("Weight sensor should output positive Newtons", wgtSig is SignalValue.NumberVal && wgtSig.value > 0.0)
+
+    // 7. Screen UI simulation + UI Placer Holdable codec round-trip
+    val sui =
+      CircuitComponent(
+        id = "sui1",
+        type = ComponentType.SCREEN_UI,
+        gridX = 4,
+        gridY = 0,
+        config = ComponentConfig(uiPlacerLabel = "SPD", screenUiDefaultHex = "#10B981"),
+      )
+    val holdBtn =
+      CircuitComponent(
+        id = "btn_hold",
+        type = ComponentType.UI_PLACER,
+        gridX = 8,
+        gridY = 0,
+        config = ComponentConfig(uiPlacerHoldable = false, uiPlacerToggleable = true, uiPlacerLabel = "ARM"),
+      )
+    val cTxt = CircuitComponent(id = "ctxt", type = ComponentType.CONSTANT, gridX = 0, gridY = 2, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 77.5))
+    val steppedSui = CircuitSimulator.step(listOf(cTxt, sui, holdBtn), listOf(Wire(fromComponentId = "ctxt", fromPortId = "out", toComponentId = "sui1", toPortId = "value")), 100L)
+    assertEquals(SignalValue.NumberVal(77.5), steppedSui.first { it.id == "sui1" }.runtime.inputs["value"])
+    val enc = CircuitSaveCodec.encode(SavedCircuitSnapshot(appVersion = CircuitSaveCodec.CURRENT_APP_VERSION, components = steppedSui, wires = emptyList()))
+    val dec = CircuitSaveCodec.decode(enc).getOrThrow()
+    assertEquals("2.4", dec.appVersion)
+    assertEquals("#10B981", dec.components.first { it.id == "sui1" }.config.screenUiDefaultHex)
+    assertEquals(false, dec.components.first { it.id == "btn_hold" }.config.uiPlacerHoldable)
   }
 }

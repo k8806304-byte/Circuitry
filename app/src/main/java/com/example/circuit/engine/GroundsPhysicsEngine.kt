@@ -11,13 +11,15 @@ import com.example.circuit.model.SignalValue
 import com.example.circuit.model.VehicleConnection
 import com.example.circuit.model.VehiclePart
 import com.example.circuit.model.VehicleTelemetrySource
+import com.example.circuit.model.VehicleWeld
 import com.example.circuit.model.roundMax3Decimals
+import kotlin.math.abs
 
 /**
  * Clean façade over the modular Ingrounds physics engine:
- * - [GroundsTerrain]: infinite volumetric grass/dirt heightfield & normals
- * - [VehicleHitboxes]: exact rotated polygons, upside-down wedge caps, mass properties & contact clustering
- * - [RigidBodySolver]: free-will impulse-based rigid-body solver
+ * - [GroundsTerrain]: infinite volumetric grass/dirt heightfield, normals & chunk cache
+ * - [VehicleHitboxes]: exact rotated polygons, upside-down wedge caps, mass properties & Two-Type Welding clustering
+ * - [RigidBodySolver]: free-will impulse-based rigid-body solver with Momentum, Speed, Force, Trajectory & Servo control
  */
 object GroundsPhysicsEngine {
   const val BASEPLATE_HALF_WIDTH = GroundsTerrain.BASEPLATE_HALF_WIDTH
@@ -29,7 +31,13 @@ object GroundsPhysicsEngine {
 
   fun terrainSlopeAngleAt(worldX: Float): Float = GroundsTerrain.terrainSlopeAngleAt(worldX)
 
-  fun clusterParts(parts: List<VehiclePart>): List<BodyCluster> = VehicleHitboxes.clusterParts(parts)
+  fun getTerrainChunksInView(minWorldX: Float, maxWorldX: Float): List<GroundsTerrain.TerrainChunk> =
+    GroundsTerrain.getChunksInView(minWorldX, maxWorldX)
+
+  fun clusterParts(
+    parts: List<VehiclePart>,
+    welds: List<VehicleWeld> = emptyList(),
+  ): List<BodyCluster> = VehicleHitboxes.clusterParts(parts, welds)
 
   fun computeMassProperties(parts: List<VehiclePart>): BodyMassProperties =
     VehicleHitboxes.computeMassProperties(parts)
@@ -45,6 +53,12 @@ object GroundsPhysicsEngine {
     connections: List<VehicleConnection>,
     componentsById: Map<String, CircuitComponent>,
   ): Double? = RigidBodySolver.resolveWheelTorqueSignal(wheel, connections, componentsById)
+
+  fun resolveServoAngleSignal(
+    servo: VehiclePart,
+    connections: List<VehicleConnection>,
+    componentsById: Map<String, CircuitComponent>,
+  ): Float = RigidBodySolver.resolveServoAngleSignal(servo, connections, componentsById)
 
   fun resolveVehicleTelemetrySignal(
     conn: VehicleConnection,
@@ -77,6 +91,32 @@ object GroundsPhysicsEngine {
           }
         SignalValue.NumberVal(roundMax3Decimals(spd))
       }
+      VehicleTelemetrySource.BLOCK_ANGLE -> {
+        val part = parts.find { it.id == conn.fromVehiclePartId }
+        val bodyAngle =
+          if (part != null) {
+            val owning = state.bodies.find { part.id in it.partIds }
+            owning?.partBodyAnglesRad?.get(part.id) ?: owning?.angleRad ?: state.angleRad
+          } else {
+            state.angleRad
+          }
+        val blockDeg = Math.toDegrees(bodyAngle.toDouble()) + ((part?.rotationSteps ?: 0) * 90.0)
+        SignalValue.NumberVal(roundMax3Decimals(blockDeg))
+      }
+      VehicleTelemetrySource.VEHICLE_ANGLE -> {
+        val deg = Math.toDegrees(state.angleRad.toDouble())
+        SignalValue.NumberVal(roundMax3Decimals(deg))
+      }
+      VehicleTelemetrySource.SENSOR_WEIGHT -> {
+        val part = parts.find { it.id == conn.fromVehiclePartId }
+        val weightN =
+          if (part != null) {
+            part.mass * abs(GroundsTerrain.GRAVITY)
+          } else {
+            state.totalWeight
+          }
+        SignalValue.NumberVal(roundMax3Decimals(weightN.toDouble()))
+      }
     }
   }
 
@@ -87,9 +127,10 @@ object GroundsPhysicsEngine {
     components: List<CircuitComponent>,
     dtSec: Float,
     cachedClusters: List<BodyCluster>? = null,
+    welds: List<VehicleWeld> = emptyList(),
   ): GroundsPhysicsState {
     if (parts.isEmpty()) return GroundsPhysicsState()
-    val clusters = cachedClusters ?: VehicleHitboxes.clusterParts(parts)
+    val clusters = cachedClusters ?: VehicleHitboxes.clusterParts(parts, welds)
     return RigidBodySolver.step(state, clusters, connections, components, dtSec)
   }
 }

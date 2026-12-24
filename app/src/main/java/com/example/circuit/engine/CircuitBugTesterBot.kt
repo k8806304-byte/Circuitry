@@ -2213,6 +2213,48 @@ object CircuitBugTesterBot {
           (it.runtime.outputs["out"] == SignalValue.BoolVal(false)) to "Out=${it.runtime.outputs["out"]?.formatShort()}"
         }
       }
+
+      ComponentType.SCREEN_UI -> {
+        val srcVal =
+          CircuitComponent(
+            id = "src_val",
+            type = ComponentType.CONSTANT,
+            gridX = -4,
+            gridY = 0,
+            config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 42.5),
+          )
+        val srcCol =
+          CircuitComponent(
+            id = "src_col",
+            type = ComponentType.CONSTANT,
+            gridX = -4,
+            gridY = 3,
+            config = ComponentConfig(constantMode = ConstantMode.HEX_COLOR, constantHexColor = "#22D3EE"),
+          )
+        val dut =
+          CircuitComponent(
+            id = "dut",
+            type = type,
+            gridX = 0,
+            gridY = 0,
+            config = ComponentConfig(uiPlacerLabel = "SPD", screenUiDefaultHex = "#38BDF8"),
+          )
+        val wires =
+          listOf(
+            Wire(fromComponentId = "src_val", fromPortId = "out", toComponentId = "dut", toPortId = "value"),
+            Wire(fromComponentId = "src_col", fromPortId = "out", toComponentId = "dut", toPortId = "color"),
+          )
+        runSim("Receives Universal value & HEX/RGB color tint", 100L, listOf(srcVal, srcCol, dut), wires, "dut", "Val=42.5", "Core") {
+          val okVal = it.runtime.inputs["value"] == SignalValue.NumberVal(42.5)
+          val okCol = it.runtime.inputs["color"] == SignalValue.HexColorVal("#22D3EE")
+          (okVal && okCol) to "Val=${it.runtime.inputs["value"]?.formatShort()} Col=${it.runtime.inputs["color"]?.formatShort()}"
+        }
+        val rgbCol = srcCol.copy(config = ComponentConfig(constantMode = ConstantMode.RGB, constantRgbR = 255, constantRgbG = 80, constantRgbB = 120))
+        runSim("Accepts RGB color signal seamlessly", 200L, listOf(srcVal, rgbCol, dut), wires, "dut", "Col=RGB(255,80,120)", "Adaptability") {
+          val okCol = it.runtime.inputs["color"] == SignalValue.RgbVal(255, 80, 120)
+          okCol to "Col=${it.runtime.inputs["color"]?.formatShort()}"
+        }
+      }
     }
 
     return traces to ticks
@@ -2451,7 +2493,9 @@ object CircuitBugTesterBot {
               ComponentType.TOUCHSCREEN_COMPONENT ->
                 base.copy(runtime = ComponentRuntime(touchX = 1.234, touchY = -5.678))
               ComponentType.UI_PLACER ->
-                base.copy(config = base.config.copy(uiPlacerToggleable = true, uiPlacerSize = 84.0, uiPlacerX = 0.22f, uiPlacerY = 0.72f), runtime = ComponentRuntime(uiButtonActive = true))
+                base.copy(config = base.config.copy(uiPlacerToggleable = true, uiPlacerHoldable = false, uiPlacerSize = 84.0, uiPlacerX = 0.22f, uiPlacerY = 0.72f), runtime = ComponentRuntime(uiButtonActive = true))
+              ComponentType.SCREEN_UI ->
+                base.copy(config = base.config.copy(uiPlacerLabel = "HUD", screenUiDefaultHex = "#10B981", uiPlacerX = 0.25f, uiPlacerY = 0.20f))
               else ->
                 base.copy(config = base.config.copy(constA = 6.25, constB = 2.5, constIn = 3.0, constStrA = "CFG", constStrB = "TEST", constStrIn = "Circuitry"))
             }

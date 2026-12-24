@@ -230,6 +230,8 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           onSelectPartType = viewModel::selectVehiclePartType,
           onSelectBuildToolMode = viewModel::setBuildToolMode,
           onWeldTapPart = viewModel::handleWeldTap,
+          onWeldTogglePair = viewModel::toggleWeldPair,
+          onOpenConnectionsForPart = viewModel::openConnectionsForPart,
           onPlacePart = viewModel::placeVehiclePartAt,
           onMovePart = viewModel::moveVehiclePart,
           onSelectPart = viewModel::selectVehiclePart,
@@ -342,6 +344,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           onUpdateConstStrIn = viewModel::updateConstStrIn,
           onUpdateTouchscreenCoords = viewModel::updateTouchscreenCoords,
           onUpdateUiPlacerConfig = viewModel::updateUiPlacerConfig,
+          onUpdateScreenUiConfig = viewModel::updateScreenUiConfig,
           onStartUiPlacement = viewModel::startUiPlacement,
           onClear8x8Pixels = viewModel::clear8x8Pixels,
           onOpenOverviewInspector = viewModel::openOverviewInspector,
@@ -402,7 +405,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       TopLeftModeNavigationBar(
         appMode = uiState.appMode,
         connectionCount = uiState.vehicleConnections.size,
-        showConnectionsButton = uiState.appMode != AppMode.GROUNDS,
+        showConnectionsButton = false,
         onSelectMode = viewModel::selectAppMode,
         onOpenConnections = { viewModel.toggleConnectionsPanel() },
         modifier = Modifier.align(Alignment.TopStart),
@@ -433,6 +436,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         vehicleParts = uiState.vehicleParts,
         components = uiState.components,
         connections = uiState.vehicleConnections,
+        initialSelectedPartId = uiState.selectedConnectionPartId,
         onConnect = { compId, portId, partId, inputId ->
           viewModel.connectCircuitOutputToWheel(compId, portId, partId, inputId)
         },
@@ -506,7 +510,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         },
         onExportLog = { logText ->
           pendingBugLogText = logText
-          createBugLogLauncher.launch("circuitry_v23_debugger_log.txt")
+          createBugLogLauncher.launch("circuitry_v24_debugger_log.txt")
         },
         onClose = viewModel::closeBugTester,
         onStepTick = viewModel::stepSimulationOnce,

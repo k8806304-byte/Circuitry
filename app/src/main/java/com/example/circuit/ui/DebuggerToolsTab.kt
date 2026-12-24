@@ -37,8 +37,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -443,27 +443,27 @@ private fun LiveComponentPropertyCard(
               }
             }
             Row(
-              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onUpdate8x8Config(null, !comp.config.screen8x8KeepTrail, null, null) },
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Text("Keep Pixel Trail", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-              Switch(
+              Checkbox(
                 checked = comp.config.screen8x8KeepTrail,
                 onCheckedChange = { onUpdate8x8Config(null, it, null, null) },
-                colors = SwitchDefaults.colors(checkedThumbColor = AmoledBlack, checkedTrackColor = AccentCyan),
+                colors = CheckboxDefaults.colors(checkedColor = AccentCyan, checkmarkColor = AmoledBlack),
               )
             }
             Row(
-              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onUpdate8x8Config(null, null, null, !comp.config.screen8x8UseVector2Input) },
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Text("Vector2 Input (Vec)", style = MaterialTheme.typography.labelMedium, color = NodeVectorPurple)
-              Switch(
+              Checkbox(
                 checked = comp.config.screen8x8UseVector2Input,
                 onCheckedChange = { onUpdate8x8Config(null, null, null, it) },
-                colors = SwitchDefaults.colors(checkedThumbColor = AmoledBlack, checkedTrackColor = NodeVectorPurple),
+                colors = CheckboxDefaults.colors(checkedColor = NodeVectorPurple, checkmarkColor = AmoledBlack),
               )
             }
           }
@@ -507,15 +507,15 @@ private fun LiveComponentPropertyCard(
 
           ComponentType.BUTTON -> {
             Row(
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { onUpdateButtonToggleable(!comp.config.buttonToggleable) },
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Text("Toggle Latch Mode", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
-              Switch(
+              Checkbox(
                 checked = comp.config.buttonToggleable,
                 onCheckedChange = onUpdateButtonToggleable,
-                colors = SwitchDefaults.colors(checkedThumbColor = AmoledBlack, checkedTrackColor = NodeBoolOrange),
+                colors = CheckboxDefaults.colors(checkedColor = NodeBoolOrange, checkmarkColor = AmoledBlack),
               )
             }
           }

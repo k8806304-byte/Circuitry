@@ -18,7 +18,7 @@ import com.example.circuit.model.rgbToHex
 
 object CircuitSaveCodecImpl {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "2.3"
+  const val CURRENT_APP_VERSION = "2.4"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)
@@ -350,12 +350,14 @@ object CircuitSaveCodecImpl {
     sb.append("\"hexEncoderB\": ").append(cfg.hexEncoderB.coerceIn(0, 255)).append(", ")
     sb.append("\"lampDefaultHex\": ").append(encodeJsonString(normalizeHexColor(cfg.lampDefaultHex))).append(", ")
     sb.append("\"uiPlacerToggleable\": ").append(cfg.uiPlacerToggleable).append(", ")
+    sb.append("\"uiPlacerHoldable\": ").append(cfg.uiPlacerHoldable).append(", ")
     sb.append("\"uiPlacerSize\": ").append(safeJsonNumber(cfg.uiPlacerSize)).append(", ")
     sb.append("\"uiPlacerX\": ").append(safeJsonNumber(cfg.uiPlacerX.toDouble())).append(", ")
     sb.append("\"uiPlacerY\": ").append(safeJsonNumber(cfg.uiPlacerY.toDouble())).append(", ")
     sb.append("\"uiPlacerWidthDp\": ").append(safeJsonNumber(cfg.uiPlacerWidthDp.toDouble())).append(", ")
     sb.append("\"uiPlacerHeightDp\": ").append(safeJsonNumber(cfg.uiPlacerHeightDp.toDouble())).append(", ")
-    sb.append("\"uiPlacerLabel\": ").append(encodeJsonString(cfg.uiPlacerLabel))
+    sb.append("\"uiPlacerLabel\": ").append(encodeJsonString(cfg.uiPlacerLabel)).append(", ")
+    sb.append("\"screenUiDefaultHex\": ").append(encodeJsonString(normalizeHexColor(cfg.screenUiDefaultHex, "#38BDF8")))
     sb.append("}")
   }
 
@@ -414,12 +416,16 @@ object CircuitSaveCodecImpl {
       hexEncoderB = ((map["hexEncoderB"] as? Number)?.toInt() ?: 0).coerceIn(0, 255),
       lampDefaultHex = normalizeHexColor(map["lampDefaultHex"] as? String ?: "#FF9100"),
       uiPlacerToggleable = map["uiPlacerToggleable"] as? Boolean ?: false,
+      uiPlacerHoldable =
+        (map["uiPlacerHoldable"] as? Boolean)
+          ?: !(map["uiPlacerToggleable"] as? Boolean ?: false),
       uiPlacerSize = ((map["uiPlacerSize"] as? Number)?.toDouble() ?: 64.0).coerceIn(36.0, 220.0),
       uiPlacerX = ((map["uiPlacerX"] as? Number)?.toFloat() ?: 0.80f).coerceIn(0.05f, 0.95f),
       uiPlacerY = ((map["uiPlacerY"] as? Number)?.toFloat() ?: 0.65f).coerceIn(0.08f, 0.92f),
       uiPlacerWidthDp = ((map["uiPlacerWidthDp"] as? Number)?.toFloat() ?: 76f).coerceIn(48f, 240f),
       uiPlacerHeightDp = ((map["uiPlacerHeightDp"] as? Number)?.toFloat() ?: 56f).coerceIn(48f, 200f),
       uiPlacerLabel = map["uiPlacerLabel"] as? String ?: "ACT",
+      screenUiDefaultHex = normalizeHexColor(map["screenUiDefaultHex"] as? String ?: "#38BDF8", "#38BDF8"),
     )
   }
 

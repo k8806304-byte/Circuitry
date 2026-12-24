@@ -44,8 +44,9 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.OpenWith
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -143,13 +144,15 @@ fun VehicleBuildWorkspace(
   onSelectPartType: (VehiclePartType) -> Unit,
   onSelectBuildToolMode: (BuildToolMode) -> Unit,
   onWeldTapPart: (String) -> Unit,
+  onWeldTogglePair: (String, String) -> Unit = { _, _ -> },
+  onOpenConnectionsForPart: (String) -> Unit = {},
   onPlacePart: (VehiclePartType, Float, Float) -> Unit,
   onMovePart: (String, Float, Float) -> Unit,
   onSelectPart: (String?) -> Unit,
   onScaleHorizontally: (Float, Boolean) -> Unit,
   onScaleVertically: (Float, Boolean) -> Unit,
   onRotateSelected: () -> Unit,
-  onSetRotationSteps: (Int) -> Unit,
+  onSetRotationSteps: (Int) -> Unit = {},
   onDeleteSelected: () -> Unit,
   onUpdateWheelWedged: (Boolean) -> Unit,
   onUpdateWheelFlipWedge: (Boolean) -> Unit,
@@ -199,8 +202,15 @@ fun VehicleBuildWorkspace(
           if (partId != null) onWeldTapPart(partId)
         } else {
           onSelectPart(partId)
+          if (partId != null) {
+            val tapped = parts.find { it.id == partId }
+            if (tapped != null && tapped.hasConnections) {
+              onOpenConnectionsForPart(partId)
+            }
+          }
         }
       },
+      onWeldTogglePair = onWeldTogglePair,
       onMovePart = onMovePart,
       onScaleHorizontally = onScaleHorizontally,
       onScaleVertically = onScaleVertically,
@@ -240,8 +250,8 @@ fun VehicleBuildWorkspace(
         )
         Text(
           text =
-            if (pendingWeldPartId == null) "Weld: tap 1st part"
-            else "Weld: tap 2nd part to weld / unweld",
+            if (pendingWeldPartId == null) "Weld: tap or drag dot to pair"
+            else "Weld: tap 2nd part dot to weld / unweld",
           style = MaterialTheme.typography.labelMedium,
           color = TextPrimary,
           fontWeight = FontWeight.SemiBold,
@@ -249,11 +259,11 @@ fun VehicleBuildWorkspace(
       }
     }
 
-    // 2. Top-Right Compact Configuration Panel (no scale sliders; 4-way rotation + Wheel Wedged/Flip Wedge)
+    // 2. Top-Right Compact Configuration Panel (no scale sliders, no 4-way arrows; header Rotate kept)
     VehicleConfigCornerPanel(
       selectedPart = selectedPart,
       onRotate = onRotateSelected,
-      onSetRotationSteps = onSetRotationSteps,
+      onOpenConnections = { selectedPart?.let { onOpenConnectionsForPart(it.id) } },
       onDelete = onDeleteSelected,
       onUpdateWheelWedged = onUpdateWheelWedged,
       onUpdateWheelFlipWedge = onUpdateWheelFlipWedge,
@@ -415,6 +425,7 @@ private fun VehicleBuildCanvas(
   trayGhostGrid: Pair<Float, Float>?,
   onBoundsChanged: (Offset, Size) -> Unit,
   onTapPart: (String?) -> Unit,
+  onWeldTogglePair: (String, String) -> Unit,
   onMovePart: (String, Float, Float) -> Unit,
   onScaleHorizontally: (Float, Boolean) -> Unit,
   onScaleVertically: (Float, Boolean) -> Unit,
@@ -427,11 +438,14 @@ private fun VehicleBuildCanvas(
   val latestCam by rememberUpdatedState(cameraOffset)
   val latestCellPx by rememberUpdatedState(cellPx)
   val latestOnTapPart by rememberUpdatedState(onTapPart)
+  val latestOnWeldTogglePair by rememberUpdatedState(onWeldTogglePair)
   val latestOnMovePart by rememberUpdatedState(onMovePart)
   val latestOnScaleH by rememberUpdatedState(onScaleHorizontally)
   val latestOnScaleV by rememberUpdatedState(onScaleVertically)
   val latestOnPan by rememberUpdatedState(onPan)
   val latestOnZoom by rememberUpdatedState(onZoom)
+  var weldDragFromPartId by remember { mutableStateOf<String?>(null) }
+  var weldDragPointerPx by remember { mutableStateOf<Offset?>(null) }
   val handleSpacingPx = with(LocalDensity.current) { 20.dp.toPx() }
   val handleHitRadius = with(LocalDensity.current) { 34.dp.toPx() }
   val scratchPath = remember { Path() }
@@ -489,13 +503,18 @@ private fun VehicleBuildCanvas(
               }
             }
 
-            if (activeHandle == ActiveScaleHandle.NONE && latestToolMode == BuildToolMode.MOVE) {
+            if (activeHandle == ActiveScaleHandle.NONE) {
               val wx = (down.position.x - ox0) / cPx0
               val wy = (down.position.y - oy0) / cPx0
               val hit = latestParts.lastOrNull { it.containsPoint(wx, wy, padding = 0.25f) }
               if (hit != null) {
-                dragPartId = hit.id
-                dragStartPartPos = hit.gridX to hit.gridY
+                if (latestToolMode == BuildToolMode.MOVE) {
+                  dragPartId = hit.id
+                  dragStartPartPos = hit.gridX to hit.gridY
+                } else if (latestToolMode == BuildToolMode.WELD) {
+                  weldDragFromPartId = hit.id
+                  weldDragPointerPx = down.position
+                }
               }
             }
 
@@ -568,8 +587,11 @@ private fun VehicleBuildCanvas(
                       latestOnScaleV(ptrWorldY - anchorEdge, false)
                     }
                     ActiveScaleHandle.NONE -> {
+                      val wOriginId = weldDragFromPartId
                       val movingId = dragPartId
-                      if (movingId != null) {
+                      if (latestToolMode == BuildToolMode.WELD && wOriginId != null) {
+                        weldDragPointerPx = primary.position
+                      } else if (movingId != null) {
                         val dxGrid = (primary.position.x - down.position.x) / cPx
                         val dyGrid = (primary.position.y - down.position.y) / cPx
                         latestOnMovePart(movingId, dragStartPartPos.first + dxGrid, dragStartPartPos.second + dyGrid)
@@ -586,7 +608,19 @@ private fun VehicleBuildCanvas(
               }
             }
 
-            if (!movedPastSlop && !wasMultiTouch) {
+            val finalWeldOrigin = weldDragFromPartId
+            val finalWeldPtr = weldDragPointerPx
+            weldDragFromPartId = null
+            weldDragPointerPx = null
+
+            if (movedPastSlop && !wasMultiTouch && latestToolMode == BuildToolMode.WELD && finalWeldOrigin != null && finalWeldPtr != null) {
+              val wxEnd = (finalWeldPtr.x - ox0) / cPx0
+              val wyEnd = (finalWeldPtr.y - oy0) / cPx0
+              val target = latestParts.lastOrNull { it.id != finalWeldOrigin && it.containsPoint(wxEnd, wyEnd, padding = 0.35f) }
+              if (target != null) {
+                latestOnWeldTogglePair(finalWeldOrigin, target.id)
+              }
+            } else if (!movedPastSlop && !wasMultiTouch) {
               val wx = (down.position.x - ox0) / cPx0
               val wy = (down.position.y - oy0) / cPx0
               val hit = latestParts.lastOrNull { it.containsPoint(wx, wy, padding = 0.25f) }
@@ -641,7 +675,7 @@ private fun VehicleBuildCanvas(
       )
     }
 
-    // Draw Weld links between welded part centers (visual indicator only in V2.3)
+    // Draw Weld links between welded part centers
     for (weld in vehicleWelds) {
       val a = partsById[weld.partAId] ?: continue
       val b = partsById[weld.partBId] ?: continue
@@ -658,6 +692,44 @@ private fun VehicleBuildCanvas(
       drawCircle(color = NodeBoolOrange, radius = 4.5f, center = pa)
       drawCircle(color = AmoledBlack, radius = 6.5f, center = pb)
       drawCircle(color = NodeBoolOrange, radius = 4.5f, center = pb)
+    }
+
+    // Weld Tool Mode: draw one clear clickable/draggable dot inside EVERY part
+    if (buildToolMode == BuildToolMode.WELD) {
+      for (part in parts) {
+        val pc = Offset(ox + part.centerX * cellPx, oy + part.centerY * cellPx)
+        val isOrigin = pendingWeldPartId == part.id || weldDragFromPartId == part.id
+        drawCircle(
+          color = AmoledBlack,
+          radius = if (isOrigin) 12.5f else 9.5f,
+          center = pc,
+        )
+        drawCircle(
+          color = if (isOrigin) AccentCyan else NodeBoolOrange,
+          radius = if (isOrigin) 9.5f else 6.8f,
+          center = pc,
+        )
+        drawCircle(
+          color = Color.White.copy(alpha = 0.85f),
+          radius = if (isOrigin) 9.5f else 6.8f,
+          center = pc,
+          style = Stroke(width = 1.6f),
+        )
+      }
+      // Live drag-and-connect weld preview line
+      val dragOrigin = weldDragFromPartId?.let { partsById[it] }
+      val dragPtr = weldDragPointerPx
+      if (dragOrigin != null && dragPtr != null) {
+        val start = Offset(ox + dragOrigin.centerX * cellPx, oy + dragOrigin.centerY * cellPx)
+        drawLine(
+          color = AccentCyan,
+          start = start,
+          end = dragPtr,
+          strokeWidth = 3.4f,
+          pathEffect = weldDashEffect,
+        )
+        drawCircle(color = AccentCyan, radius = 6f, center = dragPtr)
+      }
     }
 
     // Draw tray drag-and-drop preview ghost
@@ -824,6 +896,81 @@ fun DrawScope.drawVehiclePartVisual(
       drawPath(path = capPath, color = VehicleWheelFender)
       drawPath(path = capPath, color = strokeColor, style = Stroke(width = strokeWidth))
     }
+
+    VehiclePartType.ANGLE_SENSOR -> {
+      drawRoundRect(color = VehicleBlockFill, topLeft = topLeft, size = partSize, cornerRadius = CornerRadius(5f))
+      drawRoundRect(
+        color = if (isSelected) AccentCyan else NodeVectorPurple,
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+        style = Stroke(width = strokeWidth + 0.3f),
+      )
+      val cx = topLeft.x + partSize.width * 0.5f
+      val cy = topLeft.y + partSize.height * 0.5f
+      val r = minOf(partSize.width, partSize.height) * 0.28f
+      drawCircle(color = NodeVectorPurple.copy(alpha = 0.22f), radius = r, center = Offset(cx, cy))
+      drawCircle(color = NodeVectorPurple, radius = r, center = Offset(cx, cy), style = Stroke(width = 1.6f))
+      val ang = (rot * PI * 0.5 - PI * 0.5).toFloat()
+      drawLine(
+        color = AccentCyan,
+        start = Offset(cx, cy),
+        end = Offset(cx + cos(ang) * r * 1.15f, cy + sin(ang) * r * 1.15f),
+        strokeWidth = 2.4f,
+      )
+    }
+
+    VehiclePartType.WEIGHT_SENSOR -> {
+      drawRoundRect(color = VehicleBlockFill, topLeft = topLeft, size = partSize, cornerRadius = CornerRadius(5f))
+      drawRoundRect(
+        color = if (isSelected) AccentCyan else NodeNumberGreen,
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+        style = Stroke(width = strokeWidth + 0.3f),
+      )
+      val pad = minOf(partSize.width, partSize.height) * 0.22f
+      drawRect(
+        color = NodeNumberGreen.copy(alpha = 0.25f),
+        topLeft = Offset(topLeft.x + pad, topLeft.y + pad),
+        size = Size(partSize.width - pad * 2f, partSize.height - pad * 2f),
+      )
+      drawLine(
+        color = NodeNumberGreen,
+        start = Offset(topLeft.x + pad, topLeft.y + partSize.height * 0.62f),
+        end = Offset(topLeft.x + partSize.width - pad, topLeft.y + partSize.height * 0.62f),
+        strokeWidth = 2.6f,
+      )
+      drawCircle(
+        color = NodeNumberGreen,
+        radius = (minOf(partSize.width, partSize.height) * 0.1f).coerceAtLeast(2.4f),
+        center = Offset(topLeft.x + partSize.width * 0.5f, topLeft.y + partSize.height * 0.38f),
+      )
+    }
+
+    VehiclePartType.SERVO -> {
+      drawRoundRect(color = VehicleBlockFill, topLeft = topLeft, size = partSize, cornerRadius = CornerRadius(5f))
+      drawRoundRect(
+        color = if (isSelected) AccentCyan else NodeBoolOrange,
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+        style = Stroke(width = strokeWidth + 0.4f),
+      )
+      val cx = topLeft.x + partSize.width * 0.5f
+      val cy = topLeft.y + partSize.height * 0.5f
+      val r = minOf(partSize.width, partSize.height) * 0.22f
+      drawCircle(color = NodeBoolOrange, radius = r, center = Offset(cx, cy))
+      drawCircle(color = AmoledBlack, radius = r * 0.45f, center = Offset(cx, cy))
+      // Bright actuator bar indicating the Servo's rotated TOP face (where controlled parts must weld)
+      val barThick = (minOf(partSize.width, partSize.height) * 0.18f).coerceAtLeast(4f)
+      when (rot) {
+        0 -> drawRect(color = NodeBoolOrange, topLeft = topLeft, size = Size(partSize.width, barThick))
+        1 -> drawRect(color = NodeBoolOrange, topLeft = Offset(topLeft.x + partSize.width - barThick, topLeft.y), size = Size(barThick, partSize.height))
+        2 -> drawRect(color = NodeBoolOrange, topLeft = Offset(topLeft.x, topLeft.y + partSize.height - barThick), size = Size(partSize.width, barThick))
+        else -> drawRect(color = NodeBoolOrange, topLeft = topLeft, size = Size(barThick, partSize.height))
+      }
+    }
   }
 }
 
@@ -831,7 +978,7 @@ fun DrawScope.drawVehiclePartVisual(
 private fun VehicleConfigCornerPanel(
   selectedPart: VehiclePart?,
   onRotate: () -> Unit,
-  onSetRotationSteps: (Int) -> Unit,
+  onOpenConnections: () -> Unit,
   onDelete: () -> Unit,
   onUpdateWheelWedged: (Boolean) -> Unit,
   onUpdateWheelFlipWedge: (Boolean) -> Unit,
@@ -910,44 +1057,33 @@ private fun VehicleConfigCornerPanel(
     }
 
     if (selectedPart != null) {
-      // Free 4-Way Orientation Selector: Up (0) / Right (1) / Down (2) / Left (3)
-      val rot = ((selectedPart.rotationSteps % 4) + 4) % 4
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        val dirs =
-          listOf(
-            Triple(0, Icons.Rounded.KeyboardArrowUp, "Rotate Up"),
-            Triple(1, Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Rotate Right"),
-            Triple(2, Icons.Rounded.KeyboardArrowDown, "Rotate Down"),
-            Triple(3, Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Rotate Left"),
+      if (selectedPart.hasConnections) {
+        Row(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .clip(RoundedCornerShape(8.dp))
+              .background(AccentCyan.copy(alpha = 0.14f))
+              .border(1.dp, AccentCyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+              .clickable(onClick = onOpenConnections)
+              .padding(horizontal = 10.dp, vertical = 6.dp)
+              .testTag("config_vehicle_connections_button"),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Cable,
+            contentDescription = "Open Connections",
+            tint = AccentCyan,
+            modifier = Modifier.size(16.dp),
           )
-        dirs.forEach { (step, icon, desc) ->
-          val active = rot == step
-          Box(
-            modifier =
-              Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(if (active) ActionRotateBlue.copy(alpha = 0.24f) else SurfaceCard)
-                .border(
-                  width = if (active) 1.4.dp else 1.dp,
-                  color = if (active) ActionRotateBlue else BorderSubtle,
-                  shape = RoundedCornerShape(9.dp),
-                )
-                .clickable { onSetRotationSteps(step) }
-                .testTag("config_vehicle_rot_$step"),
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = icon,
-              contentDescription = desc,
-              tint = if (active) ActionRotateBlue else TextSecondary,
-              modifier = Modifier.size(20.dp),
-            )
-          }
+          Text(
+            text = "Connections",
+            style = MaterialTheme.typography.labelMedium,
+            color = AccentCyan,
+            fontWeight = FontWeight.Bold,
+          )
         }
       }
 
@@ -1060,8 +1196,12 @@ private fun VehicleBuildBottomDock(
         for (cat in VehicleCategory.entries) {
           val selected = cat == activeCategory
           val icon =
-            if (cat == VehicleCategory.STRUCTURE) Icons.Rounded.Construction
-            else Icons.Rounded.DirectionsCar
+            when (cat) {
+              VehicleCategory.STRUCTURE -> Icons.Rounded.Construction
+              VehicleCategory.MOVEMENT -> Icons.Rounded.DirectionsCar
+              VehicleCategory.SENSORS -> Icons.Rounded.Sensors
+              VehicleCategory.CONTROL -> Icons.Rounded.Tune
+            }
           Row(
             modifier =
               Modifier

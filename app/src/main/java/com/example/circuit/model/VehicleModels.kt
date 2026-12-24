@@ -6,6 +6,8 @@ import kotlin.math.round
 enum class VehicleCategory(val displayName: String) {
   STRUCTURE("Structure"),
   MOVEMENT("Movement"),
+  SENSORS("Sensors"),
+  CONTROL("Control"),
 }
 
 data class ContentConnectionPortSpec(
@@ -77,6 +79,76 @@ enum class VehiclePartType(
           signalType = SignalType.NUMBER,
           direction = NodeDirection.INPUT,
           description = "Negative backward / positive forward",
+        ),
+      ),
+  ),
+  ANGLE_SENSOR(
+    displayName = "Angle Sensor",
+    shortLabel = "ANG",
+    category = VehicleCategory.SENSORS,
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 1f,
+    maxSize = 3f,
+    baseDensity = 0.6f,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "block_angle",
+          label = "Block Angle",
+          signalType = SignalType.NUMBER,
+          direction = NodeDirection.OUTPUT,
+          description = "Live angle of this sensor block (deg)",
+        ),
+        ContentConnectionPortSpec(
+          id = "vehicle_angle",
+          label = "Vehicle Angle",
+          signalType = SignalType.NUMBER,
+          direction = NodeDirection.OUTPUT,
+          description = "Live angle of the whole vehicle (deg)",
+        ),
+      ),
+  ),
+  WEIGHT_SENSOR(
+    displayName = "Weight Sensor",
+    shortLabel = "WGT",
+    category = VehicleCategory.SENSORS,
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 1f,
+    maxSize = 4f,
+    baseDensity = 0.85f,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "weight",
+          label = "Weight",
+          signalType = SignalType.NUMBER,
+          direction = NodeDirection.OUTPUT,
+          description = "Live weight force (N) on this sensor block",
+        ),
+      ),
+  ),
+  SERVO(
+    displayName = "Servo",
+    shortLabel = "SRV",
+    category = VehicleCategory.CONTROL,
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 1f,
+    maxSize = 3f,
+    baseDensity = 1.25f,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "angle",
+          label = "Angle",
+          signalType = SignalType.NUMBER,
+          direction = NodeDirection.INPUT,
+          description = "Target angle (deg) for parts welded on top",
         ),
       ),
   ),
@@ -169,6 +241,9 @@ enum class VehicleTelemetrySource(
   VEHICLE_Y("veh_y", "Vehicle Altitude Y (m)", "Alt Y", SignalType.NUMBER),
   VEHICLE_POS("veh_pos", "Vehicle Pos (X, Y)", "Pos Vec2", SignalType.VECTOR2),
   WHEEL_SPEED("wheel_speed", "Wheel Driven Speed", "Whl Spd", SignalType.NUMBER),
+  BLOCK_ANGLE("block_angle", "Block Angle (deg)", "Blk Ang", SignalType.NUMBER),
+  VEHICLE_ANGLE("vehicle_angle", "Vehicle Angle (deg)", "Veh Ang", SignalType.NUMBER),
+  SENSOR_WEIGHT("weight", "Weight (N)", "Weight", SignalType.NUMBER),
 }
 
 data class VehicleConnection(
@@ -200,6 +275,14 @@ data class VehicleWeld(
   fun references(partId: String): Boolean = partAId == partId || partBId == partId
 }
 
+data class ServoGroupState(
+  val servoPartId: String,
+  val controlledPartIds: Set<String> = emptySet(),
+  val currentAngleRad: Float = 0f,
+  val targetAngleRad: Float = 0f,
+  val invalidSplitPartIds: Set<String> = emptySet(),
+)
+
 data class RigidBodyState(
   val bodyId: String,
   val partIds: List<String>,
@@ -216,14 +299,22 @@ data class RigidBodyState(
   val comGridX: Float = 0f,
   val comGridY: Float = 0f,
   val netForceX: Float = 0f,
+  val netForceY: Float = 0f,
   val frictionForce: Float = 0f,
   val netTorque: Float = 0f,
+  val momentumX: Float = 0f,
+  val momentumY: Float = 0f,
+  val momentumMag: Float = 0f,
+  val speed: Float = 0f,
+  val trajectoryPoints: List<Pair<Float, Float>> = emptyList(),
   val groundedContacts: Int = 0,
   val wheelCountGrounded: Int = 0,
   val isBalanced: Boolean = true,
   val isTipping: Boolean = false,
   val activeSpeedCmd: Float = 0f,
   val activeTorqueCmd: Float = 0f,
+  val servoStates: Map<String, ServoGroupState> = emptyMap(),
+  val partBodyAnglesRad: Map<String, Float> = emptyMap(),
 )
 
 data class GroundsPhysicsState(
@@ -242,10 +333,17 @@ data class GroundsPhysicsState(
   val comLocalY: Float = 0f,
   val inertia: Float = 1f,
   val netForceX: Float = 0f,
+  val netForceY: Float = 0f,
   val frictionForce: Float = 0f,
   val netTorque: Float = 0f,
+  val momentumX: Float = 0f,
+  val momentumY: Float = 0f,
+  val momentumMag: Float = 0f,
+  val speed: Float = 0f,
+  val trajectoryPoints: List<Pair<Float, Float>> = emptyList(),
   val isBalanced: Boolean = true,
   val isTipping: Boolean = false,
   val wheelCountGrounded: Int = 0,
+  val servoAnglesRad: Map<String, Float> = emptyMap(),
   val bodies: List<RigidBodyState> = emptyList(),
 )

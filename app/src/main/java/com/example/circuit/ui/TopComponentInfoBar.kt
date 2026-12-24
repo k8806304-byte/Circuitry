@@ -364,6 +364,16 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
         "IDLE"
       }
     }
+    ComponentType.SCREEN_UI -> {
+      val vText = (comp.runtime.inputs["value"] ?: comp.runtime.inputs["in"] ?: SignalValue.Unconnected).formatShort()
+      val hex =
+        when (val cSig = comp.runtime.inputs["color"]) {
+          is SignalValue.HexColorVal -> normalizeHexColor(cSig.hex)
+          is SignalValue.RgbVal -> cSig.clamped().let { rgbToHex(it.r, it.g, it.b) }
+          else -> normalizeHexColor(comp.config.screenUiDefaultHex)
+        }
+      "HUD $vText • $hex"
+    }
     ComponentType.SCREEN_8X8 -> {
       val modeTag = if (comp.config.screen8x8UseVector2Input) "Vec2" else "XY"
       "${comp.config.screen8x8Resolution}x • $modeTag • ${comp.runtime.litPixels.size} PX"

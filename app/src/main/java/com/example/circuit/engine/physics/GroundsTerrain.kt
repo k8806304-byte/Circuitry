@@ -54,4 +54,57 @@ object GroundsTerrain {
     val n = terrainNormalAt(worldX)
     return Vec2f(n.y, -n.x)
   }
+
+  /**
+   * Lightweight in-view chunk cache for Grounds rendering:
+   * stores sampled terrain heights per integer chunk (e.g. 16 world units wide)
+   * and evicts chunks outside the visible camera range.
+   */
+  const val CHUNK_WORLD_WIDTH = 16f
+  const val CHUNK_SAMPLES = 32 // 0.5 world unit resolution
+
+  data class TerrainChunk(
+    val chunkIndex: Int,
+    val startX: Float,
+    val stepX: Float,
+    val heights: FloatArray,
+  ) {
+    val endX: Float get() = startX + CHUNK_WORLD_WIDTH
+  }
+
+  private val chunkCache = LinkedHashMap<Int, TerrainChunk>(32, 0.75f, true)
+  private const val MAX_CACHED_CHUNKS = 48
+
+  fun getChunksInView(minWorldX: Float, maxWorldX: Float): List<TerrainChunk> {
+    val firstIdx = kotlin.math.floor(minWorldX / CHUNK_WORLD_WIDTH).toInt()
+    val lastIdx = kotlin.math.ceil(maxWorldX / CHUNK_WORLD_WIDTH).toInt()
+    val visible = ArrayList<TerrainChunk>((lastIdx - firstIdx + 1).coerceAtLeast(1))
+    val stepX = CHUNK_WORLD_WIDTH / CHUNK_SAMPLES
+    synchronized(chunkCache) {
+      for (idx in firstIdx..lastIdx) {
+        val cached = chunkCache[idx]
+        if (cached != null) {
+          visible.add(cached)
+        } else {
+          val startX = idx * CHUNK_WORLD_WIDTH
+          val heights = FloatArray(CHUNK_SAMPLES + 1) { i ->
+            terrainHeightAt(startX + i * stepX)
+          }
+          val chunk = TerrainChunk(idx, startX, stepX, heights)
+          chunkCache[idx] = chunk
+          visible.add(chunk)
+        }
+      }
+      while (chunkCache.size > MAX_CACHED_CHUNKS) {
+        val iter = chunkCache.entries.iterator()
+        if (iter.hasNext()) {
+          iter.next()
+          iter.remove()
+        } else {
+          break
+        }
+      }
+    }
+    return visible
+  }
 }

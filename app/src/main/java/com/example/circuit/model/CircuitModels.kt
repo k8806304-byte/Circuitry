@@ -987,10 +987,30 @@ enum class ComponentType(
     shortLabel = "UI",
     category = ComponentCategory.UI,
     gridSpan = 2,
-    description = "Places an interactive HUD button on Grounds (with Toggleable, Size, and Placement config) that outputs a Bool signal.",
+    description = "Places an interactive HUD button on Grounds (with Holdable, Size, and Placement config) that outputs a Bool signal.",
     ports =
       listOf(
         PortSpec("out", "Rel", NodeDirection.OUTPUT, SignalType.BOOL, 1f, 0.50f),
+      ),
+  ),
+  SCREEN_UI(
+    displayName = "Screen UI",
+    shortLabel = "SUI",
+    category = ComponentCategory.UI,
+    gridSpan = 2,
+    description = "Places a live Grounds HUD readout displaying any Universal value with optional HEX/RGB color tint.",
+    ports =
+      listOf(
+        PortSpec("value", "Val", NodeDirection.INPUT, SignalType.UNIVERSAL, 0f, 0.30f),
+        PortSpec(
+          "color",
+          "Rgb/Hx",
+          NodeDirection.INPUT,
+          SignalType.HEX_COLOR,
+          0f,
+          0.70f,
+          extraAcceptedTypes = setOf(SignalType.RGB),
+        ),
       ),
   ),
 }
@@ -1042,12 +1062,14 @@ data class ComponentConfig(
   val hexEncoderB: Int = 0,
   val lampDefaultHex: String = "#FF9100",
   val uiPlacerToggleable: Boolean = false,
+  val uiPlacerHoldable: Boolean = true,
   val uiPlacerSize: Double = 64.0,
   val uiPlacerX: Float = 0.80f,
   val uiPlacerY: Float = 0.65f,
   val uiPlacerWidthDp: Float = 76f,
   val uiPlacerHeightDp: Float = 56f,
   val uiPlacerLabel: String = "ACT",
+  val screenUiDefaultHex: String = "#38BDF8",
 ) {
   fun memoryDefaultSignal(): SignalValue =
     when (memoryDefaultMode) {
@@ -1342,15 +1364,17 @@ fun resolveHexSignalColor(signal: SignalValue?): Color? =
 
 fun generateUniqueConnectionTag(
   existingTags: Set<String>,
+  @Suppress("UNUSED_PARAMETER")
   random: kotlin.random.Random = kotlin.random.Random,
 ): String {
-  repeat(60) {
-    val candidate = String.format(java.util.Locale.US, "%03d", random.nextInt(1, 1000))
-    if (candidate !in existingTags) return candidate
-  }
   for (n in 1..999) {
     val candidate = String.format(java.util.Locale.US, "%03d", n)
     if (candidate !in existingTags) return candidate
   }
-  return String.format(java.util.Locale.US, "%03d", random.nextInt(1, 1000))
+  var overflow = 1000
+  while (true) {
+    val candidate = overflow.toString()
+    if (candidate !in existingTags) return candidate
+    overflow++
+  }
 }

@@ -112,6 +112,21 @@ object ManualRepository {
           futureUseRecipe = "Drive Rgb/Hx directly from RGB Source, Constant RGB/Hex, or HEX Encoder to tint status readouts.",
         )
 
+      ComponentType.SCREEN_UI ->
+        ManualEntry(
+          type = type,
+          explanation = "Live HUD readout placed directly onto the Grounds screen overlay. Accepts any Universal value and tints its card with the Rgb/Hx input (or its configured default Hex color).",
+          formula = "HUD Text = Val | Card Accent = Rgb/Hx (or Default Hex)",
+          computations =
+            listOf(
+              ComputationRow("Val = 42.5, Hx = #38BDF8", "HUD displays cyan 42.5"),
+              ComputationRow("Val = TRUE, Rgb = (0,230,118)", "HUD displays green TRUE"),
+              ComputationRow("Val unwired", "HUD displays -- in default Hex"),
+            ),
+          futureUseTitle = "Live Vehicle Telemetry HUD",
+          futureUseRecipe = "Feed Angle Sensor or Weight Sensor through Source In/Out into Screen UI to read vehicle stats live while driving.",
+        )
+
       ComponentType.SCREEN_8X8 ->
         ManualEntry(
           type = type,

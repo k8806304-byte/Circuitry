@@ -3,6 +3,7 @@ package com.example.circuit.engine.physics
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.GroundsPhysicsState
 import com.example.circuit.model.RigidBodyState
+import com.example.circuit.model.ServoGroupState
 import com.example.circuit.model.VehicleConnection
 import com.example.circuit.model.VehicleConnectionDirection
 import com.example.circuit.model.VehiclePart
@@ -11,6 +12,7 @@ import com.example.circuit.model.roundMax3Decimals
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -60,12 +62,14 @@ object RigidBodySolver {
     var angularVelocity: Float,
     var wheelAngleRad: Float,
     var netForceX: Float = 0f,
+    var netForceY: Float = 0f,
     var frictionForce: Float = 0f,
     var netTorque: Float = 0f,
     var groundedContacts: Int = 0,
     var wheelCountGrounded: Int = 0,
     var activeSpeedCmd: Float = 0f,
     var activeTorqueCmd: Float = 0f,
+    var servoStates: MutableMap<String, ServoGroupState> = HashMap(),
   )
 
   fun resolveWheelSpeedSignal(
@@ -110,6 +114,54 @@ object RigidBodySolver {
         if (signal.value) wheel.wheelTorque else 0.0
       else -> null
     }
+  }
+
+  fun resolveServoAngleSignal(
+    servo: VehiclePart,
+    connections: List<VehicleConnection>,
+    componentsById: Map<String, CircuitComponent>,
+  ): Float {
+    val conn =
+      connections.lastOrNull {
+        it.direction == VehicleConnectionDirection.LOGICS_TO_VEHICLE &&
+          it.toVehiclePartId == servo.id &&
+          it.toInputId == "angle"
+      } ?: return 0f
+    val srcComp = componentsById[conn.fromComponentId] ?: return 0f
+    val signal = srcComp.runtime.outputs[conn.fromPortId] ?: return 0f
+    val deg =
+      when (signal) {
+        is com.example.circuit.model.SignalValue.NumberVal ->
+          if (signal.value.isNaN() || signal.value.isInfinite()) 0f else signal.value.toFloat()
+        is com.example.circuit.model.SignalValue.BoolVal -> if (signal.value) 45f else 0f
+        else -> 0f
+      }
+    return wrapAngleRad(Math.toRadians(deg.coerceIn(-180f, 180f).toDouble()).toFloat())
+  }
+
+  fun predictTrajectory(
+    startX: Float,
+    startY: Float,
+    vx: Float,
+    vy: Float,
+    steps: Int = 10,
+    stepSec: Float = 0.14f,
+  ): List<Pair<Float, Float>> {
+    val speed = hypot(vx, vy)
+    if (speed < 0.35f) return emptyList()
+    val pts = ArrayList<Pair<Float, Float>>(steps)
+    for (i in 1..steps) {
+      val t = i * stepSec
+      val px = startX + vx * t
+      val py = startY + vy * t + 0.5f * GroundsTerrain.GRAVITY * t * t
+      val gy = GroundsTerrain.terrainHeightAt(px)
+      if (py <= gy) {
+        pts.add(roundMax3Decimals(px.toDouble()).toFloat() to roundMax3Decimals(gy.toDouble()).toFloat())
+        break
+      }
+      pts.add(roundMax3Decimals(px.toDouble()).toFloat() to roundMax3Decimals(py.toDouble()).toFloat())
+    }
+    return pts
   }
 
   fun createInitialBodies(clusters: List<BodyCluster>): List<RigidBodyState> {
@@ -173,120 +225,187 @@ object RigidBodySolver {
       }
     }
 
-    val bodies =
-      clusters.mapIndexed { idx, cluster ->
-        val prev = existingById[cluster.bodyId]
-        val props = cluster.massProps
-        if (prev != null) {
-          MutableBody(
-            cluster = cluster,
-            comX = sanitize(prev.comX),
-            comY = sanitize(prev.comY, GroundsTerrain.terrainHeightAt(prev.comX) + props.comLocalY),
-            vx = sanitize(prev.vx),
-            vy = sanitize(prev.vy),
-            angleRad = sanitize(prev.angleRad),
-            angularVelocity = sanitize(prev.angularVelocity),
-            wheelAngleRad = sanitize(prev.wheelAngleRad),
-          )
-        } else {
-          val initComX =
-            if (idx == 0 && state.bodies.isEmpty() && abs(state.vehicleX) > 0.001f) state.vehicleX
-            else if (idx == 0) 0f
-            else (props.comGridX - primaryComGridX)
-          val groundY = GroundsTerrain.terrainHeightAt(initComX)
-          val heightAboveBase = (baselineBottomGridY - props.comGridY).coerceAtLeast(props.comLocalY)
-          val initComY =
-            if (idx == 0 && state.bodies.isEmpty() && abs(state.vehicleY) > 0.001f)
-              state.vehicleY + props.comLocalY
-            else groundY + heightAboveBase
-          MutableBody(
-            cluster = cluster,
-            comX = initComX,
-            comY = initComY,
-            vx = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.vx) else 0f,
-            vy = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.vy) else 0f,
-            angleRad = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.angleRad) else 0f,
-            angularVelocity = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.angularVelocity) else 0f,
-            wheelAngleRad = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.wheelAngleRad) else 0f,
-          )
+      val servoTargets = HashMap<String, Float>()
+      for (cluster in clusters) {
+        for (meta in cluster.servoGroups) {
+          val servoPart = cluster.parts.find { it.id == meta.servoPartId } ?: continue
+          servoTargets[meta.servoPartId] = resolveServoAngleSignal(servoPart, connections, componentsById)
         }
       }
 
-    // Substepped rigid-body integration and contact resolution
-    val contacts = ArrayList<ContactPoint>(32)
-    repeat(SUBSTEPS) {
-      for (body in bodies) {
-        stepBodySubstep(body, wheelCommands, subDt, contacts)
-      }
-    }
-
-    val nextBodyStates =
-      bodies.map { body ->
-        val props = body.cluster.massProps
-        val slopeAtBody = GroundsTerrain.terrainSlopeAngleAt(body.comX)
-        val relAngle = abs(wrapAngleRad(body.angleRad - slopeAtBody))
-        val isBalanced =
-          if (body.groundedContacts >= 2) {
-            relAngle < 0.58f && abs(body.angularVelocity) < 0.95f
-          } else {
-            body.groundedContacts == 0 && relAngle < 0.65f
+      val bodies =
+        clusters.mapIndexed { idx, cluster ->
+          val prev = existingById[cluster.bodyId]
+          val props = cluster.massProps
+          val initialServos = HashMap<String, ServoGroupState>()
+          for (meta in cluster.servoGroups) {
+            val prevServo = prev?.servoStates?.get(meta.servoPartId)
+            val target = servoTargets[meta.servoPartId] ?: 0f
+            initialServos[meta.servoPartId] =
+              ServoGroupState(
+                servoPartId = meta.servoPartId,
+                controlledPartIds = meta.controlledPartIds,
+                currentAngleRad = sanitize(prevServo?.currentAngleRad ?: state.servoAnglesRad[meta.servoPartId] ?: 0f),
+                targetAngleRad = target,
+                invalidSplitPartIds = meta.invalidSplitPartIds,
+              )
           }
-        val isTipping =
-          body.groundedContacts > 0 && (!isBalanced || relAngle > 0.35f || abs(body.angularVelocity) > 0.55f)
-        RigidBodyState(
-          bodyId = body.cluster.bodyId,
-          partIds = body.cluster.parts.map { it.id },
-          comX = roundMax3Decimals(body.comX.toDouble()).toFloat(),
-          comY = roundMax3Decimals(body.comY.toDouble()).toFloat(),
-          vx = roundMax3Decimals(body.vx.toDouble()).toFloat(),
-          vy = roundMax3Decimals(body.vy.toDouble()).toFloat(),
-          angleRad = wrapAngleRad(body.angleRad),
-          angularVelocity = roundMax3Decimals(body.angularVelocity.toDouble()).toFloat(),
-          wheelAngleRad = body.wheelAngleRad,
-          totalMass = roundMax3Decimals(props.totalMass.toDouble()).toFloat(),
-          totalWeight = roundMax3Decimals(props.totalWeight.toDouble()).toFloat(),
-          inertia = roundMax3Decimals(props.inertia.toDouble()).toFloat(),
-          comGridX = props.comGridX,
-          comGridY = props.comGridY,
-          netForceX = roundMax3Decimals(body.netForceX.toDouble()).toFloat(),
-          frictionForce = roundMax3Decimals(body.frictionForce.toDouble()).toFloat(),
-          netTorque = roundMax3Decimals(body.netTorque.toDouble()).toFloat(),
-          groundedContacts = body.groundedContacts,
-          wheelCountGrounded = body.wheelCountGrounded,
-          isBalanced = isBalanced,
-          isTipping = isTipping,
-          activeSpeedCmd = roundMax3Decimals(body.activeSpeedCmd.toDouble()).toFloat(),
-          activeTorqueCmd = roundMax3Decimals(body.activeTorqueCmd.toDouble()).toFloat(),
-        )
+          if (prev != null) {
+            MutableBody(
+              cluster = cluster,
+              comX = sanitize(prev.comX),
+              comY = sanitize(prev.comY, GroundsTerrain.terrainHeightAt(prev.comX) + props.comLocalY),
+              vx = sanitize(prev.vx),
+              vy = sanitize(prev.vy),
+              angleRad = sanitize(prev.angleRad),
+              angularVelocity = sanitize(prev.angularVelocity),
+              wheelAngleRad = sanitize(prev.wheelAngleRad),
+              servoStates = initialServos,
+            )
+          } else {
+            val initComX =
+              if (idx == 0 && state.bodies.isEmpty() && abs(state.vehicleX) > 0.001f) state.vehicleX
+              else if (idx == 0) 0f
+              else (props.comGridX - primaryComGridX)
+            val groundY = GroundsTerrain.terrainHeightAt(initComX)
+            val heightAboveBase = (baselineBottomGridY - props.comGridY).coerceAtLeast(props.comLocalY)
+            val initComY =
+              if (idx == 0 && state.bodies.isEmpty() && abs(state.vehicleY) > 0.001f)
+                state.vehicleY + props.comLocalY
+              else groundY + heightAboveBase
+            MutableBody(
+              cluster = cluster,
+              comX = initComX,
+              comY = initComY,
+              vx = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.vx) else 0f,
+              vy = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.vy) else 0f,
+              angleRad = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.angleRad) else 0f,
+              angularVelocity = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.angularVelocity) else 0f,
+              wheelAngleRad = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.wheelAngleRad) else 0f,
+              servoStates = initialServos,
+            )
+          }
+        }
+
+      // Smoothly step Servo sub-group rotations toward target angles
+      val maxServoStep = 4.2f * totalDt
+      for (body in bodies) {
+        for (meta in body.cluster.servoGroups) {
+          val cur = body.servoStates[meta.servoPartId] ?: continue
+          val diff = wrapAngleRad(cur.targetAngleRad - cur.currentAngleRad)
+          val step = diff.coerceIn(-maxServoStep, maxServoStep)
+          body.servoStates[meta.servoPartId] = cur.copy(currentAngleRad = wrapAngleRad(cur.currentAngleRad + step))
+        }
       }
 
-    val primary = nextBodyStates.first()
-    val primaryProps = primaryCluster.massProps
-    val vehicleBottomY = primary.comY - primaryProps.comLocalY
-    return GroundsPhysicsState(
-      vehicleX = primary.comX,
-      vehicleY = roundMax3Decimals(vehicleBottomY.toDouble()).toFloat(),
-      vx = primary.vx,
-      vy = primary.vy,
-      angleRad = primary.angleRad,
-      angularVelocity = primary.angularVelocity,
-      wheelAngleRad = primary.wheelAngleRad,
-      activeSpeedCmd = primary.activeSpeedCmd,
-      activeTorqueCmd = primary.activeTorqueCmd,
-      totalMass = primary.totalMass,
-      totalWeight = primary.totalWeight,
-      comLocalX = roundMax3Decimals(primaryProps.comLocalX.toDouble()).toFloat(),
-      comLocalY = roundMax3Decimals(primaryProps.comLocalY.toDouble()).toFloat(),
-      inertia = primary.inertia,
-      netForceX = primary.netForceX,
-      frictionForce = primary.frictionForce,
-      netTorque = primary.netTorque,
-      isBalanced = primary.isBalanced,
-      isTipping = primary.isTipping,
-      wheelCountGrounded = primary.wheelCountGrounded,
-      bodies = nextBodyStates,
-    )
-  }
+      // Substepped rigid-body integration and contact resolution
+      val contacts = ArrayList<ContactPoint>(32)
+      repeat(SUBSTEPS) {
+        for (body in bodies) {
+          stepBodySubstep(body, wheelCommands, subDt, contacts)
+        }
+      }
+
+      val allServoAngles = LinkedHashMap<String, Float>()
+      val nextBodyStates =
+        bodies.map { body ->
+          val props = body.cluster.massProps
+          val slopeAtBody = GroundsTerrain.terrainSlopeAngleAt(body.comX)
+          val relAngle = abs(wrapAngleRad(body.angleRad - slopeAtBody))
+          val isBalanced =
+            if (body.groundedContacts >= 2) {
+              relAngle < 0.58f && abs(body.angularVelocity) < 0.95f
+            } else {
+              body.groundedContacts == 0 && relAngle < 0.65f
+            }
+          val isTipping =
+            body.groundedContacts > 0 && (!isBalanced || relAngle > 0.35f || abs(body.angularVelocity) > 0.55f)
+          val speed = hypot(body.vx, body.vy)
+          val momX = props.totalMass * body.vx
+          val momY = props.totalMass * body.vy
+          val momMag = hypot(momX, momY)
+          val trajectory = predictTrajectory(body.comX, body.comY, body.vx, body.vy)
+
+          val partAngles = LinkedHashMap<String, Float>(body.cluster.parts.size)
+          for (p in body.cluster.parts) {
+            partAngles[p.id] = wrapAngleRad(body.angleRad)
+          }
+          for ((servoId, sState) in body.servoStates) {
+            allServoAngles[servoId] = sState.currentAngleRad
+            for (cid in sState.controlledPartIds) {
+              partAngles[cid] = wrapAngleRad(body.angleRad + sState.currentAngleRad)
+            }
+          }
+
+          RigidBodyState(
+            bodyId = body.cluster.bodyId,
+            partIds = body.cluster.parts.map { it.id },
+            comX = roundMax3Decimals(body.comX.toDouble()).toFloat(),
+            comY = roundMax3Decimals(body.comY.toDouble()).toFloat(),
+            vx = roundMax3Decimals(body.vx.toDouble()).toFloat(),
+            vy = roundMax3Decimals(body.vy.toDouble()).toFloat(),
+            angleRad = wrapAngleRad(body.angleRad),
+            angularVelocity = roundMax3Decimals(body.angularVelocity.toDouble()).toFloat(),
+            wheelAngleRad = body.wheelAngleRad,
+            totalMass = roundMax3Decimals(props.totalMass.toDouble()).toFloat(),
+            totalWeight = roundMax3Decimals(props.totalWeight.toDouble()).toFloat(),
+            inertia = roundMax3Decimals(props.inertia.toDouble()).toFloat(),
+            comGridX = props.comGridX,
+            comGridY = props.comGridY,
+            netForceX = roundMax3Decimals(body.netForceX.toDouble()).toFloat(),
+            netForceY = roundMax3Decimals(body.netForceY.toDouble()).toFloat(),
+            frictionForce = roundMax3Decimals(body.frictionForce.toDouble()).toFloat(),
+            netTorque = roundMax3Decimals(body.netTorque.toDouble()).toFloat(),
+            momentumX = roundMax3Decimals(momX.toDouble()).toFloat(),
+            momentumY = roundMax3Decimals(momY.toDouble()).toFloat(),
+            momentumMag = roundMax3Decimals(momMag.toDouble()).toFloat(),
+            speed = roundMax3Decimals(speed.toDouble()).toFloat(),
+            trajectoryPoints = trajectory,
+            groundedContacts = body.groundedContacts,
+            wheelCountGrounded = body.wheelCountGrounded,
+            isBalanced = isBalanced,
+            isTipping = isTipping,
+            activeSpeedCmd = roundMax3Decimals(body.activeSpeedCmd.toDouble()).toFloat(),
+            activeTorqueCmd = roundMax3Decimals(body.activeTorqueCmd.toDouble()).toFloat(),
+            servoStates = body.servoStates.toMap(),
+            partBodyAnglesRad = partAngles,
+          )
+        }
+
+      val primary = nextBodyStates.first()
+      val primaryProps = primaryCluster.massProps
+      val vehicleBottomY = primary.comY - primaryProps.comLocalY
+      return GroundsPhysicsState(
+        vehicleX = primary.comX,
+        vehicleY = roundMax3Decimals(vehicleBottomY.toDouble()).toFloat(),
+        vx = primary.vx,
+        vy = primary.vy,
+        angleRad = primary.angleRad,
+        angularVelocity = primary.angularVelocity,
+        wheelAngleRad = primary.wheelAngleRad,
+        activeSpeedCmd = primary.activeSpeedCmd,
+        activeTorqueCmd = primary.activeTorqueCmd,
+        totalMass = primary.totalMass,
+        totalWeight = primary.totalWeight,
+        comLocalX = roundMax3Decimals(primaryProps.comLocalX.toDouble()).toFloat(),
+        comLocalY = roundMax3Decimals(primaryProps.comLocalY.toDouble()).toFloat(),
+        inertia = primary.inertia,
+        netForceX = primary.netForceX,
+        netForceY = primary.netForceY,
+        frictionForce = primary.frictionForce,
+        netTorque = primary.netTorque,
+        momentumX = primary.momentumX,
+        momentumY = primary.momentumY,
+        momentumMag = primary.momentumMag,
+        speed = primary.speed,
+        trajectoryPoints = primary.trajectoryPoints,
+        isBalanced = primary.isBalanced,
+        isTipping = primary.isTipping,
+        wheelCountGrounded = primary.wheelCountGrounded,
+        servoAnglesRad = allServoAngles,
+        bodies = nextBodyStates,
+      )
+    }
 
   private fun stepBodySubstep(
     body: MutableBody,
@@ -387,6 +506,7 @@ object RigidBodySolver {
     body.wheelCountGrounded = groundedWheels
 
     var tickForceX = 0f
+    var tickForceY = props.totalMass * GroundsTerrain.GRAVITY
     var tickFriction = 0f
     var tickTorque = 0f
     var speedSum = 0f
@@ -452,9 +572,10 @@ object RigidBodySolver {
           body.angularVelocity += dOmega
 
           if (iter == VELOCITY_ITERATIONS - 1) {
-            tickForceX += impTx / dt
+            tickForceX += (impNx + impTx) / dt
+            tickForceY += (impNy + impTy) / dt
             tickFriction += if (wheelCmd == null) impTx / dt else 0f
-            tickTorque += (c.rx * impTy - c.ry * impTx) / dt
+            tickTorque += (c.rx * (impNy + impTy) - c.ry * (impNx + impTx)) / dt
           }
         }
       }
@@ -512,6 +633,7 @@ object RigidBodySolver {
     }
 
     body.netForceX = tickForceX
+    body.netForceY = tickForceY
     body.frictionForce = tickFriction
     body.netTorque = tickTorque
     body.activeSpeedCmd = if (drivenCount > 0) speedSum / drivenCount else 0f

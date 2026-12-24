@@ -54,12 +54,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.PathEffect
 import com.example.circuit.engine.GroundsPhysicsEngine
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentType
 import com.example.circuit.model.GroundsPhysicsState
+import com.example.circuit.model.SignalValue
 import com.example.circuit.model.VehiclePart
 import com.example.circuit.model.formatNumberClean
+import com.example.circuit.model.formatShort
+import com.example.circuit.model.hexToComposeColor
+import com.example.circuit.model.resolveHexSignalColor
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.AmoledBlack
@@ -106,13 +111,16 @@ fun GroundsScreen(
   val density = LocalDensity.current
   val pxPerUnit = with(density) { 26.dp.toPx() }
   val uiPlacers = remember(components) { components.filter { it.type == ComponentType.UI_PLACER } }
+  val screenUis = remember(components) { components.filter { it.type == ComponentType.SCREEN_UI } }
   val partsById = remember(vehicleParts) { vehicleParts.associateBy { it.id } }
 
-  // Reusable draw objects to eliminate per-frame GC churn (fixes Ingrounds lag)
+  // Reusable draw objects to eliminate per-frame GC churn
   val dirtPath = remember { Path() }
   val grassBandPath = remember { Path() }
   val grassTopPath = remember { Path() }
   val scratchPartPath = remember { Path() }
+  val trajectoryPath = remember { Path() }
+  val trajectoryDash = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 7f), 0f) }
 
   BoxWithConstraints(
     modifier = modifier.fillMaxSize().background(GroundsSkyTop).testTag("grounds_screen"),
@@ -145,80 +153,86 @@ fun GroundsScreen(
       val visibleHalfUnits = (size.width * 0.5f) / pxPerUnit + 4f
       val minVisibleX = camX - visibleHalfUnits
       val maxVisibleX = camX + visibleHalfUnits
-      val stepX = 1.0f
 
-      // Volumetric Terrain Strip (Grass cap + deep procedural dirt) using reused Paths
-      val startX = floor(minVisibleX / stepX) * stepX
-      val endX = maxVisibleX + stepX
-      val sampleCount = (((endX - startX) / stepX).toInt() + 1).coerceAtLeast(2)
-
-      dirtPath.reset()
-      grassBandPath.reset()
-      grassTopPath.reset()
-
-      // First pass: top edge for dirt fill, grass top stroke, and grass band top
-      var firstSX = 0f
-      var firstSY = 0f
-      var lastSX = 0f
-      for (i in 0 until sampleCount) {
-        val wx = startX + i * stepX
-        val h = GroundsPhysicsEngine.terrainHeightAt(wx)
-        val sx = worldToScreenX(wx)
-        val sy = worldToScreenY(h)
-        if (i == 0) {
-          firstSX = sx
-          firstSY = sy
-          dirtPath.moveTo(sx, size.height)
-          dirtPath.lineTo(sx, sy)
-          grassBandPath.moveTo(sx, sy)
-          grassTopPath.moveTo(sx, sy)
-        } else {
-          dirtPath.lineTo(sx, sy)
-          grassBandPath.lineTo(sx, sy)
-          grassTopPath.lineTo(sx, sy)
+      // Chunk-cached Volumetric Terrain Strip (only processes chunks strictly in view)
+      val visibleChunks = GroundsPhysicsEngine.getTerrainChunksInView(minVisibleX, maxVisibleX)
+      val samplePoints = ArrayList<Pair<Float, Float>>(visibleChunks.size * 34)
+      for (chunkIdx in visibleChunks.indices) {
+        val chunk = visibleChunks[chunkIdx]
+        val startI = if (chunkIdx == 0) 0 else 1
+        for (i in startI until chunk.heights.size) {
+          val wx = chunk.startX + i * chunk.stepX
+          if (wx < minVisibleX - 1f || wx > maxVisibleX + 1f) continue
+          samplePoints.add(wx to chunk.heights[i])
         }
-        lastSX = sx
       }
-      dirtPath.lineTo(lastSX, size.height)
-      dirtPath.close()
 
-      // Second pass reversed: grass band bottom edge
-      for (i in sampleCount - 1 downTo 0) {
-        val wx = startX + i * stepX
-        val h = GroundsPhysicsEngine.terrainHeightAt(wx) - GroundsPhysicsEngine.GRASS_THICKNESS
-        grassBandPath.lineTo(worldToScreenX(wx), worldToScreenY(h))
-      }
-      grassBandPath.close()
+      if (samplePoints.size >= 2) {
+        dirtPath.reset()
+        grassBandPath.reset()
+        grassTopPath.reset()
 
-      drawPath(path = dirtPath, brush = dirtBrush)
+        var lastSX = 0f
+        for (i in samplePoints.indices) {
+          val (wx, h) = samplePoints[i]
+          val sx = worldToScreenX(wx)
+          val sy = worldToScreenY(h)
+          if (i == 0) {
+            dirtPath.moveTo(sx, size.height)
+            dirtPath.lineTo(sx, sy)
+            grassBandPath.moveTo(sx, sy)
+            grassTopPath.moveTo(sx, sy)
+          } else {
+            dirtPath.lineTo(sx, sy)
+            grassBandPath.lineTo(sx, sy)
+            grassTopPath.lineTo(sx, sy)
+          }
+          lastSX = sx
+        }
+        dirtPath.lineTo(lastSX, size.height)
+        dirtPath.close()
 
-      // Lighter procedural dirt pebbles (step 2, 2 layers -> ~4x fewer draw calls)
-      val startCell = (floor(minVisibleX).toInt() and 1.inv())
-      val endCell = ceil(maxVisibleX).toInt()
-      val pebbleColor = GroundsDirtPebble.copy(alpha = 0.62f)
-      var cellX = startCell
-      while (cellX <= endCell) {
-        val surfaceH = GroundsPhysicsEngine.terrainHeightAt(cellX + 0.5f)
-        for (layer in 1..2) {
-          val hash = ((cellX * 73856093) xor (layer * 19349663))
-          val rx = ((hash and 0xFF) / 255f) - 0.5f
-          val ry = (((hash ushr 8) and 0xFF) / 255f) * 0.8f + layer * 1.9f
-          val radius = 4f + (((hash ushr 16) and 0x7) * 1.2f)
-          val py = worldToScreenY(surfaceH - GroundsPhysicsEngine.GRASS_THICKNESS - ry)
-          if (py < size.height && py > baselineY - pxPerUnit * 6f) {
-            drawCircle(
-              color = pebbleColor,
-              radius = radius,
-              center = Offset(worldToScreenX(cellX + 0.5f + rx), py),
-            )
+        for (i in samplePoints.indices.reversed()) {
+          val (wx, h) = samplePoints[i]
+          grassBandPath.lineTo(worldToScreenX(wx), worldToScreenY(h - GroundsPhysicsEngine.GRASS_THICKNESS))
+        }
+        grassBandPath.close()
+
+        drawPath(path = dirtPath, brush = dirtBrush)
+
+        // Cached in-view pebbles sampled directly from chunk array
+        val pebbleColor = GroundsDirtPebble.copy(alpha = 0.62f)
+        for (chunk in visibleChunks) {
+          val cStart = floor(chunk.startX).toInt()
+          val cEnd = ceil(chunk.endX).toInt()
+          var cellX = cStart and 1.inv()
+          while (cellX < cEnd) {
+            val wx = cellX + 0.5f
+            if (wx in minVisibleX..maxVisibleX) {
+              val hIdx = (((wx - chunk.startX) / chunk.stepX).toInt()).coerceIn(0, chunk.heights.lastIndex)
+              val surfaceH = chunk.heights[hIdx]
+              for (layer in 1..2) {
+                val hash = ((cellX * 73856093) xor (layer * 19349663))
+                val rx = ((hash and 0xFF) / 255f) - 0.5f
+                val ry = (((hash ushr 8) and 0xFF) / 255f) * 0.8f + layer * 1.9f
+                val radius = 4f + (((hash ushr 16) and 0x7) * 1.2f)
+                val py = worldToScreenY(surfaceH - GroundsPhysicsEngine.GRASS_THICKNESS - ry)
+                if (py < size.height && py > baselineY - pxPerUnit * 6f) {
+                  drawCircle(
+                    color = pebbleColor,
+                    radius = radius,
+                    center = Offset(worldToScreenX(wx + rx), py),
+                  )
+                }
+              }
+            }
+            cellX += 2
           }
         }
-        cellX += 2
-      }
 
-      // Grass band fill + single batched highlight stroke
-      drawPath(path = grassBandPath, color = GroundsGrassDeep)
-      drawPath(path = grassTopPath, color = GroundsGrassBright, style = Stroke(width = 4.2f))
+        drawPath(path = grassBandPath, color = GroundsGrassDeep)
+        drawPath(path = grassTopPath, color = GroundsGrassBright, style = Stroke(width = 4.2f))
+      }
 
       // 50-Width Spawn Baseplate [-25f, +25f]
       val bpLeftX = -GroundsPhysicsEngine.BASEPLATE_HALF_WIDTH
@@ -254,15 +268,46 @@ fun GroundsScreen(
         }
       }
 
-      // Live Free-Will Rigid Bodies (each rotates around its true Center of Mass matching VehicleHitboxes 1:1)
+      // Trajectory preview arc when moving
+      if (groundsState.trajectoryPoints.isNotEmpty() && groundsState.speed > 0.6f) {
+        trajectoryPath.reset()
+        val startPt = worldToScreen(groundsState.vehicleX, groundsState.vehicleY + groundsState.comLocalY)
+        trajectoryPath.moveTo(startPt.x, startPt.y)
+        for ((tx, ty) in groundsState.trajectoryPoints) {
+          val sp = worldToScreen(tx, ty)
+          trajectoryPath.lineTo(sp.x, sp.y)
+        }
+        drawPath(
+          path = trajectoryPath,
+          color = AccentCyan.copy(alpha = 0.55f),
+          style = Stroke(width = 2.4f, pathEffect = trajectoryDash),
+        )
+        val last = groundsState.trajectoryPoints.last()
+        drawCircle(
+          color = AccentCyan.copy(alpha = 0.75f),
+          radius = 5f,
+          center = worldToScreen(last.first, last.second),
+        )
+      }
+
+      // Live Free-Will Rigid Bodies (culled strictly to camera X view range, with Servo child sub-group rotation)
       if (groundsState.bodies.isNotEmpty()) {
         for (body in groundsState.bodies) {
+          if (body.comX < minVisibleX - 14f || body.comX > maxVisibleX + 14f) continue
           val comScreen = worldToScreen(body.comX, body.comY)
           val angleDeg = (-body.angleRad * 180.0 / PI).toFloat()
+          val controlledToServo = HashMap<String, com.example.circuit.model.ServoGroupState>()
+          for (sState in body.servoStates.values) {
+            for (cid in sState.controlledPartIds) {
+              controlledToServo[cid] = sState
+            }
+          }
           withTransform({
             rotate(degrees = angleDeg, pivot = comScreen)
           }) {
+            // Draw base body parts first
             for (partId in body.partIds) {
+              if (partId in controlledToServo) continue
               val part = partsById[partId] ?: continue
               val tl =
                 Offset(
@@ -277,6 +322,36 @@ fun GroundsScreen(
                 wheelAngleRad = body.wheelAngleRad,
                 scratchPath = scratchPartPath,
               )
+            }
+            // Draw Servo-controlled welded child groups rotated around each Servo pivot
+            for (sState in body.servoStates.values) {
+              val servoPart = partsById[sState.servoPartId] ?: continue
+              val pivotScreen =
+                Offset(
+                  x = comScreen.x + (servoPart.centerX - body.comGridX) * pxPerUnit,
+                  y = comScreen.y - (body.comGridY - servoPart.centerY) * pxPerUnit,
+                )
+              val servoDeg = Math.toDegrees(sState.currentAngleRad.toDouble()).toFloat()
+              withTransform({
+                rotate(degrees = servoDeg, pivot = pivotScreen)
+              }) {
+                for (cid in sState.controlledPartIds) {
+                  val part = partsById[cid] ?: continue
+                  val tl =
+                    Offset(
+                      x = comScreen.x + (part.gridX - body.comGridX) * pxPerUnit,
+                      y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit,
+                    )
+                  drawVehiclePartVisual(
+                    part = part,
+                    topLeft = tl,
+                    partSize = Size(part.width * pxPerUnit, part.height * pxPerUnit),
+                    isSelected = false,
+                    wheelAngleRad = body.wheelAngleRad,
+                    scratchPath = scratchPartPath,
+                  )
+                }
+              }
             }
           }
         }
@@ -323,7 +398,6 @@ fun GroundsScreen(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        val onBaseplate = GroundsPhysicsEngine.isOnBaseplate(groundsState.vehicleX)
         val tiltDeg = (-groundsState.angleRad * 180.0 / PI)
         val balanceLabel =
           when {
@@ -343,22 +417,23 @@ fun GroundsScreen(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Text(
-              text = if (onBaseplate) "BASEPLATE (±25m)" else "INFINITE GROUNDS",
-              style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-              color = if (onBaseplate) ModeAccentGrounds else AccentCyan,
-              fontWeight = FontWeight.Bold,
-            )
-            Text(
               text = balanceLabel,
               style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
               fontFamily = JetBrainsMonoFontFamily,
               color = balanceColor,
               fontWeight = FontWeight.Bold,
             )
+            Text(
+              text = "${formatNumberClean(groundsState.totalMass.toDouble())}kg • ${formatNumberClean(tiltDeg)}°",
+              style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+              fontFamily = JetBrainsMonoFontFamily,
+              color = TextSecondary,
+            )
           }
           val bodyCountSuffix = if (groundsState.bodies.size > 1) " • ${groundsState.bodies.size} bodies" else ""
+          val forceMag = kotlin.math.hypot(groundsState.netForceX, groundsState.netForceY)
           Text(
-            text = "X:${formatNumberClean(groundsState.vehicleX.toDouble())}m • V:${formatNumberClean(groundsState.vx.toDouble())} • ${formatNumberClean(groundsState.totalMass.toDouble())}kg • ${formatNumberClean(tiltDeg)}°$bodyCountSuffix",
+            text = "SPD:${formatNumberClean(groundsState.speed.toDouble())} • P:${formatNumberClean(groundsState.momentumMag.toDouble())} • F:${formatNumberClean(forceMag.toDouble())}N$bodyCountSuffix",
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
             fontFamily = JetBrainsMonoFontFamily,
             color = TextPrimary,
@@ -445,11 +520,58 @@ fun GroundsScreen(
               overflow = TextOverflow.Ellipsis,
             )
             Text(
-              text = if (placer.config.uiPlacerToggleable) (if (active) "ON" else "TGL") else "HOLD",
+              text = if (placer.config.uiPlacerHoldable) "HOLD" else (if (active) "ON" else "TGL"),
               style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
               color = if (active) ActionConfirmGreen else TextMuted,
             )
           }
+        }
+      }
+
+      // Live Screen UI HUD readouts placed on Grounds screen
+      screenUis.forEach { sui ->
+        val wDp = sui.config.uiPlacerWidthDp.coerceIn(56f, 240f)
+        val hDp = sui.config.uiPlacerHeightDp.coerceIn(48f, 200f)
+        val wPx = with(density) { wDp.dp.toPx() }
+        val hPx = with(density) { hDp.dp.toPx() }
+        val leftPx = (sui.config.uiPlacerX * screenW - wPx * 0.5f).coerceIn(0f, (screenW - wPx).coerceAtLeast(0f))
+        val topPx = (sui.config.uiPlacerY * screenH - hPx * 0.5f).coerceIn(0f, (screenH - hPx).coerceAtLeast(0f))
+        val tintColor =
+          resolveHexSignalColor(sui.runtime.inputs["color"])
+            ?: hexToComposeColor(sui.config.screenUiDefaultHex, AccentCyan)
+        val valueSig = sui.runtime.inputs["value"] ?: SignalValue.Unconnected
+        val displayVal = if (valueSig != SignalValue.Unconnected) valueSig.formatShort() else "--"
+
+        Column(
+          modifier =
+            Modifier
+              .offset { IntOffset(leftPx.roundToInt(), topPx.roundToInt()) }
+              .size(width = wDp.dp, height = hDp.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(SurfacePanel.copy(alpha = 0.88f))
+              .border(1.5.dp, tintColor.copy(alpha = 0.9f), RoundedCornerShape(14.dp))
+              .padding(horizontal = 8.dp, vertical = 6.dp)
+              .testTag("hud_screen_ui_${sui.id}"),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center,
+        ) {
+          Text(
+            text = sui.config.uiPlacerLabel.ifBlank { "UI" },
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+            color = TextSecondary,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            text = displayVal,
+            style = MaterialTheme.typography.labelLarge,
+            fontFamily = JetBrainsMonoFontFamily,
+            color = tintColor,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
         }
       }
     } else {

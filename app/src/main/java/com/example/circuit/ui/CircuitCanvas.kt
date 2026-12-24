@@ -1856,7 +1856,7 @@ private fun DrawScope.drawCircuitComponent(
       )
       drawCenteredText(
         textMeasurer = textMeasurer,
-        text = if (comp.config.uiPlacerToggleable) "TOGGLE" else "HUD",
+        text = if (comp.config.uiPlacerHoldable) "HOLD" else "TOGGLE",
         center = Offset(center.x, center.y + rectSize.height * 0.24f),
         maxWidth = rectSize.width * 0.9f,
         style =
@@ -1865,6 +1865,70 @@ private fun DrawScope.drawCircuitComponent(
             fontWeight = FontWeight.Bold,
             fontSize = (compSize * 0.105f).coerceIn(7f, 12f).sp / density,
             color = if (active) NodeBoolOrange else TextSecondary,
+          ),
+      )
+    }
+
+    ComponentType.SCREEN_UI -> {
+      val tintColor =
+        resolveHexSignalColor(comp.runtime.inputs["color"])
+          ?: hexToComposeColor(comp.config.screenUiDefaultHex, AccentCyan)
+      val valSig = comp.runtime.inputs["value"]
+      val displayText =
+        if (valSig != null && valSig != SignalValue.Unconnected) valSig.formatShort() else "--"
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color = if (isSelected) AccentCyan else tintColor,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected) 2.2f else 1.5f),
+      )
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      val hudBoxSize = Size(rectSize.width * 0.72f, rectSize.height * 0.42f)
+      val hudTopLeft = Offset(center.x - hudBoxSize.width / 2f, center.y - rectSize.height * 0.26f)
+      drawRoundRect(
+        color = tintColor.copy(alpha = 0.14f),
+        topLeft = hudTopLeft,
+        size = hudBoxSize,
+        cornerRadius = CornerRadius(compSize * 0.05f),
+      )
+      drawRoundRect(
+        color = tintColor.copy(alpha = 0.85f),
+        topLeft = hudTopLeft,
+        size = hudBoxSize,
+        cornerRadius = CornerRadius(compSize * 0.05f),
+        style = Stroke(width = 1.2f),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = displayText.take(8),
+        center = Offset(center.x, hudTopLeft.y + hudBoxSize.height / 2f),
+        maxWidth = hudBoxSize.width * 0.92f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.11f).coerceIn(7f, 13f).sp / density,
+            color = tintColor,
+          ),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = "SCREEN UI",
+        center = Offset(center.x, center.y + rectSize.height * 0.28f),
+        maxWidth = rectSize.width * 0.92f,
+        style =
+          TextStyle(
+            fontFamily = SpaceGroteskFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.092f).coerceIn(6.5f, 11f).sp / density,
+            color = TextSecondary,
           ),
       )
     }

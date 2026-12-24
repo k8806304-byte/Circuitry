@@ -327,6 +327,7 @@ fun describeComponentBackend(
   val functionSummary =
     when (comp.type) {
       ComponentType.SCREEN -> "Render live Uni signal or custom text tinted by Rgb/Hx"
+      ComponentType.SCREEN_UI -> "Grounds HUD card displaying Uni value tinted by Rgb/Hx"
       ComponentType.SCREEN_8X8 ->
         if (comp.config.screen8x8UseVector2Input) {
           "Plot pixel(floor(Vec.x), floor(Vec.y)) on ${comp.config.screen8x8Resolution}x grid with Rgb/Hx tint"

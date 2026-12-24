@@ -11,9 +11,24 @@ object UpdateLogsRepository {
   val versions: List<UpdateLogVersion> =
     listOf(
       UpdateLogVersion(
+        version = "2.4",
+        title = "Sensors, Servo, Two-Type Welding, Revamped Connections & Screen UI",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Overhauled additional physics with live Momentum, Speed, net Force (X/Y), and dashed Trajectory arc prediction in Grounds.",
+            "Revamped Connections: removed the top-left Connections button; tapping any functional part opens Content | #Tag with In/out | Src rows filtering only compatible Src components.",
+            "Switched tagging for all functional Contents and Source Input/Output components to sequential counting from 001 to 999.",
+            "Unlocked Sensors and Control categories in Build with Angle Sensor (Block & Vehicle Angle), Weight Sensor (live N weight), and Servo (rotation-aware top-side actuation).",
+            "Implemented Two-Type Welding: automatic run weld (ignores Weld tool groups) and explicit Weld tool groups with drag-and-connect dots plus tap-to-pair; added Servo top-side drawback split rule.",
+            "Added chunk-cached in-view terrain rendering, removed the 4 rotation arrows from Build Config, and removed the Baseplate / Infinite Grounds label from Grounds.",
+            "Replaced all Switches globally with Checkboxes, renamed UI Placer mode to Holdable checkbox, and added UI -> Screen UI live HUD readout.",
+          ),
+      ),
+      UpdateLogVersion(
         version = "2.3",
         title = "Free-Will Physics, Weld Tool, 4-Way Rotate & Smooth Grounds",
-        isPresent = true,
+        isPresent = false,
         highlights =
           listOf(
             "Overhauled Ingrounds physics with exact per-part hitboxes (blocks, wedges, tires, and caps), true impulse bounces, reaction pitch torque, multi-body drops, and free 360° tumbling with zero scripted angle clamps.",

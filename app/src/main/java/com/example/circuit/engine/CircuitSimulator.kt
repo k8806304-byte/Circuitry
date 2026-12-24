@@ -792,6 +792,9 @@ object CircuitSimulator {
 
       ComponentType.UI_PLACER ->
         mapOf("out" to SignalValue.BoolVal(comp.runtime.uiButtonActive)) to false
+
+      ComponentType.SCREEN_UI ->
+        emptyMap<String, SignalValue>() to false
     }
   }
 
