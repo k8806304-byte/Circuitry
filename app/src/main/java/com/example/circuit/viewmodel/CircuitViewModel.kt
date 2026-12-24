@@ -561,6 +561,25 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
+  fun updateSelectedRadarVision(degrees: Float) {
+    val clamped = degrees.coerceIn(5f, 360f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id &&
+              (part.type == VehiclePartType.RADAR || part.type == VehiclePartType.HEAT_SEEKER_RADAR)
+            ) {
+              part.copy(radarVisionDegrees = clamped)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
   fun setBuildToolMode(mode: BuildToolMode) {
     _uiState.update {
       it.copy(

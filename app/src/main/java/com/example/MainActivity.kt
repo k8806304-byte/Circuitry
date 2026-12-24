@@ -242,6 +242,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           onDeleteSelected = viewModel::deleteSelectedVehiclePart,
           onUpdateWheelWedged = viewModel::updateSelectedWheelWedged,
           onUpdateWheelFlipWedge = viewModel::updateSelectedWheelFlipWedge,
+          onUpdateRadarVision = viewModel::updateSelectedRadarVision,
           onPan = viewModel::panVehicleCanvas,
           onZoom = viewModel::zoomVehicleCanvas,
           modifier = Modifier.fillMaxSize(),
@@ -510,7 +511,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         },
         onExportLog = { logText ->
           pendingBugLogText = logText
-          createBugLogLauncher.launch("circuitry_v24_debugger_log.txt")
+          createBugLogLauncher.launch("circuitry_v25_debugger_log.txt")
         },
         onClose = viewModel::closeBugTester,
         onStepTick = viewModel::stepSimulationOnce,

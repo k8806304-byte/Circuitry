@@ -649,6 +649,8 @@ private fun telemetrySourceForPortId(portId: String): VehicleTelemetrySource? =
     "block_angle" -> VehicleTelemetrySource.BLOCK_ANGLE
     "vehicle_angle" -> VehicleTelemetrySource.VEHICLE_ANGLE
     "weight" -> VehicleTelemetrySource.SENSOR_WEIGHT
+    "radar_target" -> VehicleTelemetrySource.RADAR_TARGET
+    "heat_target" -> VehicleTelemetrySource.HEAT_TARGET
     "wheel_speed" -> VehicleTelemetrySource.WHEEL_SPEED
     else -> null
   }

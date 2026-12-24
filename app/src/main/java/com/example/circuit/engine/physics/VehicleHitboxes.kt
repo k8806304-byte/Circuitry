@@ -20,6 +20,7 @@ data class Vec2f(val x: Float, val y: Float)
 data class PartHitbox(
   val part: VehiclePart,
   val localVertices: List<Vec2f>, // In CoM-relative Y-up local physics space
+  val centerLocal: Vec2f = Vec2f(0f, 0f), // Exact CoM-relative Y-up center
   val wheelCenterLocal: Vec2f? = null, // Non-null only for WHEEL_2X2 circular tire
   val wheelRadius: Float = 0f,
   val restitution: Float,
@@ -88,6 +89,8 @@ object VehicleHitboxes {
       VehiclePartType.BLOCK_1X1,
       VehiclePartType.ANGLE_SENSOR,
       VehiclePartType.WEIGHT_SENSOR,
+      VehiclePartType.RADAR,
+      VehiclePartType.HEAT_SEEKER_RADAR,
       VehiclePartType.SERVO,
       -> listOf(Vec2f(x0, y0), Vec2f(x1, y0), Vec2f(x1, y1), Vec2f(x0, y1))
 
@@ -179,6 +182,8 @@ object VehicleHitboxes {
           VehiclePartType.BLOCK_1X1,
           VehiclePartType.ANGLE_SENSOR,
           VehiclePartType.WEIGHT_SENSOR,
+          VehiclePartType.RADAR,
+          VehiclePartType.HEAT_SEEKER_RADAR,
           VehiclePartType.SERVO,
           -> (part.width * part.width + part.height * part.height) / 12f
           VehiclePartType.WEDGE_1X1 -> (part.width * part.width + part.height * part.height) / 18f
@@ -324,9 +329,10 @@ object VehicleHitboxes {
         if (servos.isEmpty()) {
           resultClusters.add(buildCluster(groupParts, emptyList(), isWeldToolGroup = true))
         } else {
-          // Evaluate Servo on-top weld rules & drawback split
+          // V2.5 Servo rules:
+          // - Parts welded on the Servo's rotated TOP face (+ transitive Weld-tool children) are controlled by the Servo.
+          // - Parts welded on the Servo's SIDES or BOTTOM are always taken as solidly WELDED to the main vehicle body.
           val servoMetas = mutableListOf<ServoGroupMeta>()
-          val splitOffIds = LinkedHashSet<String>()
 
           for (servo in servos) {
             val topDir = partTopDirectionGrid(servo.rotationSteps)
@@ -335,7 +341,7 @@ object VehicleHitboxes {
             val directNeighbors = weldAdj[servo.id].orEmpty().filter { it in compIds }
 
             val topSeeds = LinkedHashSet<String>()
-            val sideOrBackNeighbors = LinkedHashSet<String>()
+            val sideOrBottomWelded = LinkedHashSet<String>()
             for (nbId in directNeighbors) {
               val nb = partById[nbId] ?: continue
               val dx = nb.centerX - servo.centerX
@@ -346,14 +352,15 @@ object VehicleHitboxes {
               if (topProj > 0.25f && topProj >= perpProj * 0.65f) {
                 topSeeds.add(nbId)
               } else {
-                sideOrBackNeighbors.add(nbId)
+                // Sides and bottom are taken as Welded to the Servo's main body
+                sideOrBottomWelded.add(nbId)
               }
             }
 
-            // Detect BFS reachable from non-top neighbors WITHOUT crossing through the servo itself
+            // BFS reachable from side/bottom welded neighbors WITHOUT crossing through the servo itself
             val mainBodyReachable = HashSet<String>()
             val mainQueue = ArrayDeque<String>()
-            for (baseId in sideOrBackNeighbors) {
+            for (baseId in sideOrBottomWelded) {
               if (mainBodyReachable.add(baseId)) {
                 mainQueue.add(baseId)
               }
@@ -362,7 +369,6 @@ object VehicleHitboxes {
               val cur = mainQueue.removeFirst()
               for (nb in weldAdj[cur].orEmpty()) {
                 if (nb == servo.id || nb !in compIds) continue
-                // Note: if a side neighbor is welded directly to a top seed, record drawback below!
                 if (nb in topSeeds) continue
                 if (mainBodyReachable.add(nb)) {
                   mainQueue.add(nb)
@@ -370,9 +376,10 @@ object VehicleHitboxes {
               }
             }
 
-            // Traverse transitive weld children starting from valid on-top seeds
+            // Traverse transitive weld children starting from valid on-top seeds;
+            // if a top child touches a side/bottom welded main-body part, keep the main body welded intact.
             val controlledIds = LinkedHashSet<String>()
-            val invalidIds = LinkedHashSet<String>()
+            val bridgedIds = LinkedHashSet<String>()
             val cQueue = ArrayDeque<String>()
             for (ts in topSeeds) {
               if (controlledIds.add(ts)) {
@@ -384,9 +391,7 @@ object VehicleHitboxes {
               for (nb in weldAdj[cur].orEmpty()) {
                 if (nb == servo.id || nb !in compIds) continue
                 if (nb in mainBodyReachable) {
-                  // Drawback: part is welded back to the main vehicle via a non-top servo path!
-                  invalidIds.add(cur)
-                  invalidIds.add(nb)
+                  bridgedIds.add(cur)
                   continue
                 }
                 if (controlledIds.add(nb)) {
@@ -394,30 +399,9 @@ object VehicleHitboxes {
                 }
               }
             }
-
-            // Additional drawback rule: if a Servo has NO on-top weld neighbors,
-            // and a side-welded neighbor (perp) is also welded to another main-vehicle part,
-            // split that side-welded part off as its own rigid-body cluster ("two vehicles in one").
-            if (topSeeds.isEmpty()) {
-              for (nbId in sideOrBackNeighbors) {
-                val nb = partById[nbId] ?: continue
-                val dx = nb.centerX - servo.centerX
-                val dy = nb.centerY - servo.centerY
-                val topProj = dx * topDir.x + dy * topDir.y
-                val perpProj = abs(dx * perpX + dy * perpY)
-                val isSideMount = abs(topProj) <= 0.35f && perpProj > 0.25f
-                if (isSideMount) {
-                  val otherLinks = weldAdj[nbId].orEmpty().filter { it != servo.id && it in compIds }
-                  if (otherLinks.isNotEmpty()) {
-                    invalidIds.add(nbId)
-                  }
-                }
-              }
-            }
-
-            // Remove invalidly bridged parts from controlled set and queue them for body split
-            controlledIds.removeAll(invalidIds)
-            splitOffIds.addAll(invalidIds)
+            // Any part directly bridged back to the welded main body stays Welded to the body
+            controlledIds.removeAll(bridgedIds)
+            controlledIds.removeAll(mainBodyReachable)
 
             servoMetas.add(
               ServoGroupMeta(
@@ -427,32 +411,12 @@ object VehicleHitboxes {
                 pivotGridY = servo.centerY,
                 topDirGridX = topDir.x,
                 topDirGridY = topDir.y,
-                invalidSplitPartIds = invalidIds,
+                invalidSplitPartIds = emptySet(),
               ),
             )
           }
 
-          if (splitOffIds.isEmpty()) {
-            resultClusters.add(buildCluster(groupParts, servoMetas, isWeldToolGroup = true))
-          } else {
-            val remainingParts = groupParts.filter { it.id !in splitOffIds }
-            val splitParts = groupParts.filter { it.id in splitOffIds }
-            if (remainingParts.isNotEmpty()) {
-              val remainingIds = remainingParts.map { it.id }.toSet()
-              val cleanedMetas =
-                servoMetas
-                  .filter { it.servoPartId in remainingIds }
-                  .map { meta ->
-                    meta.copy(
-                      controlledPartIds = meta.controlledPartIds.intersect(remainingIds),
-                    )
-                  }
-              resultClusters.add(buildCluster(remainingParts, cleanedMetas, isWeldToolGroup = true))
-            }
-            if (splitParts.isNotEmpty()) {
-              resultClusters.add(buildCluster(splitParts, emptyList(), isWeldToolGroup = true))
-            }
-          }
+          resultClusters.add(buildCluster(groupParts, servoMetas, isWeldToolGroup = true))
         }
       }
     }
@@ -476,11 +440,12 @@ object VehicleHitboxes {
             Vec2f(gv.x - props.comGridX, props.comGridY - gv.y)
           }
         val isWheel = part.type == VehiclePartType.WHEEL_2X2
+        val centerLocal = Vec2f(part.centerX - props.comGridX, props.comGridY - part.centerY)
         PartHitbox(
           part = part,
           localVertices = vertsLocal,
-          wheelCenterLocal =
-            if (isWheel) Vec2f(part.centerX - props.comGridX, props.comGridY - part.centerY) else null,
+          centerLocal = centerLocal,
+          wheelCenterLocal = if (isWheel) centerLocal else null,
           wheelRadius = if (isWheel) min(part.width, part.height) * 0.46f else 0f,
           restitution = if (isWheel) 0.14f else 0.18f,
           friction = if (isWheel) 0.88f else 0.56f,

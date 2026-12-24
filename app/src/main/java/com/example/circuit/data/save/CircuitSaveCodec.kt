@@ -18,7 +18,7 @@ import com.example.circuit.model.rgbToHex
 
 object CircuitSaveCodecImpl {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "2.4"
+  const val CURRENT_APP_VERSION = "2.5"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)
@@ -80,7 +80,8 @@ object CircuitSaveCodecImpl {
       sb.append("\"wheelTorque\": ").append(safeJsonNumber(part.wheelTorque)).append(", ")
       sb.append("\"wedged\": ").append(part.wedged).append(", ")
       sb.append("\"flipWedge\": ").append(part.flipWedge).append(", ")
-      sb.append("\"tag\": ").append(encodeJsonString(part.tag))
+      sb.append("\"tag\": ").append(encodeJsonString(part.tag)).append(", ")
+      sb.append("\"radarVisionDegrees\": ").append(safeJsonNumber(part.radarVisionDegrees.toDouble()))
       sb.append("}")
       if (idx < snapshot.vehicleParts.lastIndex) sb.append(",")
       sb.append("\n")
@@ -216,6 +217,7 @@ object CircuitSaveCodecImpl {
           val wedged = (map["wedged"] as? Boolean) ?: false
           val flipWedge = (map["flipWedge"] as? Boolean) ?: false
           val tag = (map["tag"] as? String).orEmpty()
+          val radarVision = ((map["radarVisionDegrees"] as? Number)?.toFloat() ?: 60f).coerceIn(5f, 360f)
           VehiclePart(
             id = id,
             type = type,
@@ -229,6 +231,7 @@ object CircuitSaveCodecImpl {
             wedged = wedged,
             flipWedge = flipWedge,
             tag = tag,
+            radarVisionDegrees = radarVision,
           )
         }
       val partIds = vehicleParts.map { it.id }.toSet()

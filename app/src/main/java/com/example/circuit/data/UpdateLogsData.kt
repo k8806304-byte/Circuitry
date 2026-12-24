@@ -11,9 +11,22 @@ object UpdateLogsRepository {
   val versions: List<UpdateLogVersion> =
     listOf(
       UpdateLogVersion(
+        version = "2.5",
+        title = "Improvements and Stuff",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Collision improvement: welded and Weld-tool bodies now collide with each other using exact shape physics (circle-circle, circle-polygon, and SAT polygon-polygon) and Servo-rotated parts collide accurately with the ground.",
+            "Servo improvements: parts attached/welded on a Servo's sides and bottom are now taken as solidly Welded to the main vehicle body instead of splitting off.",
+            "Added Radar (Sensors): hidden vision cone (configurable degrees) detecting the nearest block/vehicle inside its vision and outputting its Vector2 (X, Y) position.",
+            "Added Heat Seeker Radar (Sensors): hidden vision cone targeting only the nearest heated block/vehicle inside its vision.",
+            "Added Heat physics: heated Wheels warm up dynamically from motor effort and ground friction/slip, cool toward ambient over time, glow thermally in Grounds, and trigger Heat Seeker Radar.",
+          ),
+      ),
+      UpdateLogVersion(
         version = "2.4",
         title = "Sensors, Servo, Two-Type Welding, Revamped Connections & Screen UI",
-        isPresent = true,
+        isPresent = false,
         highlights =
           listOf(
             "Overhauled additional physics with live Momentum, Speed, net Force (X/Y), and dashed Trajectory arc prediction in Grounds.",

@@ -131,6 +131,48 @@ enum class VehiclePartType(
         ),
       ),
   ),
+  RADAR(
+    displayName = "Radar",
+    shortLabel = "RDR",
+    category = VehicleCategory.SENSORS,
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 1f,
+    maxSize = 3f,
+    baseDensity = 0.7f,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "radar_target",
+          label = "Target Pos",
+          signalType = SignalType.VECTOR2,
+          direction = NodeDirection.OUTPUT,
+          description = "Nearest block/vehicle position (X, Y) in hidden vision cone",
+        ),
+      ),
+  ),
+  HEAT_SEEKER_RADAR(
+    displayName = "Heat Seeker Radar",
+    shortLabel = "HSR",
+    category = VehicleCategory.SENSORS,
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 1f,
+    maxSize = 3f,
+    baseDensity = 0.75f,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "heat_target",
+          label = "Heat Target",
+          signalType = SignalType.VECTOR2,
+          direction = NodeDirection.OUTPUT,
+          description = "Nearest heated block/vehicle position (X, Y) in hidden vision cone",
+        ),
+      ),
+  ),
   SERVO(
     displayName = "Servo",
     shortLabel = "SRV",
@@ -167,6 +209,7 @@ data class VehiclePart(
   val wedged: Boolean = false,
   val flipWedge: Boolean = false,
   val tag: String = "",
+  val radarVisionDegrees: Float = 60f,
 ) {
   val centerX: Float
     get() = gridX + width * 0.5f
@@ -244,6 +287,8 @@ enum class VehicleTelemetrySource(
   BLOCK_ANGLE("block_angle", "Block Angle (deg)", "Blk Ang", SignalType.NUMBER),
   VEHICLE_ANGLE("vehicle_angle", "Vehicle Angle (deg)", "Veh Ang", SignalType.NUMBER),
   SENSOR_WEIGHT("weight", "Weight (N)", "Weight", SignalType.NUMBER),
+  RADAR_TARGET("radar_target", "Radar Target (X, Y)", "Tgt Vec2", SignalType.VECTOR2),
+  HEAT_TARGET("heat_target", "Heat Target (X, Y)", "Heat Vec2", SignalType.VECTOR2),
 }
 
 data class VehicleConnection(
@@ -315,6 +360,9 @@ data class RigidBodyState(
   val activeTorqueCmd: Float = 0f,
   val servoStates: Map<String, ServoGroupState> = emptyMap(),
   val partBodyAnglesRad: Map<String, Float> = emptyMap(),
+  val partHeat: Map<String, Float> = emptyMap(),
+  val maxHeat: Float = 0f,
+  val partWorldCenters: Map<String, Pair<Float, Float>> = emptyMap(),
 )
 
 data class GroundsPhysicsState(
@@ -344,6 +392,10 @@ data class GroundsPhysicsState(
   val isBalanced: Boolean = true,
   val isTipping: Boolean = false,
   val wheelCountGrounded: Int = 0,
+  val maxHeat: Float = 0f,
+  val partHeat: Map<String, Float> = emptyMap(),
+  val partWorldCenters: Map<String, Pair<Float, Float>> = emptyMap(),
+  val radarTargets: Map<String, Pair<Float, Float>> = emptyMap(),
   val servoAnglesRad: Map<String, Float> = emptyMap(),
   val bodies: List<RigidBodyState> = emptyList(),
 )

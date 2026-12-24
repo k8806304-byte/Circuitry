@@ -50,6 +50,8 @@ import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -68,6 +70,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -156,6 +159,7 @@ fun VehicleBuildWorkspace(
   onDeleteSelected: () -> Unit,
   onUpdateWheelWedged: (Boolean) -> Unit,
   onUpdateWheelFlipWedge: (Boolean) -> Unit,
+  onUpdateRadarVision: (Float) -> Unit = {},
   onPan: (Offset) -> Unit,
   onZoom: (Float) -> Unit,
   modifier: Modifier = Modifier,
@@ -267,6 +271,7 @@ fun VehicleBuildWorkspace(
       onDelete = onDeleteSelected,
       onUpdateWheelWedged = onUpdateWheelWedged,
       onUpdateWheelFlipWedge = onUpdateWheelFlipWedge,
+      onUpdateRadarVision = onUpdateRadarVision,
       modifier = Modifier.align(Alignment.TopEnd),
     )
 
@@ -795,6 +800,7 @@ fun DrawScope.drawVehiclePartVisual(
   isSelected: Boolean,
   wheelAngleRad: Float,
   scratchPath: Path? = null,
+  partHeat: Float = 0f,
 ) {
   val strokeColor = if (isSelected) AccentCyan else VehicleBlockStroke
   val strokeWidth = if (isSelected) 2.6f else 1.5f
@@ -866,16 +872,35 @@ fun DrawScope.drawVehiclePartVisual(
       val radius = minOf(partSize.width, partSize.height) * 0.46f
       val center = Offset(topLeft.x + partSize.width * 0.5f, topLeft.y + partSize.height * 0.5f)
 
-      // 1. Sleek solid tire & rim with no spoke/tread lines
-      drawCircle(color = VehicleWheelTire, radius = radius, center = center)
+      // 1. Sleek solid tire & rim with subtle thermal glow when heated in Grounds
+      val heatNorm = ((partHeat - 2f) / 110f).coerceIn(0f, 1f)
+      val tireColor = if (heatNorm > 0f) lerp(VehicleWheelTire, NodeBoolOrange, heatNorm * 0.45f) else VehicleWheelTire
+      val rimStrokeColor =
+        when {
+          isSelected -> AccentCyan
+          heatNorm > 0f -> lerp(NodeBoolOrange, ErrorRed, heatNorm)
+          else -> VehicleWheelTread
+        }
+      drawCircle(color = tireColor, radius = radius, center = center)
+      if (heatNorm > 0.05f) {
+        drawCircle(
+          color = lerp(NodeBoolOrange, ErrorRed, heatNorm).copy(alpha = 0.14f + heatNorm * 0.34f),
+          radius = radius * (1.06f + heatNorm * 0.1f),
+          center = center,
+        )
+      }
       drawCircle(
-        color = if (isSelected) AccentCyan else VehicleWheelTread,
+        color = rimStrokeColor,
         radius = radius,
         center = center,
-        style = Stroke(width = if (isSelected) 2.8f else 1.8f),
+        style = Stroke(width = if (isSelected) 2.8f else 1.8f + heatNorm * 1.4f),
       )
       drawCircle(color = VehicleWheelRim.copy(alpha = 0.28f), radius = radius * 0.56f, center = center)
-      drawCircle(color = VehicleWheelRim, radius = radius * 0.20f, center = center)
+      drawCircle(
+        color = if (heatNorm > 0.2f) lerp(VehicleWheelRim, ErrorRed, heatNorm * 0.65f) else VehicleWheelRim,
+        radius = radius * 0.20f,
+        center = center,
+      )
 
       // 2. Pure opaque half-block OR remodeled upside-down wedge cap (matches VehicleHitboxes 1:1)
       val capPoly = VehicleHitboxes.wheelCapGridPolygon(part)
@@ -948,6 +973,58 @@ fun DrawScope.drawVehiclePartVisual(
       )
     }
 
+    VehiclePartType.RADAR,
+    VehiclePartType.HEAT_SEEKER_RADAR,
+    -> {
+      val isHeat = part.type == VehiclePartType.HEAT_SEEKER_RADAR
+      val accent = if (isHeat) ErrorRed else AccentCyan
+      val accentSoft = if (isHeat) NodeBoolOrange else AccentCyan
+      drawRoundRect(color = VehicleBlockFill, topLeft = topLeft, size = partSize, cornerRadius = CornerRadius(5f))
+      drawRoundRect(
+        color = if (isSelected) AccentCyan else accent,
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+        style = Stroke(width = strokeWidth + 0.35f),
+      )
+      val cx = topLeft.x + partSize.width * 0.5f
+      val cy = topLeft.y + partSize.height * 0.5f
+      val r = minOf(partSize.width, partSize.height) * 0.3f
+      val startDeg =
+        when (rot) {
+          0 -> -135f
+          1 -> -45f
+          2 -> 45f
+          else -> 135f
+        }
+      drawArc(
+        color = accentSoft.copy(alpha = 0.9f),
+        startAngle = startDeg,
+        sweepAngle = 90f,
+        useCenter = false,
+        topLeft = Offset(cx - r, cy - r),
+        size = Size(r * 2f, r * 2f),
+        style = Stroke(width = 2.6f),
+      )
+      drawArc(
+        color = accent.copy(alpha = 0.55f),
+        startAngle = startDeg + 15f,
+        sweepAngle = 60f,
+        useCenter = false,
+        topLeft = Offset(cx - r * 0.62f, cy - r * 0.62f),
+        size = Size(r * 1.24f, r * 1.24f),
+        style = Stroke(width = 1.8f),
+      )
+      drawCircle(color = accent, radius = (r * 0.28f).coerceAtLeast(2.8f), center = Offset(cx, cy))
+      val faceBarThick = (minOf(partSize.width, partSize.height) * 0.12f).coerceAtLeast(3f)
+      when (rot) {
+        0 -> drawRect(color = accent, topLeft = topLeft, size = Size(partSize.width, faceBarThick))
+        1 -> drawRect(color = accent, topLeft = Offset(topLeft.x + partSize.width - faceBarThick, topLeft.y), size = Size(faceBarThick, partSize.height))
+        2 -> drawRect(color = accent, topLeft = Offset(topLeft.x, topLeft.y + partSize.height - faceBarThick), size = Size(partSize.width, faceBarThick))
+        else -> drawRect(color = accent, topLeft = topLeft, size = Size(faceBarThick, partSize.height))
+      }
+    }
+
     VehiclePartType.SERVO -> {
       drawRoundRect(color = VehicleBlockFill, topLeft = topLeft, size = partSize, cornerRadius = CornerRadius(5f))
       drawRoundRect(
@@ -982,6 +1059,7 @@ private fun VehicleConfigCornerPanel(
   onDelete: () -> Unit,
   onUpdateWheelWedged: (Boolean) -> Unit,
   onUpdateWheelFlipWedge: (Boolean) -> Unit,
+  onUpdateRadarVision: (Float) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   Column(
@@ -1101,6 +1179,49 @@ private fun VehicleConfigCornerPanel(
             checked = selectedPart.flipWedge,
             testTag = "config_wheel_flip_wedge_toggle",
             onToggle = { onUpdateWheelFlipWedge(!selectedPart.flipWedge) },
+          )
+        }
+      }
+
+      if (selectedPart.type == VehiclePartType.RADAR || selectedPart.type == VehiclePartType.HEAT_SEEKER_RADAR) {
+        Column(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(8.dp))
+              .background(SurfaceCard)
+              .padding(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = "Vision",
+              style = MaterialTheme.typography.labelSmall,
+              color = TextSecondary,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+              text = "${selectedPart.radarVisionDegrees.roundToInt()}°",
+              style = MaterialTheme.typography.labelSmall,
+              fontFamily = JetBrainsMonoFontFamily,
+              color = if (selectedPart.type == VehiclePartType.HEAT_SEEKER_RADAR) ErrorRed else AccentCyan,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+          Slider(
+            value = selectedPart.radarVisionDegrees.coerceIn(15f, 180f),
+            onValueChange = { onUpdateRadarVision(it) },
+            valueRange = 15f..180f,
+            colors =
+              SliderDefaults.colors(
+                thumbColor = if (selectedPart.type == VehiclePartType.HEAT_SEEKER_RADAR) ErrorRed else AccentCyan,
+                activeTrackColor = if (selectedPart.type == VehiclePartType.HEAT_SEEKER_RADAR) ErrorRed else AccentCyan,
+                inactiveTrackColor = BorderSubtle,
+              ),
+            modifier = Modifier.fillMaxWidth().height(28.dp).testTag("config_radar_vision_slider"),
           )
         }
       }

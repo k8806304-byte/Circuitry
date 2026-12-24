@@ -117,6 +117,19 @@ object GroundsPhysicsEngine {
           }
         SignalValue.NumberVal(roundMax3Decimals(weightN.toDouble()))
       }
+      VehicleTelemetrySource.RADAR_TARGET,
+      VehicleTelemetrySource.HEAT_TARGET,
+      -> {
+        val target = state.radarTargets[conn.fromVehiclePartId]
+        if (target != null) {
+          SignalValue.Vector2Val(
+            roundMax3Decimals(target.first.toDouble()),
+            roundMax3Decimals(target.second.toDouble()),
+          )
+        } else {
+          SignalValue.Unconnected
+        }
+      }
     }
   }
 

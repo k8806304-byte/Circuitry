@@ -321,6 +321,7 @@ fun GroundsScreen(
                 isSelected = false,
                 wheelAngleRad = body.wheelAngleRad,
                 scratchPath = scratchPartPath,
+                partHeat = body.partHeat[partId] ?: 0f,
               )
             }
             // Draw Servo-controlled welded child groups rotated around each Servo pivot
@@ -349,6 +350,7 @@ fun GroundsScreen(
                     isSelected = false,
                     wheelAngleRad = body.wheelAngleRad,
                     scratchPath = scratchPartPath,
+                    partHeat = body.partHeat[cid] ?: 0f,
                   )
                 }
               }
@@ -431,12 +433,15 @@ fun GroundsScreen(
             )
           }
           val bodyCountSuffix = if (groundsState.bodies.size > 1) " • ${groundsState.bodies.size} bodies" else ""
+          val heatSuffix =
+            if (groundsState.maxHeat >= 2f) " • ${formatNumberClean(groundsState.maxHeat.toDouble() + 20.0)}°C"
+            else ""
           val forceMag = kotlin.math.hypot(groundsState.netForceX, groundsState.netForceY)
           Text(
-            text = "SPD:${formatNumberClean(groundsState.speed.toDouble())} • P:${formatNumberClean(groundsState.momentumMag.toDouble())} • F:${formatNumberClean(forceMag.toDouble())}N$bodyCountSuffix",
+            text = "SPD:${formatNumberClean(groundsState.speed.toDouble())} • P:${formatNumberClean(groundsState.momentumMag.toDouble())} • F:${formatNumberClean(forceMag.toDouble())}N$heatSuffix$bodyCountSuffix",
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
             fontFamily = JetBrainsMonoFontFamily,
-            color = TextPrimary,
+            color = if (groundsState.maxHeat >= 40f) NodeBoolOrange else TextPrimary,
           )
         }
         IconButton(

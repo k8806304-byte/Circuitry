@@ -1025,7 +1025,7 @@ class CircuitSimulatorTest {
     val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
 
-    assertEquals("2.4", decoded.appVersion)
+    assertEquals("2.5", decoded.appVersion)
     val decTouch = decoded.components.first { it.id == "t1" }
     val decSplit = decoded.components.first { it.id == "v1" }
     val decMem = decoded.components.first { it.id == "m1" }
@@ -1413,7 +1413,7 @@ class CircuitSimulatorTest {
         "V1.8 Color & 8MEM",
       )
     val dec = CircuitSaveCodec.decode(json).getOrThrow()
-    assertEquals("2.4", dec.appVersion)
+    assertEquals("2.5", dec.appVersion)
     assertEquals("#A855F7", dec.components.first { it.id == "rgb1" }.config.rgbSourceHex)
     assertEquals(22, dec.components.first { it.id == "hex1" }.config.hexEncoderG)
     assertEquals("#22D3EE", dec.components.first { it.id == "lamp1" }.config.lampDefaultHex)
@@ -1456,7 +1456,7 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals("2.4", report.appVersion)
+      assertEquals("2.5", report.appVersion)
       assertEquals(63, ComponentType.entries.size)
       val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 252 = 267
       assertEquals(ComponentType.entries.size * expectedPerComponent, expectedCombos)
@@ -1486,7 +1486,7 @@ class CircuitSimulatorTest {
 
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V2.4 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V2.5 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("CATEGORY: COLOR"))
       assertTrue(logText.contains("CATEGORY: UI"))
@@ -1674,7 +1674,7 @@ class CircuitSimulatorTest {
   @Test
   fun `v2_0 update logs expose present and historical versions and open on build mode`() {
     val versions = com.example.circuit.data.UpdateLogsRepository.versions
-    assertTrue(versions.any { it.isPresent && it.version.contains("2.4") })
+    assertTrue(versions.any { it.isPresent && it.version.contains("2.5") })
     assertTrue(versions.any { !it.isPresent && it.version.contains("2.1") })
     assertTrue(versions.count { !it.isPresent } >= 8)
 
@@ -2389,7 +2389,7 @@ class CircuitSimulatorTest {
     assertTrue("tip must be transitively controlled", "tip" in sMeta.controlledPartIds)
     assertTrue("chassis must NOT be controlled", "ch" !in sMeta.controlledPartIds)
 
-    // 4. Servo drawback rule: bridging welded part back to chassis via side splits it into separate body
+    // 4. V2.5 Servo rule: parts welded on sides and bottom are taken as solidly Welded to main vehicle body
     val sideBridge = com.example.circuit.model.VehiclePart(id = "sb", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 1f, gridY = 1f)
     val badWelds =
       validWelds +
@@ -2398,8 +2398,11 @@ class CircuitSimulatorTest {
           com.example.circuit.model.VehicleWeld(partAId = "sb", partBId = "ch"),
           com.example.circuit.model.VehicleWeld(partAId = "sb", partBId = "tip"),
         )
-    val splitClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(chassis, servo, arm, tip, sideBridge), badWelds)
-    assertTrue("Improper non-top welded loop should split into multiple rigid bodies", splitClusters.size >= 2)
+    val sideWeldedClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(chassis, servo, arm, tip, sideBridge), badWelds)
+    assertEquals("V2.5: Servo sides & bottom stay welded to the main body", 1, sideWeldedClusters.size)
+    val sideMeta = sideWeldedClusters.first().servoGroups.first()
+    assertTrue("Side-welded part must stay welded (not rotated by Servo)", "sb" !in sideMeta.controlledPartIds)
+    assertTrue("Bottom-welded chassis must stay welded (not rotated by Servo)", "ch" !in sideMeta.controlledPartIds)
 
     // 5. Servo target angle stepping + Momentum / Speed / Force / Trajectory telemetry
     val cAng = CircuitComponent(id = "cAng", type = ComponentType.CONSTANT, gridX = 0, gridY = 0, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 45.0))
@@ -2463,8 +2466,117 @@ class CircuitSimulatorTest {
     assertEquals(SignalValue.NumberVal(77.5), steppedSui.first { it.id == "sui1" }.runtime.inputs["value"])
     val enc = CircuitSaveCodec.encode(SavedCircuitSnapshot(appVersion = CircuitSaveCodec.CURRENT_APP_VERSION, components = steppedSui, wires = emptyList()))
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("2.4", dec.appVersion)
+    assertEquals("2.5", dec.appVersion)
     assertEquals("#10B981", dec.components.first { it.id == "sui1" }.config.screenUiDefaultHex)
     assertEquals(false, dec.components.first { it.id == "btn_hold" }.config.uiPlacerHoldable)
+  }
+
+  @Test
+  fun v2_5_collisions_servo_side_bottom_weld_heat_radar_and_heat_seeker() {
+    // 1. Body-vs-body collision: two separate weld-tool groups moving toward each other bounce apart
+    val boxA = com.example.circuit.model.VehiclePart(id = "ba", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = 0f, width = 2f, height = 2f)
+    val boxB = com.example.circuit.model.VehiclePart(id = "bb", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 3f, gridY = 0f, width = 2f, height = 2f)
+    val colClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(boxA, boxB), emptyList())
+    assertEquals(2, colClusters.size)
+    var colState =
+      com.example.circuit.model.GroundsPhysicsState(
+        bodies =
+          listOf(
+            com.example.circuit.model.RigidBodyState(
+              bodyId = colClusters[0].bodyId,
+              partIds = listOf("ba"),
+              comX = 0f,
+              comY = 5f,
+              vx = 8f,
+              vy = 0f,
+              comGridX = colClusters[0].massProps.comGridX,
+              comGridY = colClusters[0].massProps.comGridY,
+            ),
+            com.example.circuit.model.RigidBodyState(
+              bodyId = colClusters[1].bodyId,
+              partIds = listOf("bb"),
+              comX = 2.6f,
+              comY = 5f,
+              vx = -8f,
+              vy = 0f,
+              comGridX = colClusters[1].massProps.comGridX,
+              comGridY = colClusters[1].massProps.comGridY,
+            ),
+          ),
+      )
+    repeat(6) {
+      colState = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(colState, listOf(boxA, boxB), emptyList(), emptyList(), 0.04f, colClusters)
+    }
+    val bodyA = colState.bodies.first { it.partIds.contains("ba") }
+    val bodyB = colState.bodies.first { it.partIds.contains("bb") }
+    assertTrue("Colliding bodies must bounce apart / reverse velocity: A.vx=${bodyA.vx}, B.vx=${bodyB.vx}", bodyA.vx < bodyB.vx)
+    assertTrue("Colliding bodies must not pass through each other: A.x=${bodyA.comX}, B.x=${bodyB.comX}", bodyB.comX - bodyA.comX >= 1.8f)
+
+    // 2. Heat physics: driven Wheel heats up above threshold while static Block stays cool
+    val hotWheel = com.example.circuit.model.VehiclePart(id = "hw", type = com.example.circuit.model.VehiclePartType.WHEEL_2X2, gridX = 10f, gridY = 0f, wheelTorque = 30.0)
+    val coolBlock = com.example.circuit.model.VehiclePart(id = "cb", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 12f, gridY = 0f)
+    val hClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(hotWheel, coolBlock), emptyList())
+    val cSpd = CircuitComponent(id = "cSpd", type = ComponentType.CONSTANT, gridX = 0, gridY = 0, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 40.0))
+    val soSpd = CircuitComponent(id = "soSpd", type = ComponentType.SOURCE_OUTPUT, gridX = 2, gridY = 0, connectionTag = "001")
+    val steppedSpd = CircuitSimulator.step(listOf(cSpd, soSpd), listOf(Wire(fromComponentId = "cSpd", fromPortId = "out", toComponentId = "soSpd", toPortId = "in")), 100L)
+    val spdConn = listOf(com.example.circuit.model.VehicleConnection(id = "wspd", fromComponentId = "soSpd", fromPortId = "out", toVehiclePartId = "hw", toInputId = "speed"))
+    var heatState = com.example.circuit.model.GroundsPhysicsState()
+    repeat(20) {
+      heatState = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(heatState, listOf(hotWheel, coolBlock), spdConn, steppedSpd, 0.05f, hClusters)
+    }
+    assertTrue("Driven wheel must heat up: hw=${heatState.partHeat["hw"]}", (heatState.partHeat["hw"] ?: 0f) > 5f)
+    assertEquals("Unheated block must remain cool", 0f, heatState.partHeat["cb"] ?: 0f, 0.01f)
+
+    // 3. Hidden-vision Radar & Heat Seeker Radar detection + Vector2 telemetry output
+    val radar = com.example.circuit.model.VehiclePart(id = "rdr", type = com.example.circuit.model.VehiclePartType.RADAR, gridX = 0f, gridY = 0f, rotationSteps = 1, radarVisionDegrees = 60f) // Facing +X
+    val heatRadar = com.example.circuit.model.VehiclePart(id = "hsr", type = com.example.circuit.model.VehiclePartType.HEAT_SEEKER_RADAR, gridX = 0f, gridY = 2f, rotationSteps = 1, radarVisionDegrees = 60f) // Facing +X
+    val nearCold = com.example.circuit.model.VehiclePart(id = "nc", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 5f, gridY = 0f)
+    val farHot = com.example.circuit.model.VehiclePart(id = "fh", type = com.example.circuit.model.VehiclePartType.WHEEL_2X2, gridX = 12f, gridY = 0f)
+    val behindCold = com.example.circuit.model.VehiclePart(id = "bh", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = -4f, gridY = 0f)
+    val rParts = listOf(radar, heatRadar, nearCold, farHot, behindCold)
+    val rWelds = listOf(com.example.circuit.model.VehicleWeld(partAId = "rdr", partBId = "hsr"))
+    val rClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(rParts, rWelds)
+    val rInit =
+      com.example.circuit.model.GroundsPhysicsState(
+        partHeat = mapOf("fh" to 45f),
+        bodies =
+          rClusters.map { cl ->
+            com.example.circuit.model.RigidBodyState(
+              bodyId = cl.bodyId,
+              partIds = cl.parts.map { it.id },
+              comX = cl.massProps.comGridX,
+              comY = 5f - cl.massProps.comGridY,
+              comGridX = cl.massProps.comGridX,
+              comGridY = cl.massProps.comGridY,
+              partHeat = if (cl.parts.any { it.id == "fh" }) mapOf("fh" to 45f) else emptyMap(),
+            )
+          },
+      )
+    val rStepped = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(rInit, rParts, emptyList(), emptyList(), 0.02f, rClusters, rWelds)
+    val rdrTarget = rStepped.radarTargets["rdr"]
+    val hsrTarget = rStepped.radarTargets["hsr"]
+    assertTrue("Radar must detect nearest in-vision block (nearCold ~x=5.5): $rdrTarget", rdrTarget != null && rdrTarget.first in 4.5f..6.5f)
+    assertTrue("Heat Seeker Radar must ignore cold block & lock heated wheel (~x=13): $hsrTarget", hsrTarget != null && hsrTarget.first in 11.5f..14.5f)
+
+    // Telemetry resolves to Vector2Val
+    val rdrConn = com.example.circuit.model.VehicleConnection(id = "rc1", direction = com.example.circuit.model.VehicleConnectionDirection.VEHICLE_TO_LOGICS, fromVehiclePartId = "rdr", fromTelemetryId = "radar_target", toComponentId = "si1")
+    val hsrConn = com.example.circuit.model.VehicleConnection(id = "hc1", direction = com.example.circuit.model.VehicleConnectionDirection.VEHICLE_TO_LOGICS, fromVehiclePartId = "hsr", fromTelemetryId = "heat_target", toComponentId = "si2")
+    assertTrue(com.example.circuit.engine.GroundsPhysicsEngine.resolveVehicleTelemetrySignal(rdrConn, rStepped, rParts, emptyList(), emptyMap()) is SignalValue.Vector2Val)
+    assertTrue(com.example.circuit.engine.GroundsPhysicsEngine.resolveVehicleTelemetrySignal(hsrConn, rStepped, rParts, emptyList(), emptyMap()) is SignalValue.Vector2Val)
+
+    // Save codec round-trip preserves radarVisionDegrees
+    val enc =
+      CircuitSaveCodec.encode(
+        SavedCircuitSnapshot(
+          appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+          components = emptyList(),
+          wires = emptyList(),
+          vehicleParts = listOf(radar.copy(radarVisionDegrees = 95f), heatRadar.copy(radarVisionDegrees = 42f)),
+        ),
+      )
+    val dec = CircuitSaveCodec.decode(enc).getOrThrow()
+    assertEquals("2.5", dec.appVersion)
+    assertEquals(95f, dec.vehicleParts.first { it.id == "rdr" }.radarVisionDegrees, 0.01f)
+    assertEquals(42f, dec.vehicleParts.first { it.id == "hsr" }.radarVisionDegrees, 0.01f)
   }
 }
