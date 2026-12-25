@@ -1,8 +1,10 @@
 package com.example.circuit.engine.physics
 
+import com.example.circuit.model.SeaRipple
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.sin
 
@@ -17,11 +19,31 @@ object GroundsTerrain {
 
   fun isOnBaseplate(worldX: Float): Boolean = abs(worldX) <= BASEPLATE_HALF_WIDTH
 
-  /** Animated gentle ocean surface height for Layer 2 (Sea). */
-  fun seaWaveHeightAt(worldX: Float, timeSec: Float): Float =
-    SEA_SURFACE_Y +
-      sin(worldX * 0.24f + timeSec * 1.9f) * 0.48f +
-      cos(worldX * 0.11f - timeSec * 1.15f) * 0.28f
+  /**
+   * Calm ocean surface height for Layer 2 (Sea).
+   * Flat at [SEA_SURFACE_Y] unless disturbed by dynamic [ripples].
+   */
+  fun seaWaveHeightAt(
+    worldX: Float,
+    timeSec: Float,
+    ripples: List<SeaRipple> = emptyList(),
+  ): Float {
+    if (ripples.isEmpty()) return SEA_SURFACE_Y
+    var h = SEA_SURFACE_Y
+    for (r in ripples) {
+      val age = timeSec - r.birthTimeSec
+      if (age < 0f) continue
+      val front = age * r.speed
+      if (front > r.maxRadius + 3f) continue
+      val dist = abs(worldX - r.x)
+      val delta = dist - front
+      if (abs(delta) > 4.0f) continue
+      val lifeFade = (1f - front / (r.maxRadius + 3f)).coerceIn(0f, 1f)
+      val envelope = exp(-((delta / 1.15f) * (delta / 1.15f)))
+      h += r.amplitude * lifeFade * lifeFade * envelope * sin(-delta * 3.6f)
+    }
+    return h
+  }
 
   /** Procedural deep sea floor heightfield for Layer 2 (Sea). */
   fun seaFloorHeightAt(worldX: Float): Float =

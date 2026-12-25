@@ -208,7 +208,8 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       AppMode.GROUNDS -> {
         GroundsScreen(
           groundsState = uiState.groundsState,
-          groundsLayer = uiState.groundsLayer,
+          groundsLayer = uiState.groundsSpawnedLayer,
+          viewedLayer = uiState.groundsViewedLayer,
           vehicleParts = uiState.vehicleParts,
           components = uiState.components,
           placingComponent = uiState.placingUiComponent,
@@ -253,6 +254,9 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           onUpdateWheelWedged = viewModel::updateSelectedWheelWedged,
           onUpdateWheelFlipWedge = viewModel::updateSelectedWheelFlipWedge,
           onUpdateRadarVision = viewModel::updateSelectedRadarVision,
+          onUpdateSeparatorForce = viewModel::updateSelectedSeparatorForce,
+          onUpdateSuspensionStiffness = viewModel::updateSelectedSuspensionStiffness,
+          onUpdateSuspensionDamping = viewModel::updateSelectedSuspensionDamping,
           onPan = viewModel::panVehicleCanvas,
           onZoom = viewModel::zoomVehicleCanvas,
           modifier = Modifier.fillMaxSize(),
@@ -415,7 +419,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
     if (uiState.placingUiComponentId == null) {
       val headerLayer =
         if (uiState.appMode == AppMode.GROUNDS) {
-          if (uiState.groundsLayer == GroundsLayer.SEA) 2 else 1
+          if (uiState.groundsViewedLayer == GroundsLayer.SEA) 2 else 1
         } else {
           uiState.activeBuildLayer
         }

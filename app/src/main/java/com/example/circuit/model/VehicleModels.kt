@@ -27,6 +27,7 @@ enum class VehiclePartType(
   val displayName: String,
   val shortLabel: String,
   val category: VehicleCategory,
+  val subcategory: String? = null,
   val defaultWidth: Float,
   val defaultHeight: Float,
   val uniformScale: Boolean,
@@ -204,6 +205,71 @@ enum class VehiclePartType(
         ),
       ),
   ),
+  IONEX(
+    displayName = "Ionex",
+    shortLabel = "ION",
+    category = VehicleCategory.MOVEMENT,
+    subcategory = "Propulsion",
+    defaultWidth = 1f,
+    defaultHeight = 2f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 4f,
+    baseDensity = 0.9f,
+    buoyancyFactor = 0.9f,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "thrust",
+          label = "Thrust",
+          signalType = SignalType.NUMBER,
+          direction = NodeDirection.INPUT,
+          description = "Thrust magnitude (auto-adjusts output force)",
+        ),
+        ContentConnectionPortSpec(
+          id = "power",
+          label = "Power",
+          signalType = SignalType.NUMBER,
+          direction = NodeDirection.INPUT,
+          description = "Power percentage used (0-100%)",
+        ),
+      ),
+  ),
+  SEPARATOR(
+    displayName = "Seperator",
+    shortLabel = "SEP",
+    category = VehicleCategory.CONTROL,
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 4f,
+    baseDensity = 1.0f,
+    buoyancyFactor = 1.0f,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "activate",
+          label = "Separate",
+          signalType = SignalType.BOOL,
+          direction = NodeDirection.INPUT,
+          description = "Separates welded parts with configured force",
+        ),
+      ),
+  ),
+  SUSPENSION(
+    displayName = "Suspension",
+    shortLabel = "SUS",
+    category = VehicleCategory.CONTROL,
+    subcategory = "Physics",
+    defaultWidth = 1f,
+    defaultHeight = 2f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 4f,
+    baseDensity = 0.85f,
+    buoyancyFactor = 1.05f,
+  ),
 }
 
 data class VehiclePart(
@@ -222,6 +288,9 @@ data class VehiclePart(
   val radarVisionDegrees: Float = 60f,
   val buildLayer: Int = 1, // 1 = Collidements (vehicles), 2 = Background (Structure only)
   val rotationAngleDeg: Float? = null, // Custom rotation degrees when using non-90° rotation step
+  val separatorForce: Float = 320f, // Force impulse (N) applied when Seperator activates
+  val suspensionStiffness: Float = 65f, // Spring stiffness for Suspension strut
+  val suspensionDamping: Float = 12f, // Damping coefficient for Suspension strut
 ) {
   val effectiveRotationDeg: Float
     get() = rotationAngleDeg ?: (rotationSteps * 90f)
@@ -349,6 +418,31 @@ data class ServoGroupState(
   val invalidSplitPartIds: Set<String> = emptySet(),
 )
 
+data class SeaRipple(
+  val x: Float,
+  val birthTimeSec: Float,
+  val amplitude: Float,
+  val speed: Float = 5.4f,
+  val maxRadius: Float = 14f,
+)
+
+enum class GroundsParticleKind {
+  ION_TRAIL,
+  STEAM,
+  BUBBLE,
+}
+
+data class GroundsVfxParticle(
+  val kind: GroundsParticleKind,
+  val x: Float,
+  val y: Float,
+  val vx: Float,
+  val vy: Float,
+  val ageSec: Float,
+  val maxAgeSec: Float,
+  val radius: Float,
+)
+
 data class RigidBodyState(
   val bodyId: String,
   val partIds: List<String>,
@@ -380,11 +474,13 @@ data class RigidBodyState(
   val activeSpeedCmd: Float = 0f,
   val activeTorqueCmd: Float = 0f,
   val servoStates: Map<String, ServoGroupState> = emptyMap(),
+  val servoAngularVelocity: Map<String, Float> = emptyMap(),
   val partBodyAnglesRad: Map<String, Float> = emptyMap(),
   val partHeat: Map<String, Float> = emptyMap(),
   val maxHeat: Float = 0f,
   val buoyancyForce: Float = 0f,
   val submergedRatio: Float = 0f,
+  val suspensionCompressions: Map<String, Float> = emptyMap(),
   val partWorldCenters: Map<String, Pair<Float, Float>> = emptyMap(),
 )
 
@@ -424,5 +520,12 @@ data class GroundsPhysicsState(
   val partWorldCenters: Map<String, Pair<Float, Float>> = emptyMap(),
   val radarTargets: Map<String, Pair<Float, Float>> = emptyMap(),
   val servoAnglesRad: Map<String, Float> = emptyMap(),
+  val servoAngularVelocity: Map<String, Float> = emptyMap(),
+  val activeIonexThrust: Map<String, Float> = emptyMap(),
+  val triggeredSeparatorIds: Set<String> = emptySet(),
+  val suspensionCompressions: Map<String, Float> = emptyMap(),
+  val seaRipples: List<SeaRipple> = emptyList(),
+  val vfxParticles: List<GroundsVfxParticle> = emptyList(),
+  val lastBubbleEmitTime: Map<String, Float> = emptyMap(),
   val bodies: List<RigidBodyState> = emptyList(),
 )

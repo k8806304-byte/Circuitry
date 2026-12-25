@@ -2718,4 +2718,230 @@ class CircuitSimulatorTest {
     assertEquals(2, decodedRot.buildLayer)
     assertEquals(30f, decodedRot.rotationAngleDeg ?: -1f, 0.01f)
   }
+
+  @Test
+  fun v2_6_dynamic_servo_calm_sea_ionex_separator_suspension_and_ocean_vfx() {
+    // 1. Calm ripple-reactive Sea: flat 0f with no ripples, non-zero wave when ripple is active
+    assertEquals(0f, com.example.circuit.engine.GroundsPhysicsEngine.seaWaveHeightAt(0f, 1.5f), 1e-5f)
+    assertEquals(0f, com.example.circuit.engine.GroundsPhysicsEngine.seaWaveHeightAt(12.3f, 8.2f), 1e-5f)
+    val ripple = com.example.circuit.model.SeaRipple(x = 0f, birthTimeSec = 1.0f, amplitude = 0.5f)
+    val rippleWaveH =
+      com.example.circuit.engine.GroundsPhysicsEngine.seaWaveHeightAt(
+        worldX = 1.5f,
+        timeSec = 1.3f,
+        ripples = listOf(ripple),
+      )
+    assertTrue("Active ripple must displace calm sea surface: h=$rippleWaveH", kotlin.math.abs(rippleWaveH) > 0.01f)
+
+    // 2. Dynamic Servo actuation: angular velocity drives arm smoothly toward target angle
+    val servo =
+      com.example.circuit.model.VehiclePart(
+        id = "srv",
+        type = com.example.circuit.model.VehiclePartType.SERVO,
+        gridX = 0f,
+        gridY = 0f,
+        rotationSteps = 0, // top is -Y
+      )
+    val arm =
+      com.example.circuit.model.VehiclePart(
+        id = "arm",
+        type = com.example.circuit.model.VehiclePartType.BLOCK_1X1,
+        gridX = 0f,
+        gridY = -1f,
+      )
+    val sideWall =
+      com.example.circuit.model.VehiclePart(
+        id = "wall",
+        type = com.example.circuit.model.VehiclePartType.BLOCK_1X1,
+        gridX = 1f,
+        gridY = -1f,
+        width = 1f,
+        height = 1f,
+      )
+    val srvWeld = com.example.circuit.model.VehicleWeld(partAId = "srv", partBId = "arm")
+    val cAng = CircuitComponent(id = "cAng", type = ComponentType.CONSTANT, gridX = 0, gridY = 0, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 90.0))
+    val soAng = CircuitComponent(id = "soAng", type = ComponentType.SOURCE_OUTPUT, gridX = 2, gridY = 0, connectionTag = "010")
+    val steppedAng = CircuitSimulator.step(listOf(cAng, soAng), listOf(Wire(fromComponentId = "cAng", fromPortId = "out", toComponentId = "soAng", toPortId = "in")), 100L)
+    val srvConn = listOf(com.example.circuit.model.VehicleConnection(id = "sv1", fromComponentId = "soAng", fromPortId = "out", toVehiclePartId = "srv", toInputId = "angle"))
+
+    // Detached weld silently falls back (hidden validation)
+    val floating = arm.copy(id = "flt_arm", gridX = 6f, gridY = -6f)
+    val floatClusters =
+      com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(
+        parts = listOf(servo, floating),
+        welds = listOf(com.example.circuit.model.VehicleWeld(partAId = "srv", partBId = "flt_arm")),
+      )
+    assertTrue(
+      "Detached part welded to Servo must not be included in controlledPartIds",
+      floatClusters.flatMap { it.servoGroups }.none { "flt_arm" in it.controlledPartIds },
+    )
+
+    // Dynamic slew toward 90 deg (with free space)
+    val freeClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(servo, arm), listOf(srvWeld))
+    var srvState = com.example.circuit.model.GroundsPhysicsState()
+    srvState = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(srvState, listOf(servo, arm), srvConn, steppedAng, 0.04f, freeClusters, listOf(srvWeld))
+    assertTrue(
+      "Dynamic Servo must build non-zero angular velocity: ${srvState.servoAngularVelocity["srv"]}",
+      kotlin.math.abs(srvState.servoAngularVelocity["srv"] ?: 0f) > 0.05f,
+    )
+    repeat(20) {
+      srvState = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(srvState, listOf(servo, arm), srvConn, steppedAng, 0.04f, freeClusters, listOf(srvWeld))
+    }
+    assertTrue(
+      "Dynamic Servo must advance toward target angle: ${srvState.servoAnglesRad["srv"]}",
+      (srvState.servoAnglesRad["srv"] ?: 0f) > 0.4f,
+    )
+
+    // Anti-noclip: side obstacle welded to Servo base stops arm from clipping through
+    val sideBaseWall = sideWall.copy(gridX = 1f, gridY = 0f)
+    val wallWeld = com.example.circuit.model.VehicleWeld(partAId = "srv", partBId = "wall")
+    val obsClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(servo, arm, sideBaseWall), listOf(srvWeld, wallWeld))
+    var obsState = com.example.circuit.model.GroundsPhysicsState()
+    repeat(15) {
+      obsState = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(obsState, listOf(servo, arm, sideBaseWall), srvConn, steppedAng, 0.04f, obsClusters, listOf(srvWeld, wallWeld))
+    }
+    assertTrue(
+      "Servo anti-noclip must prevent arm from sweeping fully through adjacent wall: angle=${obsState.servoAnglesRad["srv"]}",
+      (obsState.servoAnglesRad["srv"] ?: 0f) < 1.3f,
+    )
+
+    // 3. Ionex propulsion (Thrust x Power%) + blue Ion trail + underwater steam/bubbles/ripples
+    val ionex =
+      com.example.circuit.model.VehiclePart(
+        id = "ion1",
+        type = com.example.circuit.model.VehiclePartType.IONEX,
+        gridX = 0f,
+        gridY = 0f,
+        rotationSteps = 0, // pushes +Y upward, nozzle faces -Y
+      )
+    assertEquals("Propulsion", com.example.circuit.model.VehiclePartType.IONEX.subcategory)
+    val cThr = CircuitComponent(id = "cThr", type = ComponentType.CONSTANT, gridX = 0, gridY = 0, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 120.0))
+    val soThr = CircuitComponent(id = "soThr", type = ComponentType.SOURCE_OUTPUT, gridX = 2, gridY = 0, connectionTag = "020")
+    val cPwr = CircuitComponent(id = "cPwr", type = ComponentType.CONSTANT, gridX = 0, gridY = 2, config = ComponentConfig(constantMode = ConstantMode.NUMBER, constantNumber = 50.0))
+    val soPwr = CircuitComponent(id = "soPwr", type = ComponentType.SOURCE_OUTPUT, gridX = 2, gridY = 2, connectionTag = "021")
+    val ionComps =
+      CircuitSimulator.step(
+        listOf(cThr, soThr, cPwr, soPwr),
+        listOf(
+          Wire(fromComponentId = "cThr", fromPortId = "out", toComponentId = "soThr", toPortId = "in"),
+          Wire(fromComponentId = "cPwr", fromPortId = "out", toComponentId = "soPwr", toPortId = "in"),
+        ),
+        100L,
+      )
+    val ionConns =
+      listOf(
+        com.example.circuit.model.VehicleConnection(id = "it1", fromComponentId = "soThr", fromPortId = "out", toVehiclePartId = "ion1", toInputId = "thrust"),
+        com.example.circuit.model.VehicleConnection(id = "ip1", fromComponentId = "soPwr", fromPortId = "out", toVehiclePartId = "ion1", toInputId = "power"),
+      )
+    val ionClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(ionex), emptyList())
+    var ionAirState = com.example.circuit.model.GroundsPhysicsState(vehicleX = 0f, vehicleY = 4f)
+    repeat(6) {
+      ionAirState = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(ionAirState, listOf(ionex), ionConns, ionComps, 0.04f, ionClusters)
+    }
+    assertEquals("Ionex effective thrust must equal Thrust * (Power / 100) = 60", 60f, ionAirState.activeIonexThrust["ion1"] ?: 0f, 0.1f)
+    assertTrue("Ionex must accelerate upward", ionAirState.vy > 0f)
+    assertTrue("Ionex must emit blue ION_TRAIL VFX", ionAirState.vfxParticles.any { it.kind == com.example.circuit.model.GroundsParticleKind.ION_TRAIL })
+
+    // Underwater Ionex in calm Sea emits STEAM, spaced BUBBLE, and SeaRipple
+    var ionSeaState =
+      com.example.circuit.model.GroundsPhysicsState(
+        vehicleX = 0f,
+        vehicleY = -2f,
+        layer = com.example.circuit.model.GroundsLayer.SEA,
+        bodies =
+          listOf(
+            com.example.circuit.model.RigidBodyState(
+              bodyId = ionClusters.first().bodyId,
+              partIds = listOf("ion1"),
+              comX = 0f,
+              comY = -1.5f,
+              comGridX = ionClusters.first().massProps.comGridX,
+              comGridY = ionClusters.first().massProps.comGridY,
+            ),
+          ),
+      )
+    repeat(8) {
+      ionSeaState =
+        com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+          state = ionSeaState,
+          parts = listOf(ionex),
+          connections = ionConns,
+          components = ionComps,
+          dtSec = 0.05f,
+          cachedClusters = ionClusters,
+          layer = com.example.circuit.model.GroundsLayer.SEA,
+          simTimeSec = ionSeaState.seaTimeSec,
+        )
+    }
+    assertTrue("Underwater Ionex must emit STEAM puffs", ionSeaState.vfxParticles.any { it.kind == com.example.circuit.model.GroundsParticleKind.STEAM })
+    assertTrue("Underwater Ionex must emit spaced BUBBLE particles", ionSeaState.vfxParticles.any { it.kind == com.example.circuit.model.GroundsParticleKind.BUBBLE })
+    assertTrue("Underwater Ionex must generate calm ocean SeaRipples", ionSeaState.seaRipples.isNotEmpty())
+
+    // 4. Separator rising-edge detachment + impulse + Suspension Physics subcategory
+    val base = com.example.circuit.model.VehiclePart(id = "base", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = 1f)
+    val sep = com.example.circuit.model.VehiclePart(id = "sep", type = com.example.circuit.model.VehiclePartType.SEPARATOR, gridX = 0f, gridY = 0f, rotationSteps = 0, separatorForce = 600f)
+    val payload = com.example.circuit.model.VehiclePart(id = "pay", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = -1f)
+    val sepParts = listOf(base, sep, payload)
+    val cBool = CircuitComponent(id = "cBool", type = ComponentType.CONSTANT, gridX = 0, gridY = 0, config = ComponentConfig(constantMode = ConstantMode.BOOL, constantBool = true))
+    val soBool = CircuitComponent(id = "soBool", type = ComponentType.SOURCE_OUTPUT, gridX = 2, gridY = 0, connectionTag = "030")
+    val sepComps = CircuitSimulator.step(listOf(cBool, soBool), listOf(Wire(fromComponentId = "cBool", fromPortId = "out", toComponentId = "soBool", toPortId = "in")), 100L)
+    val sepConns = listOf(com.example.circuit.model.VehicleConnection(id = "sc1", fromComponentId = "soBool", fromPortId = "out", toVehiclePartId = "sep", toInputId = "activate"))
+    val sepClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(sepParts, emptyList())
+    assertEquals("Before activation, stacked parts form 1 body", 1, sepClusters.size)
+    val sepAfter = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(com.example.circuit.model.GroundsPhysicsState(), sepParts, sepConns, sepComps, 0.05f, sepClusters, emptyList())
+    assertTrue("Separator must record triggered ID", "sep" in sepAfter.triggeredSeparatorIds)
+    assertEquals("Separator must split top payload into separate rigid body", 2, sepAfter.bodies.size)
+    val payBody = sepAfter.bodies.first { "pay" in it.partIds }
+    assertTrue("Detached payload must receive upward impulse: vy=${payBody.vy}", payBody.vy > 1f)
+
+    // 5. Suspension spring-damper & Physics subcategory + save codec round-trip
+    assertEquals("Physics", com.example.circuit.model.VehiclePartType.SUSPENSION.subcategory)
+    assertTrue("Suspension has no input ports", com.example.circuit.model.VehiclePartType.SUSPENSION.connectionPorts.isEmpty())
+    val sus =
+      com.example.circuit.model.VehiclePart(
+        id = "sus1",
+        type = com.example.circuit.model.VehiclePartType.SUSPENSION,
+        gridX = 0f,
+        gridY = 0f,
+        suspensionStiffness = 120f,
+        suspensionDamping = 18f,
+      )
+    val susClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(sus), emptyList())
+    val susInit =
+      com.example.circuit.model.GroundsPhysicsState(
+        bodies =
+          listOf(
+            com.example.circuit.model.RigidBodyState(
+              bodyId = susClusters.first().bodyId,
+              partIds = listOf("sus1"),
+              comX = 0f,
+              comY = 0.7f,
+              vy = -3f,
+              comGridX = susClusters.first().massProps.comGridX,
+              comGridY = susClusters.first().massProps.comGridY,
+            ),
+          ),
+      )
+    val susAfter = com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(susInit, listOf(sus), emptyList(), emptyList(), 0.04f, susClusters)
+    assertTrue("Compressed Suspension must populate compression ratio: ${susAfter.suspensionCompressions["sus1"]}", (susAfter.suspensionCompressions["sus1"] ?: 0f) > 0f)
+
+    val enc =
+      CircuitSaveCodec.encode(
+        SavedCircuitSnapshot(
+          appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+          components = emptyList(),
+          wires = emptyList(),
+          vehicleParts = listOf(ionex, sep, sus),
+        ),
+      )
+    val dec = CircuitSaveCodec.decode(enc).getOrThrow()
+    assertEquals(600f, dec.vehicleParts.first { it.id == "sep" }.separatorForce, 0.01f)
+    assertEquals(120f, dec.vehicleParts.first { it.id == "sus1" }.suspensionStiffness, 0.01f)
+    assertEquals(18f, dec.vehicleParts.first { it.id == "sus1" }.suspensionDamping, 0.01f)
+
+    // 6. Grounds spawned vs viewed layer defaults
+    val ui = com.example.circuit.viewmodel.CircuitUiState()
+    assertEquals(com.example.circuit.model.GroundsLayer.INGROUNDS, ui.groundsSpawnedLayer)
+    assertEquals(com.example.circuit.model.GroundsLayer.INGROUNDS, ui.groundsViewedLayer)
+  }
 }

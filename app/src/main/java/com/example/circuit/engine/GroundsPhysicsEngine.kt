@@ -8,6 +8,7 @@ import com.example.circuit.engine.physics.VehicleHitboxes
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.GroundsLayer
 import com.example.circuit.model.GroundsPhysicsState
+import com.example.circuit.model.SeaRipple
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.VehicleConnection
 import com.example.circuit.model.VehiclePart
@@ -34,7 +35,11 @@ object GroundsPhysicsEngine {
 
   fun terrainSlopeAngleAt(worldX: Float): Float = GroundsTerrain.terrainSlopeAngleAt(worldX)
 
-  fun seaWaveHeightAt(worldX: Float, timeSec: Float): Float = GroundsTerrain.seaWaveHeightAt(worldX, timeSec)
+  fun seaWaveHeightAt(
+    worldX: Float,
+    timeSec: Float,
+    ripples: List<SeaRipple> = emptyList(),
+  ): Float = GroundsTerrain.seaWaveHeightAt(worldX, timeSec, ripples)
 
   fun seaFloorHeightAt(worldX: Float): Float = GroundsTerrain.seaFloorHeightAt(worldX)
 
@@ -44,7 +49,8 @@ object GroundsPhysicsEngine {
   fun clusterParts(
     parts: List<VehiclePart>,
     welds: List<VehicleWeld> = emptyList(),
-  ): List<BodyCluster> = VehicleHitboxes.clusterParts(parts, welds)
+    detachedSeparatorIds: Set<String> = emptySet(),
+  ): List<BodyCluster> = VehicleHitboxes.clusterParts(parts, welds, detachedSeparatorIds)
 
   fun computeMassProperties(parts: List<VehiclePart>): BodyMassProperties =
     VehicleHitboxes.computeMassProperties(parts)
@@ -150,9 +156,22 @@ object GroundsPhysicsEngine {
     welds: List<VehicleWeld> = emptyList(),
     layer: GroundsLayer = state.layer,
     simTimeSec: Float = state.seaTimeSec,
+    allParts: List<VehiclePart> = parts,
+    weldsRef: List<VehicleWeld> = welds,
   ): GroundsPhysicsState {
     if (parts.isEmpty()) return GroundsPhysicsState(layer = layer, seaTimeSec = simTimeSec + dtSec)
-    val clusters = cachedClusters ?: VehicleHitboxes.clusterParts(parts, welds)
-    return RigidBodySolver.step(state, clusters, connections, components, dtSec, layer, simTimeSec)
+    val clusters =
+      cachedClusters ?: VehicleHitboxes.clusterParts(parts, welds, state.triggeredSeparatorIds)
+    return RigidBodySolver.step(
+      state = state,
+      clusters = clusters,
+      connections = connections,
+      components = components,
+      dtSec = dtSec,
+      layer = layer,
+      simTimeSec = simTimeSec,
+      allParts = allParts,
+      welds = weldsRef,
+    )
   }
 }

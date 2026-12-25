@@ -74,6 +74,12 @@ object VehicleHitboxes {
       else -> Vec2f(-1f, 0f)
     }
 
+  /** Continuous unit "top" direction vector in Build-grid (Y-down) coordinates honoring [VehiclePart.effectiveRotationDeg]. */
+  fun partTopDirectionGridDeg(angleDeg: Float): Vec2f {
+    val rad = Math.toRadians(angleDeg.toDouble())
+    return Vec2f(sin(rad).toFloat(), -cos(rad).toFloat())
+  }
+
   /**
    * Returns normalized grid-space (Y-down) polygon vertices for a part's exact visual shape,
    * supporting all 4 rotations (0=Up, 1=Right, 2=Down, 3=Left) and upside-down wheel wedges.
@@ -93,6 +99,9 @@ object VehicleHitboxes {
         VehiclePartType.RADAR,
         VehiclePartType.HEAT_SEEKER_RADAR,
         VehiclePartType.SERVO,
+        VehiclePartType.IONEX,
+        VehiclePartType.SEPARATOR,
+        VehiclePartType.SUSPENSION,
         -> listOf(Vec2f(x0, y0), Vec2f(x1, y0), Vec2f(x1, y1), Vec2f(x0, y1))
 
         VehiclePartType.WEDGE_1X1 ->
@@ -205,6 +214,9 @@ object VehicleHitboxes {
           VehiclePartType.RADAR,
           VehiclePartType.HEAT_SEEKER_RADAR,
           VehiclePartType.SERVO,
+          VehiclePartType.IONEX,
+          VehiclePartType.SEPARATOR,
+          VehiclePartType.SUSPENSION,
           -> (part.width * part.width + part.height * part.height) / 12f
           VehiclePartType.WEDGE_1X1 -> (part.width * part.width + part.height * part.height) / 18f
           VehiclePartType.WHEEL_2X2 -> {
@@ -260,6 +272,7 @@ object VehicleHitboxes {
   fun clusterParts(
     parts: List<VehiclePart>,
     welds: List<VehicleWeld> = emptyList(),
+    detachedSeparatorIds: Set<String> = emptySet(),
   ): List<BodyCluster> {
     // Only Layer 1 parts participate in collisions & rigid-body clustering;
     // Layer 2 parts are decorative background Structure elements.
@@ -267,10 +280,30 @@ object VehicleHitboxes {
     if (collidableParts.isEmpty()) return emptyList()
     val partById = collidableParts.associateBy { it.id }
 
-    // Filter valid welds whose endpoints both exist
+    fun isOnPartTopSide(host: VehiclePart, other: VehiclePart): Boolean {
+      val topDir = partTopDirectionGridDeg(host.effectiveRotationDeg)
+      val perpX = -topDir.y
+      val perpY = topDir.x
+      val dx = other.centerX - host.centerX
+      val dy = other.centerY - host.centerY
+      val topProj = dx * topDir.x + dy * topDir.y
+      val perpProj = abs(dx * perpX + dy * perpY)
+      return topProj > 0.15f && topProj >= perpProj * 0.55f
+    }
+
+    fun shouldSeverForSeparator(a: VehiclePart, b: VehiclePart): Boolean {
+      if (detachedSeparatorIds.isEmpty()) return false
+      if (a.type == VehiclePartType.SEPARATOR && a.id in detachedSeparatorIds && isOnPartTopSide(a, b)) return true
+      if (b.type == VehiclePartType.SEPARATOR && b.id in detachedSeparatorIds && isOnPartTopSide(b, a)) return true
+      return false
+    }
+
+    // Filter valid welds whose endpoints both exist (and sever triggered Separator top connections)
     val validWelds =
       welds.filter { w ->
-        w.partAId != w.partBId && partById.containsKey(w.partAId) && partById.containsKey(w.partBId)
+        val pa = partById[w.partAId]
+        val pb = partById[w.partBId]
+        w.partAId != w.partBId && pa != null && pb != null && !shouldSeverForSeparator(pa, pb)
       }
 
     // Build adjacency map for Type 2 (Weld tool)
@@ -310,6 +343,7 @@ object VehicleHitboxes {
         val a = autoParts[i]
         for (j in i + 1 until n) {
           val b = autoParts[j]
+          if (shouldSeverForSeparator(a, b)) continue
           val overlapX = a.gridX - touchMargin <= b.gridX + b.width && a.gridX + a.width + touchMargin >= b.gridX
           val overlapY = a.gridY - touchMargin <= b.gridY + b.height && a.gridY + a.height + touchMargin >= b.gridY
           if (overlapX && overlapY) {
@@ -358,24 +392,30 @@ object VehicleHitboxes {
           val servoMetas = mutableListOf<ServoGroupMeta>()
 
           for (servo in servos) {
-            val topDir = partTopDirectionGrid(servo.rotationSteps)
+            val topDir = partTopDirectionGridDeg(servo.effectiveRotationDeg)
             val perpX = -topDir.y
             val perpY = topDir.x
             val directNeighbors = weldAdj[servo.id].orEmpty().filter { it in compIds }
 
             val topSeeds = LinkedHashSet<String>()
             val sideOrBottomWelded = LinkedHashSet<String>()
+            val adjacencyPad = 0.65f
             for (nbId in directNeighbors) {
               val nb = partById[nbId] ?: continue
               val dx = nb.centerX - servo.centerX
               val dy = nb.centerY - servo.centerY
               val topProj = dx * topDir.x + dy * topDir.y
               val perpProj = abs(dx * perpX + dy * perpY)
-              // Part is strictly on top if center offset lies along the rotated top normal
-              if (topProj > 0.25f && topProj >= perpProj * 0.65f) {
+              // Silently verify the part is actually adjacent to the Servo's top face (hidden detection).
+              val isAdjacent =
+                servo.gridX - adjacencyPad <= nb.gridX + nb.width &&
+                  servo.gridX + servo.width + adjacencyPad >= nb.gridX &&
+                  servo.gridY - adjacencyPad <= nb.gridY + nb.height &&
+                  servo.gridY + servo.height + adjacencyPad >= nb.gridY
+              if (topProj > 0.25f && topProj >= perpProj * 0.65f && isAdjacent) {
                 topSeeds.add(nbId)
               } else {
-                // Sides and bottom are taken as Welded to the Servo's main body
+                // Sides and bottom (or detached distant weld) are silently kept solidly welded to main body
                 sideOrBottomWelded.add(nbId)
               }
             }

@@ -82,7 +82,10 @@ object CircuitSaveCodecImpl {
       sb.append("\"flipWedge\": ").append(part.flipWedge).append(", ")
       sb.append("\"tag\": ").append(encodeJsonString(part.tag)).append(", ")
       sb.append("\"radarVisionDegrees\": ").append(safeJsonNumber(part.radarVisionDegrees.toDouble())).append(", ")
-      sb.append("\"buildLayer\": ").append(part.buildLayer.coerceIn(1, 2))
+      sb.append("\"buildLayer\": ").append(part.buildLayer.coerceIn(1, 2)).append(", ")
+      sb.append("\"separatorForce\": ").append(safeJsonNumber(part.separatorForce.toDouble())).append(", ")
+      sb.append("\"suspensionStiffness\": ").append(safeJsonNumber(part.suspensionStiffness.toDouble())).append(", ")
+      sb.append("\"suspensionDamping\": ").append(safeJsonNumber(part.suspensionDamping.toDouble()))
       if (part.rotationAngleDeg != null) {
         sb.append(", \"rotationAngleDeg\": ").append(safeJsonNumber(part.rotationAngleDeg.toDouble()))
       }
@@ -224,6 +227,9 @@ object CircuitSaveCodecImpl {
           val radarVision = ((map["radarVisionDegrees"] as? Number)?.toFloat() ?: 60f).coerceIn(5f, 360f)
           val buildLayer = ((map["buildLayer"] as? Number)?.toInt() ?: 1).coerceIn(1, 2)
           val rotationAngleDeg = (map["rotationAngleDeg"] as? Number)?.toFloat()
+          val separatorForce = ((map["separatorForce"] as? Number)?.toFloat() ?: 320f).coerceIn(50f, 1500f)
+          val suspensionStiffness = ((map["suspensionStiffness"] as? Number)?.toFloat() ?: 65f).coerceIn(10f, 200f)
+          val suspensionDamping = ((map["suspensionDamping"] as? Number)?.toFloat() ?: 12f).coerceIn(1f, 40f)
           VehiclePart(
             id = id,
             type = type,
@@ -240,6 +246,9 @@ object CircuitSaveCodecImpl {
             radarVisionDegrees = radarVision,
             buildLayer = buildLayer,
             rotationAngleDeg = rotationAngleDeg,
+            separatorForce = separatorForce,
+            suspensionStiffness = suspensionStiffness,
+            suspensionDamping = suspensionDamping,
           )
         }
       val partIds = vehicleParts.map { it.id }.toSet()

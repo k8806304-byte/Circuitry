@@ -59,6 +59,7 @@ import com.example.circuit.engine.GroundsPhysicsEngine
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentType
 import com.example.circuit.model.GroundsLayer
+import com.example.circuit.model.GroundsParticleKind
 import com.example.circuit.model.GroundsPhysicsState
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.VehiclePart
@@ -70,6 +71,7 @@ import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.BorderSubtle
+import com.example.ui.theme.BubbleOutlineCyan
 import com.example.ui.theme.GridMajor
 import com.example.ui.theme.GridMinor
 import com.example.ui.theme.GroundsBaseplate
@@ -81,7 +83,10 @@ import com.example.ui.theme.GroundsGrassBright
 import com.example.ui.theme.GroundsGrassDeep
 import com.example.ui.theme.GroundsSkyHorizon
 import com.example.ui.theme.GroundsSkyTop
+import com.example.ui.theme.IonTrailBlue
+import com.example.ui.theme.IonTrailCore
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LayerMismatchHue
 import com.example.ui.theme.LowHueUiBorder
 import com.example.ui.theme.LowHueUiSurface
 import com.example.ui.theme.LowHueUiText
@@ -95,6 +100,7 @@ import com.example.ui.theme.SeaFloorLight
 import com.example.ui.theme.SeaSurfaceBright
 import com.example.ui.theme.SeaWaterDeep
 import com.example.ui.theme.SeaWaterTop
+import com.example.ui.theme.SteamVaporWhite
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfacePanel
 import com.example.ui.theme.TextMuted
@@ -110,6 +116,7 @@ import kotlin.math.roundToInt
 fun GroundsScreen(
   groundsState: GroundsPhysicsState,
   groundsLayer: GroundsLayer = GroundsLayer.INGROUNDS,
+  viewedLayer: GroundsLayer = groundsLayer,
   vehicleParts: List<VehiclePart>,
   components: List<CircuitComponent>,
   placingComponent: CircuitComponent?,
@@ -126,7 +133,9 @@ fun GroundsScreen(
   val partsById = remember(vehicleParts) { vehicleParts.associateBy { it.id } }
   val bgParts = remember(vehicleParts) { vehicleParts.filter { it.buildLayer == 2 } }
   val fgParts = remember(vehicleParts) { vehicleParts.filter { it.buildLayer == 1 } }
-  val isSea = groundsLayer == GroundsLayer.SEA
+  val isSea = viewedLayer == GroundsLayer.SEA
+  val isHuedOut = viewedLayer != groundsLayer
+  val vehicleAlpha = if (isHuedOut) 0.34f else 1f
 
   // Reusable draw objects to eliminate per-frame GC churn
   val dirtPath = remember { Path() }
@@ -374,7 +383,8 @@ fun GroundsScreen(
                   isSelected = false,
                   wheelAngleRad = body.wheelAngleRad,
                   scratchPath = scratchPartPath,
-                  alphaMultiplier = 0.62f,
+                  alphaMultiplier = 0.62f * vehicleAlpha,
+                  suspensionCompression = groundsState.suspensionCompressions[bgPart.id] ?: 0f,
                 )
               }
             }
@@ -395,7 +405,16 @@ fun GroundsScreen(
                 wheelAngleRad = body.wheelAngleRad,
                 scratchPath = scratchPartPath,
                 partHeat = body.partHeat[partId] ?: 0f,
+                alphaMultiplier = vehicleAlpha,
+                suspensionCompression = groundsState.suspensionCompressions[partId] ?: 0f,
               )
+              if (isHuedOut) {
+                drawRect(
+                  color = LayerMismatchHue.copy(alpha = 0.24f),
+                  topLeft = tl,
+                  size = Size(part.width * pxPerUnit, part.height * pxPerUnit),
+                )
+              }
             }
             // Draw Servo-controlled welded child groups rotated around each Servo pivot
             for (sState in body.servoStates.values) {
@@ -424,7 +443,16 @@ fun GroundsScreen(
                     wheelAngleRad = body.wheelAngleRad,
                     scratchPath = scratchPartPath,
                     partHeat = body.partHeat[cid] ?: 0f,
+                    alphaMultiplier = vehicleAlpha,
+                    suspensionCompression = groundsState.suspensionCompressions[cid] ?: 0f,
                   )
+                  if (isHuedOut) {
+                    drawRect(
+                      color = LayerMismatchHue.copy(alpha = 0.24f),
+                      topLeft = tl,
+                      size = Size(part.width * pxPerUnit, part.height * pxPerUnit),
+                    )
+                  }
                 }
               }
             }
@@ -451,13 +479,66 @@ fun GroundsScreen(
               isSelected = false,
               wheelAngleRad = groundsState.wheelAngleRad,
               scratchPath = scratchPartPath,
-              alphaMultiplier = if (part.buildLayer == 2) 0.62f else 1f,
+              alphaMultiplier = (if (part.buildLayer == 2) 0.62f else 1f) * vehicleAlpha,
             )
+            if (isHuedOut) {
+              drawRect(
+                color = LayerMismatchHue.copy(alpha = 0.24f),
+                topLeft = tl,
+                size = Size(part.width * pxPerUnit, part.height * pxPerUnit),
+              )
+            }
           }
         }
       }
 
-      // Translucent Sea water overlay drawn in front of submerged hulls for depth & wave animation
+      // Live VFX particles (Ionex blue trail, underwater evaporated steam, and evenly spaced bubbles)
+      for (p in groundsState.vfxParticles) {
+        val lifeFrac = (1f - p.ageSec / p.maxAgeSec).coerceIn(0f, 1f)
+        val sp = worldToScreen(p.x, p.y)
+        val rPx = (p.radius * pxPerUnit).coerceAtLeast(2f)
+        val alphaScale = if (isHuedOut) 0.35f else 1f
+        when (p.kind) {
+          GroundsParticleKind.ION_TRAIL -> {
+            drawCircle(
+              color = IonTrailBlue.copy(alpha = lifeFrac * 0.42f * alphaScale),
+              radius = rPx * 1.45f,
+              center = sp,
+            )
+            drawCircle(
+              color = IonTrailCore.copy(alpha = lifeFrac * 0.92f * alphaScale),
+              radius = rPx * 0.7f,
+              center = sp,
+            )
+          }
+          GroundsParticleKind.STEAM -> {
+            if (isSea) {
+              drawCircle(
+                color = SteamVaporWhite.copy(alpha = lifeFrac * 0.48f),
+                radius = rPx,
+                center = sp,
+              )
+            }
+          }
+          GroundsParticleKind.BUBBLE -> {
+            if (isSea) {
+              drawCircle(
+                color = BubbleOutlineCyan.copy(alpha = lifeFrac * 0.16f),
+                radius = rPx,
+                center = sp,
+              )
+              drawCircle(
+                color = BubbleOutlineCyan.copy(alpha = lifeFrac * 0.85f),
+                radius = rPx,
+                center = sp,
+                style = Stroke(width = 1.6f),
+              )
+            }
+          }
+        }
+      }
+
+      // Translucent calm ripple-reactive Sea water overlay drawn in front of submerged hulls
       if (isSea) {
         seaWaveFillPath.reset()
         seaWaveTopPath.reset()
@@ -466,7 +547,14 @@ fun GroundsScreen(
         var firstWave = true
         while (wx <= maxVisibleX + 2f) {
           val sx = worldToScreenX(wx)
-          val sy = worldToScreenY(GroundsPhysicsEngine.seaWaveHeightAt(wx, groundsState.seaTimeSec))
+          val sy =
+            worldToScreenY(
+              GroundsPhysicsEngine.seaWaveHeightAt(
+                worldX = wx,
+                timeSec = groundsState.seaTimeSec,
+                ripples = groundsState.seaRipples,
+              ),
+            )
           if (firstWave) {
             seaWaveFillPath.moveTo(sx, size.height)
             seaWaveFillPath.lineTo(sx, sy)

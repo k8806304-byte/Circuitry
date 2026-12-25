@@ -57,6 +57,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -105,6 +106,8 @@ import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.GridMajor
 import com.example.ui.theme.GridMinor
+import com.example.ui.theme.IonTrailBlue
+import com.example.ui.theme.IonTrailCore
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.ModeAccentBuild
 import com.example.ui.theme.NodeBoolOrange
@@ -112,8 +115,10 @@ import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeVectorPurple
 import com.example.ui.theme.ScaleHandleBlue
 import com.example.ui.theme.ScaleHandleRed
+import com.example.ui.theme.SeparatorAccentAmber
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfacePanel
+import com.example.ui.theme.SuspensionCoilMint
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -171,6 +176,9 @@ fun VehicleBuildWorkspace(
   onUpdateWheelWedged: (Boolean) -> Unit,
   onUpdateWheelFlipWedge: (Boolean) -> Unit,
   onUpdateRadarVision: (Float) -> Unit = {},
+  onUpdateSeparatorForce: (Float) -> Unit = {},
+  onUpdateSuspensionStiffness: (Float) -> Unit = {},
+  onUpdateSuspensionDamping: (Float) -> Unit = {},
   onPan: (Offset) -> Unit,
   onZoom: (Float) -> Unit,
   modifier: Modifier = Modifier,
@@ -295,6 +303,9 @@ fun VehicleBuildWorkspace(
         onUpdateWheelWedged = onUpdateWheelWedged,
         onUpdateWheelFlipWedge = onUpdateWheelFlipWedge,
         onUpdateRadarVision = onUpdateRadarVision,
+        onUpdateSeparatorForce = onUpdateSeparatorForce,
+        onUpdateSuspensionStiffness = onUpdateSuspensionStiffness,
+        onUpdateSuspensionDamping = onUpdateSuspensionDamping,
       )
     }
 
@@ -852,6 +863,7 @@ fun DrawScope.drawVehiclePartVisual(
   scratchPath: Path? = null,
   partHeat: Float = 0f,
   alphaMultiplier: Float = 1f,
+  suspensionCompression: Float = 0f,
 ) {
   val strokeColor = (if (isSelected) AccentCyan else VehicleBlockStroke).copy(alpha = alphaMultiplier)
   val strokeWidth = if (isSelected) 2.6f else 1.5f
@@ -1106,6 +1118,195 @@ fun DrawScope.drawVehiclePartVisual(
         else -> drawRect(color = NodeBoolOrange, topLeft = topLeft, size = Size(barThick, partSize.height))
       }
     }
+
+    VehiclePartType.IONEX -> {
+      val fillAlpha = alphaMultiplier
+      drawRoundRect(
+        color = VehicleBlockFill.copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(6f),
+      )
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else IonTrailBlue).copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(6f),
+        style = Stroke(width = strokeWidth + 0.3f),
+      )
+      val cx = topLeft.x + partSize.width * 0.5f
+      val cy = topLeft.y + partSize.height * 0.5f
+      val barThick = (minOf(partSize.width, partSize.height) * 0.14f).coerceAtLeast(3.5f)
+      // Directional top thrust bar & glowing nozzle chamber at opposite face
+      when (rot) {
+        0 -> {
+          drawRect(color = IonTrailBlue.copy(alpha = fillAlpha), topLeft = topLeft, size = Size(partSize.width, barThick))
+          drawRoundRect(
+            color = IonTrailCore.copy(alpha = 0.85f * fillAlpha),
+            topLeft = Offset(topLeft.x + partSize.width * 0.22f, topLeft.y + partSize.height * 0.72f),
+            size = Size(partSize.width * 0.56f, partSize.height * 0.22f),
+            cornerRadius = CornerRadius(4f),
+          )
+        }
+        1 -> {
+          drawRect(color = IonTrailBlue.copy(alpha = fillAlpha), topLeft = Offset(topLeft.x + partSize.width - barThick, topLeft.y), size = Size(barThick, partSize.height))
+          drawRoundRect(
+            color = IonTrailCore.copy(alpha = 0.85f * fillAlpha),
+            topLeft = Offset(topLeft.x + partSize.width * 0.06f, topLeft.y + partSize.height * 0.22f),
+            size = Size(partSize.width * 0.22f, partSize.height * 0.56f),
+            cornerRadius = CornerRadius(4f),
+          )
+        }
+        2 -> {
+          drawRect(color = IonTrailBlue.copy(alpha = fillAlpha), topLeft = Offset(topLeft.x, topLeft.y + partSize.height - barThick), size = Size(partSize.width, barThick))
+          drawRoundRect(
+            color = IonTrailCore.copy(alpha = 0.85f * fillAlpha),
+            topLeft = Offset(topLeft.x + partSize.width * 0.22f, topLeft.y + partSize.height * 0.06f),
+            size = Size(partSize.width * 0.56f, partSize.height * 0.22f),
+            cornerRadius = CornerRadius(4f),
+          )
+        }
+        else -> {
+          drawRect(color = IonTrailBlue.copy(alpha = fillAlpha), topLeft = topLeft, size = Size(barThick, partSize.height))
+          drawRoundRect(
+            color = IonTrailCore.copy(alpha = 0.85f * fillAlpha),
+            topLeft = Offset(topLeft.x + partSize.width * 0.72f, topLeft.y + partSize.height * 0.22f),
+            size = Size(partSize.width * 0.22f, partSize.height * 0.56f),
+            cornerRadius = CornerRadius(4f),
+          )
+        }
+      }
+      drawCircle(
+        color = IonTrailBlue.copy(alpha = 0.35f * fillAlpha),
+        radius = minOf(partSize.width, partSize.height) * 0.26f,
+        center = Offset(cx, cy),
+      )
+      drawCircle(
+        color = IonTrailCore.copy(alpha = fillAlpha),
+        radius = minOf(partSize.width, partSize.height) * 0.13f,
+        center = Offset(cx, cy),
+      )
+    }
+
+    VehiclePartType.SEPARATOR -> {
+      val fillAlpha = alphaMultiplier
+      drawRoundRect(
+        color = VehicleBlockFill.copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+      )
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else SeparatorAccentAmber).copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+        style = Stroke(width = strokeWidth + 0.35f),
+      )
+      val barThick = (minOf(partSize.width, partSize.height) * 0.2f).coerceAtLeast(4f)
+      // Hazard split-seam bar on the separating top face
+      when (rot) {
+        0 -> {
+          drawRect(color = SeparatorAccentAmber.copy(alpha = fillAlpha), topLeft = topLeft, size = Size(partSize.width, barThick))
+          drawLine(
+            color = AmoledBlack.copy(alpha = 0.75f * fillAlpha),
+            start = Offset(topLeft.x + 3f, topLeft.y + barThick + 2f),
+            end = Offset(topLeft.x + partSize.width - 3f, topLeft.y + barThick + 2f),
+            strokeWidth = 2f,
+          )
+        }
+        1 -> {
+          drawRect(color = SeparatorAccentAmber.copy(alpha = fillAlpha), topLeft = Offset(topLeft.x + partSize.width - barThick, topLeft.y), size = Size(barThick, partSize.height))
+          drawLine(
+            color = AmoledBlack.copy(alpha = 0.75f * fillAlpha),
+            start = Offset(topLeft.x + partSize.width - barThick - 2f, topLeft.y + 3f),
+            end = Offset(topLeft.x + partSize.width - barThick - 2f, topLeft.y + partSize.height - 3f),
+            strokeWidth = 2f,
+          )
+        }
+        2 -> {
+          drawRect(color = SeparatorAccentAmber.copy(alpha = fillAlpha), topLeft = Offset(topLeft.x, topLeft.y + partSize.height - barThick), size = Size(partSize.width, barThick))
+          drawLine(
+            color = AmoledBlack.copy(alpha = 0.75f * fillAlpha),
+            start = Offset(topLeft.x + 3f, topLeft.y + partSize.height - barThick - 2f),
+            end = Offset(topLeft.x + partSize.width - 3f, topLeft.y + partSize.height - barThick - 2f),
+            strokeWidth = 2f,
+          )
+        }
+        else -> {
+          drawRect(color = SeparatorAccentAmber.copy(alpha = fillAlpha), topLeft = topLeft, size = Size(barThick, partSize.height))
+          drawLine(
+            color = AmoledBlack.copy(alpha = 0.75f * fillAlpha),
+            start = Offset(topLeft.x + barThick + 2f, topLeft.y + 3f),
+            end = Offset(topLeft.x + barThick + 2f, topLeft.y + partSize.height - 3f),
+            strokeWidth = 2f,
+          )
+        }
+      }
+      // Center opposing chevrons indicating separation force
+      val cx = topLeft.x + partSize.width * 0.5f
+      val cy = topLeft.y + partSize.height * 0.54f
+      val half = minOf(partSize.width, partSize.height) * 0.16f
+      val chevPath = scratchPath?.apply { reset() } ?: Path()
+      chevPath.moveTo(cx - half, cy + half * 0.5f)
+      chevPath.lineTo(cx, cy - half * 0.5f)
+      chevPath.lineTo(cx + half, cy + half * 0.5f)
+      drawPath(
+        path = chevPath,
+        color = SeparatorAccentAmber.copy(alpha = fillAlpha),
+        style = Stroke(width = 2.4f),
+      )
+    }
+
+    VehiclePartType.SUSPENSION -> {
+      val fillAlpha = alphaMultiplier
+      val compPx = (suspensionCompression.coerceIn(0f, 0.48f)) * partSize.height
+      val capH = (partSize.height * 0.16f).coerceAtLeast(4f)
+      val topCapY = topLeft.y + compPx * 0.65f
+      val botCapY = topLeft.y + partSize.height - capH
+      // Inner piston housing
+      drawRoundRect(
+        color = VehicleBlockFill.copy(alpha = 0.85f * fillAlpha),
+        topLeft = Offset(topLeft.x + partSize.width * 0.12f, topCapY),
+        size = Size(partSize.width * 0.76f, (botCapY + capH - topCapY).coerceAtLeast(capH)),
+        cornerRadius = CornerRadius(4f),
+      )
+      // Zig-zag compressing mint coil spring
+      val springTop = topCapY + capH
+      val springBot = botCapY
+      val springSpan = (springBot - springTop).coerceAtLeast(6f)
+      val coils = 4
+      val coilPath = scratchPath?.apply { reset() } ?: Path()
+      val leftX = topLeft.x + partSize.width * 0.2f
+      val rightX = topLeft.x + partSize.width * 0.8f
+      val midX = topLeft.x + partSize.width * 0.5f
+      coilPath.moveTo(midX, springTop)
+      for (i in 0 until coils) {
+        val t1 = springTop + (i + 0.25f) * (springSpan / coils)
+        val t2 = springTop + (i + 0.75f) * (springSpan / coils)
+        coilPath.lineTo(leftX, t1)
+        coilPath.lineTo(rightX, t2)
+      }
+      coilPath.lineTo(midX, springBot)
+      drawPath(
+        path = coilPath,
+        color = SuspensionCoilMint.copy(alpha = fillAlpha),
+        style = Stroke(width = 2.6f),
+      )
+      // Top & bottom mounting caps
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else SuspensionCoilMint).copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x + 2f, topCapY),
+        size = Size(partSize.width - 4f, capH),
+        cornerRadius = CornerRadius(3f),
+      )
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else VehicleBlockStroke).copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x + 2f, botCapY),
+        size = Size(partSize.width - 4f, capH),
+        cornerRadius = CornerRadius(3f),
+      )
+    }
   }
   }
   if (needsCustomRotate && customDeg != null) {
@@ -1275,6 +1476,9 @@ private fun VehicleConfigCornerPanel(
   onUpdateWheelWedged: (Boolean) -> Unit,
   onUpdateWheelFlipWedge: (Boolean) -> Unit,
   onUpdateRadarVision: (Float) -> Unit = {},
+  onUpdateSeparatorForce: (Float) -> Unit = {},
+  onUpdateSuspensionStiffness: (Float) -> Unit = {},
+  onUpdateSuspensionDamping: (Float) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   Column(
@@ -1422,7 +1626,92 @@ private fun VehicleConfigCornerPanel(
           )
         }
       }
+
+      if (selectedPart.type == VehiclePartType.SEPARATOR) {
+        CompactConfigSlider(
+          label = "Force",
+          valueText = "${selectedPart.separatorForce.roundToInt()} N",
+          value = selectedPart.separatorForce.coerceIn(50f, 1500f),
+          valueRange = 50f..1500f,
+          accentColor = SeparatorAccentAmber,
+          testTag = "config_separator_force_slider",
+          onValueChange = onUpdateSeparatorForce,
+        )
+      }
+
+      if (selectedPart.type == VehiclePartType.SUSPENSION) {
+        CompactConfigSlider(
+          label = "Stiffness",
+          valueText = "${selectedPart.suspensionStiffness.roundToInt()}",
+          value = selectedPart.suspensionStiffness.coerceIn(10f, 200f),
+          valueRange = 10f..200f,
+          accentColor = SuspensionCoilMint,
+          testTag = "config_suspension_stiffness_slider",
+          onValueChange = onUpdateSuspensionStiffness,
+        )
+        CompactConfigSlider(
+          label = "Damping",
+          valueText = "${selectedPart.suspensionDamping.roundToInt()}",
+          value = selectedPart.suspensionDamping.coerceIn(1f, 40f),
+          valueRange = 1f..40f,
+          accentColor = SuspensionCoilMint,
+          testTag = "config_suspension_damping_slider",
+          onValueChange = onUpdateSuspensionDamping,
+        )
+      }
     }
+  }
+}
+
+@Composable
+private fun CompactConfigSlider(
+  label: String,
+  valueText: String,
+  value: Float,
+  valueRange: ClosedFloatingPointRange<Float>,
+  accentColor: Color,
+  testTag: String,
+  onValueChange: (Float) -> Unit,
+) {
+  Column(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(8.dp))
+        .background(SurfaceCard)
+        .padding(horizontal = 8.dp, vertical = 4.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = TextSecondary,
+        fontWeight = FontWeight.SemiBold,
+      )
+      Text(
+        text = valueText,
+        style = MaterialTheme.typography.labelSmall,
+        fontFamily = JetBrainsMonoFontFamily,
+        color = accentColor,
+        fontWeight = FontWeight.Bold,
+      )
+    }
+    Slider(
+      value = value,
+      onValueChange = onValueChange,
+      valueRange = valueRange,
+      colors =
+        SliderDefaults.colors(
+          thumbColor = accentColor,
+          activeTrackColor = accentColor,
+          inactiveTrackColor = BorderSubtle,
+        ),
+      modifier = Modifier.fillMaxWidth().height(28.dp).testTag(testTag),
+    )
   }
 }
 
@@ -1557,8 +1846,63 @@ private fun VehicleBuildBottomDock(
       }
     }
 
+    // Subcategory chips when the active category has grouped parts (e.g. Movement -> Propulsion, Control -> Physics)
+    val categoryParts = remember(activeCategory) { VehiclePartType.entries.filter { it.category == activeCategory } }
+    val subcategories =
+      remember(categoryParts) {
+        val subs = categoryParts.mapNotNull { it.subcategory }.distinct()
+        if (subs.isEmpty()) emptyList() else listOf("General") + subs
+      }
+    var activeSubcategory by remember(activeCategory) { mutableStateOf("General") }
+    val items =
+      remember(categoryParts, subcategories, activeSubcategory) {
+        if (subcategories.isEmpty()) categoryParts
+        else if (activeSubcategory == "General") categoryParts.filter { it.subcategory == null }
+        else categoryParts.filter { it.subcategory == activeSubcategory }
+      }
+
+    if (subcategories.isNotEmpty()) {
+      Row(
+        modifier =
+          Modifier
+            .widthIn(max = 460.dp)
+            .fillMaxWidth()
+            .background(SurfacePanel.copy(alpha = 0.92f))
+            .padding(horizontal = 10.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        subcategories.forEach { sub ->
+          val subSel = activeSubcategory == sub
+          Box(
+            modifier =
+              Modifier
+                .minimumInteractiveComponentSize()
+                .heightIn(min = 30.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (subSel) ModeAccentBuild.copy(alpha = 0.22f) else SurfaceCard)
+                .border(
+                  1.dp,
+                  if (subSel) ModeAccentBuild else BorderSubtle,
+                  RoundedCornerShape(8.dp),
+                )
+                .clickable { activeSubcategory = sub }
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+                .testTag("vehicle_subcat_${sub.lowercase()}"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = sub,
+              style = MaterialTheme.typography.labelSmall,
+              color = if (subSel) ModeAccentBuild else TextSecondary,
+              fontWeight = if (subSel) FontWeight.Bold else FontWeight.Medium,
+            )
+          }
+        }
+      }
+    }
+
     // Constant-height tray
-    val items = remember(activeCategory) { VehiclePartType.entries.filter { it.category == activeCategory } }
     Row(
       modifier =
         Modifier

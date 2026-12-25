@@ -86,3 +86,13 @@ val SeaFloorDeep = Color(0xFF0F172A)
 val LowHueUiSurface = Color(0xFF3A3F47)
 val LowHueUiBorder = Color(0xFF6B7280)
 val LowHueUiText = Color(0xFF9CA3AF)
+
+// V2.6 Propulsion, Separator, Suspension & Sea VFX Tokens
+val IonTrailBlue = Color(0xFF38BDF8)
+val IonTrailCore = Color(0xFFE0F2FE)
+val SteamVaporWhite = Color(0xFFE2E8F0)
+val BubbleOutlineCyan = Color(0xFFBAE6FD)
+val SeparatorAccentAmber = Color(0xFFF97316)
+val SuspensionCoilMint = Color(0xFF2DD4BF)
+val LayerMismatchHue = Color(0xFF7C8A9E)
+

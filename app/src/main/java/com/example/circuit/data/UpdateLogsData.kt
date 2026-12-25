@@ -12,16 +12,18 @@ object UpdateLogsRepository {
     listOf(
       UpdateLogVersion(
         version = "2.6",
-        title = "Sea Layer, Buoyancy, Grid/Rotation Menu & Layers",
+        title = "Propulsion, Physics Parts, Ripples & Layer Hue",
         isPresent = true,
         highlights =
           listOf(
-            "Connection control: clicking a functional block no longer opens Connections; a mini Connections icon now sits beside the Rotate button in Configuration.",
-            "Added a compact Grid & Rotation dropdown beside Configuration with smaller arrow value changers (Grid defaults to 1 and affects the scaler; Rotation defaults to 90°).",
-            "Added Layer 1 / Layer 2 selector directly below Grounds | Build | Logics (default Layer 1) plus a centered spawn menu choosing Layer 1 (Ingrounds) or Layer 2 (Sea) before entering Grounds.",
-            "Added Layer 2 Sea with animated waves, seabed, water cooling, and Buoyancy x weight physics so light blocks float and heavier parts sink realistically.",
-            "Added Build layers: Layer 1 is collidable vehicle parts, while Layer 2 is non-colliding background decor that only accepts Structure parts.",
-            "In Logics UI placement mode, all other UI Placer and Screen UI elements now appear with low hue so you can align them cleanly against each other.",
+            "Dynamic Servo actuation: Servos now smoothly slew with angular velocity and spring-damper dynamics toward target angles.",
+            "Calm ripple-reactive Ocean: Sea water no longer makes constant idle waves and reacts dynamically to splashes, wakes, and thrusters.",
+            "Grounds layer separation: your vehicle stays in the layer it spawned on; switching Layer 1 / Layer 2 shows the other layer with your vehicle hued out.",
+            "Added Ionex (Movement -> Propulsion): Thrust (unscaled force) & Power (%) inputs with a glowing blue Ion trail.",
+            "Added Seperator (Control): BOOL trigger with configurable Force separation slider to detach welded assemblies with impulse.",
+            "Added Suspension (Control -> Physics): no-input spring-damper strut with Stiffness and Damping sliders and live compressing coil.",
+            "Ocean VFX interaction: Ionex engines firing underwater or partially submerged emit rising steam, evenly spaced bubbles along the trail, and ripples.",
+            "Connection control mini icon beside Rotate, compact Grid & Rotation dropdown (1 / 90° default), Build Layer 2 Structure-only decor, and low-hue Logics UI placement.",
           ),
       ),
       UpdateLogVersion(

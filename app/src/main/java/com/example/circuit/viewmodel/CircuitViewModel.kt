@@ -74,6 +74,8 @@ data class CircuitUiState(
   val selectedVehiclePartId: String? = null,
   val activeBuildLayer: Int = 1,
   val groundsLayer: GroundsLayer = GroundsLayer.INGROUNDS,
+  val groundsSpawnedLayer: GroundsLayer = GroundsLayer.INGROUNDS,
+  val groundsViewedLayer: GroundsLayer = GroundsLayer.INGROUNDS,
   val isGroundsLayerPickerOpen: Boolean = false,
   val buildGridSnap: Float = 1f,
   val buildRotationStepDeg: Float = 90f,
@@ -143,6 +145,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   private var bugTesterJob: Job? = null
   private var cachedClusterSource: List<VehiclePart>? = null
   private var cachedClusterWeldsSource: List<VehicleWeld>? = null
+  private var cachedClusterDetachedSeparators: Set<String> = emptySet()
   private var cachedClusters: List<BodyCluster> = emptyList()
   private var lastNodeSyncKey: Triple<Int, Int, Int>? = null
 
@@ -268,11 +271,17 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   private fun getCachedClusters(
     parts: List<VehiclePart>,
     welds: List<VehicleWeld>,
+    detachedSeparatorIds: Set<String>,
   ): List<BodyCluster> {
-    if (parts !== cachedClusterSource || welds !== cachedClusterWeldsSource) {
+    if (
+      parts !== cachedClusterSource ||
+        welds !== cachedClusterWeldsSource ||
+        detachedSeparatorIds != cachedClusterDetachedSeparators
+    ) {
       cachedClusterSource = parts
       cachedClusterWeldsSource = welds
-      cachedClusters = GroundsPhysicsEngine.clusterParts(parts, welds)
+      cachedClusterDetachedSeparators = detachedSeparatorIds
+      cachedClusters = GroundsPhysicsEngine.clusterParts(parts, welds, detachedSeparatorIds)
     }
     return cachedClusters
   }
@@ -324,10 +333,17 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
             connections = state.vehicleConnections,
             components = updated,
             dtSec = 0.05f,
-            cachedClusters = getCachedClusters(state.vehicleParts, state.vehicleWelds),
+            cachedClusters =
+              getCachedClusters(
+                state.vehicleParts,
+                state.vehicleWelds,
+                state.groundsState.triggeredSeparatorIds,
+              ),
             welds = state.vehicleWelds,
-            layer = state.groundsLayer,
+            layer = state.groundsSpawnedLayer,
             simTimeSec = state.groundsState.seaTimeSec,
+            allParts = state.vehicleParts,
+            weldsRef = state.vehicleWelds,
           )
         } else {
           state.groundsState
@@ -364,6 +380,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       state.copy(
         appMode = AppMode.GROUNDS,
         groundsLayer = layer,
+        groundsSpawnedLayer = layer,
+        groundsViewedLayer = layer,
         isGroundsLayerPickerOpen = false,
         isConnectionsOpen = false,
         groundsState = GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f, layer = layer),
@@ -379,13 +397,11 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       when (state.appMode) {
         AppMode.GROUNDS -> {
           val targetLayer = if (normalized == 2) GroundsLayer.SEA else GroundsLayer.INGROUNDS
-          if (state.groundsLayer == targetLayer) {
+          if (state.groundsViewedLayer == targetLayer) {
             state
           } else {
-            state.copy(
-              groundsLayer = targetLayer,
-              groundsState = GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f, layer = targetLayer),
-            )
+            // Switching layers in Grounds changes only the viewed layer; spawned vehicle stays on its layer (hued out).
+            state.copy(groundsViewedLayer = targetLayer)
           }
         }
         AppMode.BUILD -> {
@@ -441,12 +457,13 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     _uiState.update { state ->
       val nextGrounds =
         if (mode == AppMode.GROUNDS && state.appMode != AppMode.GROUNDS) {
-          GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f, layer = state.groundsLayer)
+          GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f, layer = state.groundsSpawnedLayer)
         } else {
           state.groundsState
         }
       state.copy(
         appMode = mode,
+        groundsViewedLayer = if (mode == AppMode.GROUNDS) state.groundsSpawnedLayer else state.groundsViewedLayer,
         isGroundsLayerPickerOpen = false,
         placingUiComponentId = if (mode == AppMode.GROUNDS) state.placingUiComponentId else null,
         isConnectionsOpen = false,
@@ -460,7 +477,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   fun respawnGroundsVehicle() {
     _uiState.update { state ->
       state.copy(
-        groundsState = GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f, layer = state.groundsLayer),
+        groundsViewedLayer = state.groundsSpawnedLayer,
+        groundsState = GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f, layer = state.groundsSpawnedLayer),
       )
     }
   }
@@ -701,6 +719,57 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
               (part.type == VehiclePartType.RADAR || part.type == VehiclePartType.HEAT_SEEKER_RADAR)
             ) {
               part.copy(radarVisionDegrees = clamped)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedSeparatorForce(force: Float) {
+    val clamped = force.coerceIn(50f, 1500f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.SEPARATOR) {
+              part.copy(separatorForce = clamped)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedSuspensionStiffness(stiffness: Float) {
+    val clamped = stiffness.coerceIn(10f, 200f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.SUSPENSION) {
+              part.copy(suspensionStiffness = clamped)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedSuspensionDamping(damping: Float) {
+    val clamped = damping.coerceIn(1f, 40f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.SUSPENSION) {
+              part.copy(suspensionDamping = clamped)
             } else {
               part
             }
