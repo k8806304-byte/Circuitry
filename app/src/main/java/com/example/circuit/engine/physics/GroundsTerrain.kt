@@ -10,9 +10,34 @@ object GroundsTerrain {
   const val BASEPLATE_HALF_WIDTH = 25f // 50-unit-wide spawn Baseplate [-25f, +25f]
   const val GRASS_THICKNESS = 0.42f
   const val GRAVITY = -22f
+  const val SEA_SURFACE_Y = 0f
+  const val SEA_FLOOR_Y = -22f
+  const val WATER_COOL_RATE = 1.35f
   private const val TRANSITION_BLEND = 5f
 
   fun isOnBaseplate(worldX: Float): Boolean = abs(worldX) <= BASEPLATE_HALF_WIDTH
+
+  /** Animated gentle ocean surface height for Layer 2 (Sea). */
+  fun seaWaveHeightAt(worldX: Float, timeSec: Float): Float =
+    SEA_SURFACE_Y +
+      sin(worldX * 0.24f + timeSec * 1.9f) * 0.48f +
+      cos(worldX * 0.11f - timeSec * 1.15f) * 0.28f
+
+  /** Procedural deep sea floor heightfield for Layer 2 (Sea). */
+  fun seaFloorHeightAt(worldX: Float): Float =
+    SEA_FLOOR_Y +
+      sin(worldX * 0.09f) * 1.8f +
+      cos(worldX * 0.21f + 0.7f) * 0.85f
+
+  /** Outward unit normal pointing upward out of the sea floor at [worldX]. */
+  fun seaFloorNormalAt(worldX: Float): Vec2f {
+    val eps = 0.40f
+    val dhdx = (seaFloorHeightAt(worldX + eps) - seaFloorHeightAt(worldX - eps)) / (eps * 2f)
+    val nx = -dhdx
+    val ny = 1f
+    val len = hypot(nx, ny).coerceAtLeast(1e-5f)
+    return Vec2f(nx / len, ny / len)
+  }
 
   /**
    * Volumetric terrain height:

@@ -10,6 +10,11 @@ enum class VehicleCategory(val displayName: String) {
   CONTROL("Control"),
 }
 
+enum class GroundsLayer(val number: Int, val displayName: String, val subtitle: String) {
+  INGROUNDS(1, "Ingrounds", "Baseplate & rolling terrain"),
+  SEA(2, "Sea", "Ocean waves & buoyancy physics"),
+}
+
 data class ContentConnectionPortSpec(
   val id: String,
   val label: String,
@@ -28,6 +33,7 @@ enum class VehiclePartType(
   val minSize: Float,
   val maxSize: Float,
   val baseDensity: Float = 1.0f,
+  val buoyancyFactor: Float = 1.0f,
   val hasWheelConfig: Boolean = false,
   val connectionPorts: List<ContentConnectionPortSpec> = emptyList(),
 ) {
@@ -41,6 +47,7 @@ enum class VehiclePartType(
     minSize = 0.5f,
     maxSize = 8f,
     baseDensity = 1.4f,
+    buoyancyFactor = 1.25f,
   ),
   WEDGE_1X1(
     displayName = "1x1 Wedge",
@@ -52,6 +59,7 @@ enum class VehiclePartType(
     minSize = 0.5f,
     maxSize = 8f,
     baseDensity = 0.75f,
+    buoyancyFactor = 1.45f,
   ),
   WHEEL_2X2(
     displayName = "2x2 Wheel",
@@ -63,6 +71,7 @@ enum class VehiclePartType(
     minSize = 1f,
     maxSize = 5f,
     baseDensity = 1.1f,
+    buoyancyFactor = 0.85f,
     hasWheelConfig = true,
     connectionPorts =
       listOf(
@@ -183,6 +192,7 @@ enum class VehiclePartType(
     minSize = 1f,
     maxSize = 3f,
     baseDensity = 1.25f,
+    buoyancyFactor = 0.95f,
     connectionPorts =
       listOf(
         ContentConnectionPortSpec(
@@ -210,7 +220,12 @@ data class VehiclePart(
   val flipWedge: Boolean = false,
   val tag: String = "",
   val radarVisionDegrees: Float = 60f,
+  val buildLayer: Int = 1, // 1 = Collidements (vehicles), 2 = Background (Structure only)
+  val rotationAngleDeg: Float? = null, // Custom rotation degrees when using non-90° rotation step
 ) {
+  val effectiveRotationDeg: Float
+    get() = rotationAngleDeg ?: (rotationSteps * 90f)
+
   val centerX: Float
     get() = gridX + width * 0.5f
 
@@ -227,45 +242,51 @@ data class VehiclePart(
       return area * type.baseDensity * wedgeFactor
     }
 
+  val buoyancyWeightForce: Float
+    get() = mass * 22f * type.buoyancyFactor
+
   fun containsPoint(worldX: Float, worldY: Float, padding: Float = 0.12f): Boolean =
     worldX >= gridX - padding &&
       worldX <= gridX + width + padding &&
       worldY >= gridY - padding &&
       worldY <= gridY + height + padding
 
-  fun scaledHorizontally(newWidth: Float, anchorRight: Boolean): VehiclePart {
+  fun scaledHorizontally(newWidth: Float, anchorRight: Boolean, gridSnap: Float = 0.5f): VehiclePart {
     return if (type.uniformScale) {
-      val snapped = snapUniformWheel(newWidth)
+      val snapped = snapUniformWheel(newWidth, gridSnap)
       val nextX = if (anchorRight) gridX + width - snapped else gridX
       val dy = (snapped - height) * 0.5f
       copy(gridX = nextX, gridY = gridY - dy, width = snapped, height = snapped)
     } else {
-      val clampedW = clampDim(newWidth)
+      val clampedW = clampDim(newWidth, gridSnap)
       val nextX = if (anchorRight) gridX + width - clampedW else gridX
       copy(gridX = nextX, width = clampedW)
     }
   }
 
-  fun scaledVertically(newHeight: Float, anchorBottom: Boolean): VehiclePart {
+  fun scaledVertically(newHeight: Float, anchorBottom: Boolean, gridSnap: Float = 0.5f): VehiclePart {
     return if (type.uniformScale) {
-      val snapped = snapUniformWheel(newHeight)
+      val snapped = snapUniformWheel(newHeight, gridSnap)
       val nextY = if (anchorBottom) gridY + height - snapped else gridY
       val dx = (snapped - width) * 0.5f
       copy(gridX = gridX - dx, gridY = nextY, width = snapped, height = snapped)
     } else {
-      val clampedH = clampDim(newHeight)
+      val clampedH = clampDim(newHeight, gridSnap)
       val nextY = if (anchorBottom) gridY + height - clampedH else gridY
       copy(gridY = nextY, height = clampedH)
     }
   }
 
-  private fun clampDim(value: Float): Float {
-    val clamped = value.coerceIn(type.minSize, type.maxSize)
-    return (round(clamped * 2f) / 2f).coerceIn(type.minSize, type.maxSize)
+  private fun clampDim(value: Float, gridSnap: Float): Float {
+    val step = gridSnap.coerceIn(0.125f, 4f)
+    val snapped = round(value / step) * step
+    return snapped.coerceIn(type.minSize, type.maxSize)
   }
 
-  private fun snapUniformWheel(value: Float): Float =
-    round(value).coerceIn(type.minSize, type.maxSize)
+  private fun snapUniformWheel(value: Float, gridSnap: Float): Float {
+    val step = gridSnap.coerceIn(0.5f, 4f).let { if (it < 1f) 1f else it }
+    return (round(value / step) * step).coerceIn(type.minSize, type.maxSize)
+  }
 }
 
 enum class VehicleConnectionDirection {
@@ -362,10 +383,13 @@ data class RigidBodyState(
   val partBodyAnglesRad: Map<String, Float> = emptyMap(),
   val partHeat: Map<String, Float> = emptyMap(),
   val maxHeat: Float = 0f,
+  val buoyancyForce: Float = 0f,
+  val submergedRatio: Float = 0f,
   val partWorldCenters: Map<String, Pair<Float, Float>> = emptyMap(),
 )
 
 data class GroundsPhysicsState(
+  val layer: GroundsLayer = GroundsLayer.INGROUNDS,
   val vehicleX: Float = 0f,
   val vehicleY: Float = 0f,
   val vx: Float = 0f,
@@ -393,6 +417,9 @@ data class GroundsPhysicsState(
   val isTipping: Boolean = false,
   val wheelCountGrounded: Int = 0,
   val maxHeat: Float = 0f,
+  val buoyancyForce: Float = 0f,
+  val submergedRatio: Float = 0f,
+  val seaTimeSec: Float = 0f,
   val partHeat: Map<String, Float> = emptyMap(),
   val partWorldCenters: Map<String, Pair<Float, Float>> = emptyMap(),
   val radarTargets: Map<String, Pair<Float, Float>> = emptyMap(),

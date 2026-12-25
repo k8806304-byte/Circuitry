@@ -18,7 +18,7 @@ import com.example.circuit.model.rgbToHex
 
 object CircuitSaveCodecImpl {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "2.5"
+  const val CURRENT_APP_VERSION = "2.6"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)
@@ -81,7 +81,11 @@ object CircuitSaveCodecImpl {
       sb.append("\"wedged\": ").append(part.wedged).append(", ")
       sb.append("\"flipWedge\": ").append(part.flipWedge).append(", ")
       sb.append("\"tag\": ").append(encodeJsonString(part.tag)).append(", ")
-      sb.append("\"radarVisionDegrees\": ").append(safeJsonNumber(part.radarVisionDegrees.toDouble()))
+      sb.append("\"radarVisionDegrees\": ").append(safeJsonNumber(part.radarVisionDegrees.toDouble())).append(", ")
+      sb.append("\"buildLayer\": ").append(part.buildLayer.coerceIn(1, 2))
+      if (part.rotationAngleDeg != null) {
+        sb.append(", \"rotationAngleDeg\": ").append(safeJsonNumber(part.rotationAngleDeg.toDouble()))
+      }
       sb.append("}")
       if (idx < snapshot.vehicleParts.lastIndex) sb.append(",")
       sb.append("\n")
@@ -218,6 +222,8 @@ object CircuitSaveCodecImpl {
           val flipWedge = (map["flipWedge"] as? Boolean) ?: false
           val tag = (map["tag"] as? String).orEmpty()
           val radarVision = ((map["radarVisionDegrees"] as? Number)?.toFloat() ?: 60f).coerceIn(5f, 360f)
+          val buildLayer = ((map["buildLayer"] as? Number)?.toInt() ?: 1).coerceIn(1, 2)
+          val rotationAngleDeg = (map["rotationAngleDeg"] as? Number)?.toFloat()
           VehiclePart(
             id = id,
             type = type,
@@ -232,6 +238,8 @@ object CircuitSaveCodecImpl {
             flipWedge = flipWedge,
             tag = tag,
             radarVisionDegrees = radarVision,
+            buildLayer = buildLayer,
+            rotationAngleDeg = rotationAngleDeg,
           )
         }
       val partIds = vehicleParts.map { it.id }.toSet()

@@ -1,6 +1,7 @@
 package com.example.circuit.engine.physics
 
 import com.example.circuit.model.CircuitComponent
+import com.example.circuit.model.GroundsLayer
 import com.example.circuit.model.GroundsPhysicsState
 import com.example.circuit.model.RigidBodyState
 import com.example.circuit.model.ServoGroupState
@@ -82,6 +83,8 @@ object RigidBodySolver {
     var partHeat: MutableMap<String, Float> = HashMap(),
     var wheelSlipAccum: MutableMap<String, Float> = HashMap(),
     var groundedWheelIds: MutableSet<String> = HashSet(),
+    var buoyancyForce: Float = 0f,
+    var submergedRatio: Float = 0f,
     var worldShapes: List<WorldPartShape> = emptyList(),
   )
 
@@ -210,9 +213,12 @@ object RigidBodySolver {
     connections: List<VehicleConnection>,
     components: List<CircuitComponent>,
     dtSec: Float,
+    layer: GroundsLayer = state.layer,
+    simTimeSec: Float = state.seaTimeSec,
   ): GroundsPhysicsState {
-    if (clusters.isEmpty()) return GroundsPhysicsState()
+    if (clusters.isEmpty()) return GroundsPhysicsState(layer = layer, seaTimeSec = simTimeSec + dtSec)
     val totalDt = dtSec.coerceIn(0.004f, 0.055f)
+    val nextTimeSec = simTimeSec + totalDt
     val subDt = totalDt / SUBSTEPS
     val componentsById = components.associateBy { it.id }
 
@@ -273,7 +279,11 @@ object RigidBodySolver {
           MutableBody(
             cluster = cluster,
             comX = sanitize(prev.comX),
-            comY = sanitize(prev.comY, GroundsTerrain.terrainHeightAt(prev.comX) + props.comLocalY),
+            comY =
+              sanitize(
+                prev.comY,
+                (if (layer == GroundsLayer.SEA) GroundsTerrain.SEA_SURFACE_Y else GroundsTerrain.terrainHeightAt(prev.comX)) + props.comLocalY,
+              ),
             vx = sanitize(prev.vx),
             vy = sanitize(prev.vy),
             angleRad = sanitize(prev.angleRad),
@@ -287,7 +297,9 @@ object RigidBodySolver {
             if (idx == 0 && state.bodies.isEmpty() && abs(state.vehicleX) > 0.001f) state.vehicleX
             else if (idx == 0) 0f
             else (props.comGridX - primaryComGridX)
-          val groundY = GroundsTerrain.terrainHeightAt(initComX)
+          val groundY =
+            if (layer == GroundsLayer.SEA) GroundsTerrain.SEA_SURFACE_Y + 0.5f
+            else GroundsTerrain.terrainHeightAt(initComX)
           val heightAboveBase = (baselineBottomGridY - props.comGridY).coerceAtLeast(props.comLocalY)
           val initComY =
             if (idx == 0 && state.bodies.isEmpty() && abs(state.vehicleY) > 0.001f)
@@ -325,7 +337,7 @@ object RigidBodySolver {
     repeat(SUBSTEPS) {
       for (i in bodies.indices) {
         val body = bodies[i]
-        stepBodyTerrainSubstep(body, i, wheelCommands, subDt, contacts)
+        stepBodyTerrainSubstep(body, i, wheelCommands, subDt, contacts, layer, nextTimeSec)
       }
       if (bodies.size >= 2) {
         resolveBodyVsBodyCollisions(bodies, bodyContacts)
@@ -338,13 +350,19 @@ object RigidBodySolver {
       refreshWorldShapes(b, i)
     }
 
-    // Update Heat physics for all parts (Wheels heat up from motor effort & friction/slip; all parts cool gently)
-    val coolFactor = (1f - AMBIENT_COOL_RATE * totalDt).coerceIn(0f, 1f)
+    // Update Heat physics for all parts (Wheels heat up from motor effort & friction/slip; Sea water cools rapidly)
     val allPartHeat = LinkedHashMap<String, Float>()
     val allPartWorldCenters = LinkedHashMap<String, Pair<Float, Float>>()
     var globalMaxHeat = 0f
 
     for (body in bodies) {
+      val effectiveCoolRate =
+        if (layer == GroundsLayer.SEA && body.submergedRatio > 0.05f) {
+          AMBIENT_COOL_RATE + GroundsTerrain.WATER_COOL_RATE * body.submergedRatio
+        } else {
+          AMBIENT_COOL_RATE
+        }
+      val coolFactor = (1f - effectiveCoolRate * totalDt).coerceIn(0f, 1f)
       for (part in body.cluster.parts) {
         var h = (body.partHeat[part.id] ?: 0f) * coolFactor
         if (part.type == VehiclePartType.WHEEL_2X2) {
@@ -446,6 +464,8 @@ object RigidBodySolver {
           partBodyAnglesRad = partAngles,
           partHeat = body.partHeat.toMap(),
           maxHeat = roundMax3Decimals(bodyMaxHeat.toDouble()).toFloat(),
+          buoyancyForce = roundMax3Decimals(body.buoyancyForce.toDouble()).toFloat(),
+          submergedRatio = roundMax3Decimals(body.submergedRatio.toDouble()).toFloat(),
           partWorldCenters = bodyWorldCenters,
         )
       }
@@ -454,6 +474,7 @@ object RigidBodySolver {
     val primaryProps = primaryCluster.massProps
     val vehicleBottomY = primary.comY - primaryProps.comLocalY
     return GroundsPhysicsState(
+      layer = layer,
       vehicleX = primary.comX,
       vehicleY = roundMax3Decimals(vehicleBottomY.toDouble()).toFloat(),
       vx = primary.vx,
@@ -481,6 +502,9 @@ object RigidBodySolver {
       isTipping = primary.isTipping,
       wheelCountGrounded = primary.wheelCountGrounded,
       maxHeat = roundMax3Decimals(globalMaxHeat.toDouble()).toFloat(),
+      buoyancyForce = primary.buoyancyForce,
+      submergedRatio = primary.submergedRatio,
+      seaTimeSec = nextTimeSec,
       partHeat = allPartHeat,
       partWorldCenters = allPartWorldCenters,
       radarTargets = radarTargets,
@@ -515,6 +539,8 @@ object RigidBodySolver {
     wheelCommands: Map<String, Pair<Float, Float>>,
     dt: Float,
     contacts: MutableList<ContactPoint>,
+    layer: GroundsLayer,
+    timeSec: Float,
   ) {
     val props = body.cluster.massProps
     val invMass = 1f / props.totalMass
@@ -535,7 +561,56 @@ object RigidBodySolver {
     // 3. Transform exact hitboxes INCLUDING Servo child rotations around their Servo pivots
     refreshWorldShapes(body, bodyIdx)
 
-    // 4. Collect exact shape contacts against procedural volumetric terrain
+    // 3b. V2.6 Buoyancy physics (Buoyancy x weight) when in Layer 2 (Sea)
+    var totalBuoyancy = 0f
+    var totalSubWeight = 0f
+    var totalPartWeight = 0f
+    var buoyTorque = 0f
+    if (layer == GroundsLayer.SEA) {
+      for (ws in body.worldShapes) {
+        val partWeight = ws.part.mass * abs(GroundsTerrain.GRAVITY)
+        totalPartWeight += partWeight
+        val partH = (ws.maxY - ws.minY).coerceAtLeast(0.25f)
+        val waterY = GroundsTerrain.seaWaveHeightAt(ws.center.x, timeSec)
+        val submergedFrac = ((waterY - ws.minY) / partH).coerceIn(0f, 1f)
+        if (submergedFrac > 0f) {
+          val buoyF = (ws.part.type.buoyancyFactor * partWeight) * submergedFrac
+          totalBuoyancy += buoyF
+          totalSubWeight += partWeight * submergedFrac
+          val rx = ws.center.x - body.comX
+          val ry = ws.center.y - body.comY
+          body.vy += (buoyF * dt) * invMass
+          val tq = rx * buoyF
+          buoyTorque += tq
+          body.angularVelocity += (tq * dt) * invInertia
+          // Small wave horizontal drift push when partially submerged
+          val slope = (GroundsTerrain.seaWaveHeightAt(ws.center.x + 0.5f, timeSec) -
+            GroundsTerrain.seaWaveHeightAt(ws.center.x - 0.5f, timeSec))
+          body.vx -= slope * submergedFrac * 1.4f * dt
+          // Keep water damping proportional to submerged volume fraction
+          val partFrac = (partWeight / props.totalWeight.coerceAtLeast(1f)) * submergedFrac
+          val waterLinDamp = (1f - 2.35f * partFrac * dt).coerceIn(0.4f, 1f)
+          val waterAngDamp = (1f - 2.85f * partFrac * dt).coerceIn(0.4f, 1f)
+          body.vx *= waterLinDamp
+          body.vy *= waterLinDamp
+          body.angularVelocity *= waterAngDamp
+          if (abs(ry) > 0.05f && ws.part.type == VehiclePartType.WHEEL_2X2) {
+            val cmd = wheelCommands[ws.part.id]
+            if (cmd != null) {
+              // Mild paddle propulsion when submerged wheels spin in water
+              body.vx += cmd.first * 0.28f * submergedFrac * dt
+            }
+          }
+        }
+      }
+      body.buoyancyForce = totalBuoyancy
+      body.submergedRatio = if (totalPartWeight > 0f) (totalSubWeight / totalPartWeight).coerceIn(0f, 1f) else 0f
+    } else {
+      body.buoyancyForce = 0f
+      body.submergedRatio = 0f
+    }
+
+    // 4. Collect exact shape contacts against terrain (Layer 1) or sea floor (Layer 2)
     contacts.clear()
     var groundedWheels = 0
 
@@ -544,26 +619,32 @@ object RigidBodySolver {
       val vCount = verts.size
       for (i in 0 until vCount) {
         val v = verts[i]
-        addTerrainVertexContact(v, body, ws, contacts)
+        addTerrainVertexContact(v, body, ws, contacts, layer)
         // Add midpoint sample on longer edges so scaled wide blocks collide cleanly over hills
         val next = verts[(i + 1) % vCount]
         if (hypot(next.x - v.x, next.y - v.y) > 1.25f) {
           val mid = Vec2f((v.x + next.x) * 0.5f, (v.y + next.y) * 0.5f)
-          addTerrainVertexContact(mid, body, ws, contacts)
+          addTerrainVertexContact(mid, body, ws, contacts, layer)
         }
       }
 
       // Circular wheel tire contact
       val wc = ws.wheelCenter
       if (wc != null && ws.wheelRadius > 0f) {
-        val n = GroundsTerrain.terrainNormalAt(wc.x)
-        val groundCenter = GroundsTerrain.terrainHeightAt(wc.x)
+        val n =
+          if (layer == GroundsLayer.SEA) GroundsTerrain.seaFloorNormalAt(wc.x)
+          else GroundsTerrain.terrainNormalAt(wc.x)
+        val groundCenter =
+          if (layer == GroundsLayer.SEA) GroundsTerrain.seaFloorHeightAt(wc.x)
+          else GroundsTerrain.terrainHeightAt(wc.x)
         val distToPlane = (wc.y - groundCenter) * n.y
         val pen = ws.wheelRadius - distToPlane
         if (pen >= -0.02f) {
           val cpx = wc.x - n.x * ws.wheelRadius
           val cpy = wc.y - n.y * ws.wheelRadius
-          val gAtContact = GroundsTerrain.terrainHeightAt(cpx)
+          val gAtContact =
+            if (layer == GroundsLayer.SEA) GroundsTerrain.seaFloorHeightAt(cpx)
+            else GroundsTerrain.terrainHeightAt(cpx)
           val refinedPen = max(pen, (gAtContact - cpy) * n.y)
           groundedWheels++
           body.groundedWheelIds.add(ws.part.id)
@@ -593,9 +674,9 @@ object RigidBodySolver {
     body.wheelCountGrounded = groundedWheels
 
     var tickForceX = 0f
-    var tickForceY = props.totalMass * GroundsTerrain.GRAVITY
+    var tickForceY = props.totalMass * GroundsTerrain.GRAVITY + totalBuoyancy
     var tickFriction = 0f
-    var tickTorque = 0f
+    var tickTorque = buoyTorque
     var speedSum = 0f
     var torqueSum = 0f
     var drivenCount = 0
@@ -737,10 +818,15 @@ object RigidBodySolver {
     body: MutableBody,
     ws: WorldPartShape,
     contacts: MutableList<ContactPoint>,
+    layer: GroundsLayer,
   ) {
-    val groundY = GroundsTerrain.terrainHeightAt(v.x)
+    val groundY =
+      if (layer == GroundsLayer.SEA) GroundsTerrain.seaFloorHeightAt(v.x)
+      else GroundsTerrain.terrainHeightAt(v.x)
     if (v.y <= groundY + 0.015f) {
-      val n = GroundsTerrain.terrainNormalAt(v.x)
+      val n =
+        if (layer == GroundsLayer.SEA) GroundsTerrain.seaFloorNormalAt(v.x)
+        else GroundsTerrain.terrainNormalAt(v.x)
       val pen = (groundY - v.y) * n.y
       if (pen >= -0.015f) {
         contacts.add(

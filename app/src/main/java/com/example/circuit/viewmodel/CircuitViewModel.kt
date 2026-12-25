@@ -25,6 +25,7 @@ import com.example.circuit.model.ComponentCategory
 import com.example.circuit.model.ComponentConfig
 import com.example.circuit.model.ComponentType
 import com.example.circuit.model.ConstantMode
+import com.example.circuit.model.GroundsLayer
 import com.example.circuit.model.GroundsPhysicsState
 import com.example.circuit.model.NodeRef
 import com.example.circuit.model.PendingBuildPlacement
@@ -71,6 +72,11 @@ data class CircuitUiState(
   val activeVehicleCategory: VehicleCategory = VehicleCategory.STRUCTURE,
   val selectedVehiclePartType: VehiclePartType = VehiclePartType.BLOCK_1X1,
   val selectedVehiclePartId: String? = null,
+  val activeBuildLayer: Int = 1,
+  val groundsLayer: GroundsLayer = GroundsLayer.INGROUNDS,
+  val isGroundsLayerPickerOpen: Boolean = false,
+  val buildGridSnap: Float = 1f,
+  val buildRotationStepDeg: Float = 90f,
   val vehicleCameraOffset: Offset = Offset.Zero,
   val vehicleZoom: Float = 1f,
   val isConnectionsOpen: Boolean = false,
@@ -320,6 +326,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
             dtSec = 0.05f,
             cachedClusters = getCachedClusters(state.vehicleParts, state.vehicleWelds),
             welds = state.vehicleWelds,
+            layer = state.groundsLayer,
+            simTimeSec = state.groundsState.seaTimeSec,
           )
         } else {
           state.groundsState
@@ -336,16 +344,110 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     tickSimulation()
   }
 
+  fun openGroundsLayerPicker() {
+    _uiState.update {
+      it.copy(
+        isGroundsLayerPickerOpen = true,
+        isConnectionsOpen = false,
+        statusHint = null,
+        statusHintIsError = false,
+      )
+    }
+  }
+
+  fun dismissGroundsLayerPicker() {
+    _uiState.update { it.copy(isGroundsLayerPickerOpen = false) }
+  }
+
+  fun spawnGroundsAtLayer(layer: GroundsLayer) {
+    _uiState.update { state ->
+      state.copy(
+        appMode = AppMode.GROUNDS,
+        groundsLayer = layer,
+        isGroundsLayerPickerOpen = false,
+        isConnectionsOpen = false,
+        groundsState = GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f, layer = layer),
+        statusHint = null,
+        statusHintIsError = false,
+      )
+    }
+  }
+
+  fun selectActiveLayer(layer: Int) {
+    val normalized = if (layer == 2) 2 else 1
+    _uiState.update { state ->
+      when (state.appMode) {
+        AppMode.GROUNDS -> {
+          val targetLayer = if (normalized == 2) GroundsLayer.SEA else GroundsLayer.INGROUNDS
+          if (state.groundsLayer == targetLayer) {
+            state
+          } else {
+            state.copy(
+              groundsLayer = targetLayer,
+              groundsState = GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f, layer = targetLayer),
+            )
+          }
+        }
+        AppMode.BUILD -> {
+          if (state.activeBuildLayer == normalized) {
+            state
+          } else {
+            state.copy(
+              activeBuildLayer = normalized,
+              selectedVehiclePartId = null,
+              activeVehicleCategory =
+                if (normalized == 2 && state.activeVehicleCategory != VehicleCategory.STRUCTURE) {
+                  VehicleCategory.STRUCTURE
+                } else {
+                  state.activeVehicleCategory
+                },
+              selectedVehiclePartType =
+                if (normalized == 2 && state.selectedVehiclePartType.category != VehicleCategory.STRUCTURE) {
+                  VehiclePartType.BLOCK_1X1
+                } else {
+                  state.selectedVehiclePartType
+                },
+              statusHint = if (normalized == 2) "Layer 2 (Background): Structure parts only" else null,
+              statusHintIsError = false,
+            )
+          }
+        }
+        AppMode.LOGICS -> {
+          state.copy(activeBuildLayer = normalized)
+        }
+      }
+    }
+  }
+
+  fun stepBuildGridSnap(increase: Boolean) {
+    val steps = listOf(0.25f, 0.5f, 1f, 2f, 4f)
+    _uiState.update { state ->
+      val idx = steps.indexOfFirst { kotlin.math.abs(it - state.buildGridSnap) < 0.01f }.takeIf { it >= 0 } ?: 2
+      val nextIdx = (idx + if (increase) 1 else -1).coerceIn(0, steps.lastIndex)
+      state.copy(buildGridSnap = steps[nextIdx])
+    }
+  }
+
+  fun stepBuildRotationDeg(increase: Boolean) {
+    val steps = listOf(15f, 30f, 45f, 90f, 180f)
+    _uiState.update { state ->
+      val idx = steps.indexOfFirst { kotlin.math.abs(it - state.buildRotationStepDeg) < 0.1f }.takeIf { it >= 0 } ?: 3
+      val nextIdx = (idx + if (increase) 1 else -1).coerceIn(0, steps.lastIndex)
+      state.copy(buildRotationStepDeg = steps[nextIdx])
+    }
+  }
+
   fun selectAppMode(mode: AppMode) {
     _uiState.update { state ->
       val nextGrounds =
         if (mode == AppMode.GROUNDS && state.appMode != AppMode.GROUNDS) {
-          GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f)
+          GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f, layer = state.groundsLayer)
         } else {
           state.groundsState
         }
       state.copy(
         appMode = mode,
+        isGroundsLayerPickerOpen = false,
         placingUiComponentId = if (mode == AppMode.GROUNDS) state.placingUiComponentId else null,
         isConnectionsOpen = false,
         groundsState = nextGrounds,
@@ -357,7 +459,9 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   fun respawnGroundsVehicle() {
     _uiState.update { state ->
-      state.copy(groundsState = GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f))
+      state.copy(
+        groundsState = GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f, layer = state.groundsLayer),
+      )
     }
   }
 
@@ -415,9 +519,16 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   }
 
   fun placeVehiclePartAt(type: VehiclePartType, gridX: Float, gridY: Float) {
-    val snapX = (kotlin.math.round(gridX * 2f) / 2f).coerceIn(-30f, 30f)
-    val snapY = (kotlin.math.round(gridY * 2f) / 2f).coerceIn(-20f, 20f)
     _uiState.update { state ->
+      if (state.activeBuildLayer == 2 && type.category != VehicleCategory.STRUCTURE) {
+        return@update state.copy(
+          statusHint = "Layer 2 (Background) only accepts Structure parts",
+          statusHintIsError = true,
+        )
+      }
+      val snap = state.buildGridSnap.coerceAtLeast(0.125f)
+      val snapX = (kotlin.math.round(gridX / snap) * snap).coerceIn(-30f, 30f)
+      val snapY = (kotlin.math.round(gridY / snap) * snap).coerceIn(-20f, 20f)
       val usedTags =
         buildSet {
           state.components.forEach { if (it.connectionTag.isNotBlank()) add(it.connectionTag) }
@@ -432,18 +543,22 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
           width = type.defaultWidth,
           height = type.defaultHeight,
           tag = tag,
+          buildLayer = state.activeBuildLayer,
         )
       state.copy(
         vehicleParts = state.vehicleParts + created,
         selectedVehiclePartId = null, // Drag & drop does not auto-select until clicked
+        statusHint = null,
+        statusHintIsError = false,
       )
     }
   }
 
   fun moveVehiclePart(partId: String, newGridX: Float, newGridY: Float) {
-    val snapX = (kotlin.math.round(newGridX * 2f) / 2f).coerceIn(-30f, 30f)
-    val snapY = (kotlin.math.round(newGridY * 2f) / 2f).coerceIn(-20f, 20f)
     _uiState.update { state ->
+      val snap = state.buildGridSnap.coerceAtLeast(0.125f)
+      val snapX = (kotlin.math.round(newGridX / snap) * snap).coerceIn(-30f, 30f)
+      val snapY = (kotlin.math.round(newGridY / snap) * snap).coerceIn(-20f, 20f)
       state.copy(
         vehicleParts =
           state.vehicleParts.map { part ->
@@ -462,10 +577,11 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   fun scaleSelectedVehiclePartHorizontally(newWidth: Float, anchorRight: Boolean) {
     _uiState.update { state ->
       val id = state.selectedVehiclePartId ?: return@update state
+      val snap = state.buildGridSnap
       state.copy(
         vehicleParts =
           state.vehicleParts.map { part ->
-            if (part.id == id) part.scaledHorizontally(newWidth, anchorRight) else part
+            if (part.id == id) part.scaledHorizontally(newWidth, anchorRight, gridSnap = snap) else part
           },
       )
     }
@@ -474,10 +590,11 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   fun scaleSelectedVehiclePartVertically(newHeight: Float, anchorBottom: Boolean) {
     _uiState.update { state ->
       val id = state.selectedVehiclePartId ?: return@update state
+      val snap = state.buildGridSnap
       state.copy(
         vehicleParts =
           state.vehicleParts.map { part ->
-            if (part.id == id) part.scaledVertically(newHeight, anchorBottom) else part
+            if (part.id == id) part.scaledVertically(newHeight, anchorBottom, gridSnap = snap) else part
           },
       )
     }
@@ -486,10 +603,22 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   fun rotateSelectedVehiclePart() {
     _uiState.update { state ->
       val id = state.selectedVehiclePartId ?: return@update state
+      val stepDeg = state.buildRotationStepDeg
       state.copy(
         vehicleParts =
           state.vehicleParts.map { part ->
-            if (part.id == id) part.copy(rotationSteps = (part.rotationSteps + 1) % 4) else part
+            if (part.id == id) {
+              val nextDeg = ((part.effectiveRotationDeg + stepDeg) % 360f + 360f) % 360f
+              val nearestStep = ((kotlin.math.round(nextDeg / 90f).toInt() % 4) + 4) % 4
+              val isRightAngle = kotlin.math.abs(nextDeg - nearestStep * 90f) < 0.05f ||
+                kotlin.math.abs(nextDeg - 360f) < 0.05f
+              part.copy(
+                rotationSteps = nearestStep,
+                rotationAngleDeg = if (isRightAngle) null else nextDeg,
+              )
+            } else {
+              part
+            }
           },
       )
     }
@@ -502,7 +631,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       state.copy(
         vehicleParts =
           state.vehicleParts.map { part ->
-            if (part.id == id) part.copy(rotationSteps = normalized) else part
+            if (part.id == id) part.copy(rotationSteps = normalized, rotationAngleDeg = null) else part
           },
       )
     }

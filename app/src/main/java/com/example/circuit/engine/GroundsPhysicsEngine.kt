@@ -6,6 +6,7 @@ import com.example.circuit.engine.physics.GroundsTerrain
 import com.example.circuit.engine.physics.RigidBodySolver
 import com.example.circuit.engine.physics.VehicleHitboxes
 import com.example.circuit.model.CircuitComponent
+import com.example.circuit.model.GroundsLayer
 import com.example.circuit.model.GroundsPhysicsState
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.VehicleConnection
@@ -17,19 +18,25 @@ import kotlin.math.abs
 
 /**
  * Clean façade over the modular Ingrounds physics engine:
- * - [GroundsTerrain]: infinite volumetric grass/dirt heightfield, normals & chunk cache
+ * - [GroundsTerrain]: infinite volumetric grass/dirt heightfield, Sea ocean waves/floor & chunk cache
  * - [VehicleHitboxes]: exact rotated polygons, upside-down wedge caps, mass properties & Two-Type Welding clustering
- * - [RigidBodySolver]: free-will impulse-based rigid-body solver with Momentum, Speed, Force, Trajectory & Servo control
+ * - [RigidBodySolver]: free-will impulse-based rigid-body solver with Momentum, Speed, Force, Trajectory, Heat, Buoyancy & Servo control
  */
 object GroundsPhysicsEngine {
   const val BASEPLATE_HALF_WIDTH = GroundsTerrain.BASEPLATE_HALF_WIDTH
   const val GRASS_THICKNESS = GroundsTerrain.GRASS_THICKNESS
+  const val SEA_SURFACE_Y = GroundsTerrain.SEA_SURFACE_Y
+  const val SEA_FLOOR_Y = GroundsTerrain.SEA_FLOOR_Y
 
   fun isOnBaseplate(worldX: Float): Boolean = GroundsTerrain.isOnBaseplate(worldX)
 
   fun terrainHeightAt(worldX: Float): Float = GroundsTerrain.terrainHeightAt(worldX)
 
   fun terrainSlopeAngleAt(worldX: Float): Float = GroundsTerrain.terrainSlopeAngleAt(worldX)
+
+  fun seaWaveHeightAt(worldX: Float, timeSec: Float): Float = GroundsTerrain.seaWaveHeightAt(worldX, timeSec)
+
+  fun seaFloorHeightAt(worldX: Float): Float = GroundsTerrain.seaFloorHeightAt(worldX)
 
   fun getTerrainChunksInView(minWorldX: Float, maxWorldX: Float): List<GroundsTerrain.TerrainChunk> =
     GroundsTerrain.getChunksInView(minWorldX, maxWorldX)
@@ -141,9 +148,11 @@ object GroundsPhysicsEngine {
     dtSec: Float,
     cachedClusters: List<BodyCluster>? = null,
     welds: List<VehicleWeld> = emptyList(),
+    layer: GroundsLayer = state.layer,
+    simTimeSec: Float = state.seaTimeSec,
   ): GroundsPhysicsState {
-    if (parts.isEmpty()) return GroundsPhysicsState()
+    if (parts.isEmpty()) return GroundsPhysicsState(layer = layer, seaTimeSec = simTimeSec + dtSec)
     val clusters = cachedClusters ?: VehicleHitboxes.clusterParts(parts, welds)
-    return RigidBodySolver.step(state, clusters, connections, components, dtSec)
+    return RigidBodySolver.step(state, clusters, connections, components, dtSec, layer, simTimeSec)
   }
 }

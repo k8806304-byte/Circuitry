@@ -11,9 +11,23 @@ object UpdateLogsRepository {
   val versions: List<UpdateLogVersion> =
     listOf(
       UpdateLogVersion(
+        version = "2.6",
+        title = "Sea Layer, Buoyancy, Grid/Rotation Menu & Layers",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Connection control: clicking a functional block no longer opens Connections; a mini Connections icon now sits beside the Rotate button in Configuration.",
+            "Added a compact Grid & Rotation dropdown beside Configuration with smaller arrow value changers (Grid defaults to 1 and affects the scaler; Rotation defaults to 90°).",
+            "Added Layer 1 / Layer 2 selector directly below Grounds | Build | Logics (default Layer 1) plus a centered spawn menu choosing Layer 1 (Ingrounds) or Layer 2 (Sea) before entering Grounds.",
+            "Added Layer 2 Sea with animated waves, seabed, water cooling, and Buoyancy x weight physics so light blocks float and heavier parts sink realistically.",
+            "Added Build layers: Layer 1 is collidable vehicle parts, while Layer 2 is non-colliding background decor that only accepts Structure parts.",
+            "In Logics UI placement mode, all other UI Placer and Screen UI elements now appear with low hue so you can align them cleanly against each other.",
+          ),
+      ),
+      UpdateLogVersion(
         version = "2.5",
         title = "Improvements and Stuff",
-        isPresent = true,
+        isPresent = false,
         highlights =
           listOf(
             "Collision improvement: welded and Weld-tool bodies now collide with each other using exact shape physics (circle-circle, circle-polygon, and SAT polygon-polygon) and Servo-rotated parts collide accurately with the ground.",

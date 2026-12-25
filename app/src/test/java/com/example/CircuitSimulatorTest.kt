@@ -1025,7 +1025,7 @@ class CircuitSimulatorTest {
     val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
 
-    assertEquals("2.5", decoded.appVersion)
+    assertEquals("2.6", decoded.appVersion)
     val decTouch = decoded.components.first { it.id == "t1" }
     val decSplit = decoded.components.first { it.id == "v1" }
     val decMem = decoded.components.first { it.id == "m1" }
@@ -1413,7 +1413,7 @@ class CircuitSimulatorTest {
         "V1.8 Color & 8MEM",
       )
     val dec = CircuitSaveCodec.decode(json).getOrThrow()
-    assertEquals("2.5", dec.appVersion)
+    assertEquals("2.6", dec.appVersion)
     assertEquals("#A855F7", dec.components.first { it.id == "rgb1" }.config.rgbSourceHex)
     assertEquals(22, dec.components.first { it.id == "hex1" }.config.hexEncoderG)
     assertEquals("#22D3EE", dec.components.first { it.id == "lamp1" }.config.lampDefaultHex)
@@ -1456,7 +1456,7 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals("2.5", report.appVersion)
+      assertEquals("2.6", report.appVersion)
       assertEquals(63, ComponentType.entries.size)
       val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 252 = 267
       assertEquals(ComponentType.entries.size * expectedPerComponent, expectedCombos)
@@ -1486,7 +1486,7 @@ class CircuitSimulatorTest {
 
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V2.5 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V2.6 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("CATEGORY: COLOR"))
       assertTrue(logText.contains("CATEGORY: UI"))
@@ -1674,7 +1674,7 @@ class CircuitSimulatorTest {
   @Test
   fun `v2_0 update logs expose present and historical versions and open on build mode`() {
     val versions = com.example.circuit.data.UpdateLogsRepository.versions
-    assertTrue(versions.any { it.isPresent && it.version.contains("2.5") })
+    assertTrue(versions.any { it.isPresent && it.version.contains("2.6") })
     assertTrue(versions.any { !it.isPresent && it.version.contains("2.1") })
     assertTrue(versions.count { !it.isPresent } >= 8)
 
@@ -2466,7 +2466,7 @@ class CircuitSimulatorTest {
     assertEquals(SignalValue.NumberVal(77.5), steppedSui.first { it.id == "sui1" }.runtime.inputs["value"])
     val enc = CircuitSaveCodec.encode(SavedCircuitSnapshot(appVersion = CircuitSaveCodec.CURRENT_APP_VERSION, components = steppedSui, wires = emptyList()))
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("2.5", dec.appVersion)
+    assertEquals("2.6", dec.appVersion)
     assertEquals("#10B981", dec.components.first { it.id == "sui1" }.config.screenUiDefaultHex)
     assertEquals(false, dec.components.first { it.id == "btn_hold" }.config.uiPlacerHoldable)
   }
@@ -2575,8 +2575,147 @@ class CircuitSimulatorTest {
         ),
       )
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("2.5", dec.appVersion)
+    assertEquals("2.6", dec.appVersion)
     assertEquals(95f, dec.vehicleParts.first { it.id == "rdr" }.radarVisionDegrees, 0.01f)
     assertEquals(42f, dec.vehicleParts.first { it.id == "hsr" }.radarVisionDegrees, 0.01f)
+  }
+
+  @Test
+  fun v2_6_grid_scaler_layers_sea_buoyancy_and_save_roundtrip() {
+    // 1. Default Build grid=1, rotation=90° and grid-aware scaler
+    val initUi = com.example.circuit.viewmodel.CircuitUiState()
+    assertEquals(1f, initUi.buildGridSnap, 1e-4f)
+    assertEquals(90f, initUi.buildRotationStepDeg, 1e-4f)
+    assertEquals(1, initUi.activeBuildLayer)
+    assertEquals(com.example.circuit.model.GroundsLayer.INGROUNDS, initUi.groundsLayer)
+
+    val blk =
+      com.example.circuit.model.VehiclePart(
+        id = "b1",
+        type = com.example.circuit.model.VehiclePartType.BLOCK_1X1,
+        gridX = 0f,
+        gridY = 0f,
+        width = 1f,
+        height = 1f,
+      )
+    val scaledSnap1 = blk.scaledHorizontally(newWidth = 2.4f, anchorRight = false, gridSnap = 1f)
+    assertEquals("Grid=1 snaps scaled width to integer 2f", 2f, scaledSnap1.width, 1e-4f)
+    val scaledSnapQuarter = blk.scaledHorizontally(newWidth = 2.4f, anchorRight = false, gridSnap = 0.25f)
+    assertEquals("Grid=0.25 snaps scaled width to 2.5f", 2.5f, scaledSnapQuarter.width, 1e-4f)
+
+    // 2. Layer 2 background parts are excluded from collision/physics clustering
+    val bgWedge =
+      com.example.circuit.model.VehiclePart(
+        id = "bg1",
+        type = com.example.circuit.model.VehiclePartType.WEDGE_1X1,
+        gridX = 0f,
+        gridY = 0f,
+        buildLayer = 2,
+      )
+    val clusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(blk, bgWedge), emptyList())
+    assertEquals(1, clusters.size)
+    assertTrue("Layer 2 background part must be excluded from physics cluster", clusters.first().parts.none { it.id == "bg1" })
+
+    // 3. Sea Layer buoyancy (Buoyancy x weight) floats buoyant block near surface & cools hot wheel
+    val floatBlock =
+      com.example.circuit.model.VehiclePart(
+        id = "flt",
+        type = com.example.circuit.model.VehiclePartType.BLOCK_1X1,
+        gridX = 0f,
+        gridY = 0f,
+        width = 2f,
+        height = 1f,
+      )
+    val seaClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(floatBlock), emptyList())
+    var seaState =
+      com.example.circuit.model.GroundsPhysicsState(
+        vehicleX = 0f,
+        vehicleY = -2.5f,
+        layer = com.example.circuit.model.GroundsLayer.SEA,
+        bodies =
+          seaClusters.mapIndexed { idx, cl ->
+            com.example.circuit.model.RigidBodyState(
+              bodyId = "sea_$idx",
+              partIds = cl.parts.map { it.id },
+              comX = 0f,
+              comY = -2.5f,
+              comGridX = cl.massProps.comGridX,
+              comGridY = cl.massProps.comGridY,
+            )
+          },
+      )
+    repeat(30) {
+      seaState =
+        com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+          state = seaState,
+          parts = listOf(floatBlock),
+          connections = emptyList(),
+          components = emptyList(),
+          dtSec = 0.05f,
+          cachedClusters = seaClusters,
+          layer = com.example.circuit.model.GroundsLayer.SEA,
+          simTimeSec = seaState.seaTimeSec,
+        )
+    }
+    assertTrue("Buoyant block must produce positive buoyancy force in Sea: ${seaState.buoyancyForce}", seaState.buoyancyForce > 0f)
+    assertTrue("Buoyant block must rise toward surface (y > -1.5): ${seaState.vehicleY}", seaState.vehicleY > -1.5f)
+    assertTrue("Sea water time advances for animated waves", seaState.seaTimeSec > 0.5f)
+
+    // Hot wheel cools rapidly when submerged in Sea
+    val hotWheel =
+      com.example.circuit.model.VehiclePart(
+        id = "hw",
+        type = com.example.circuit.model.VehiclePartType.WHEEL_2X2,
+        gridX = 0f,
+        gridY = 0f,
+      )
+    val hwClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(hotWheel), emptyList())
+    val hwStart =
+      com.example.circuit.model.GroundsPhysicsState(
+        vehicleX = 0f,
+        vehicleY = -2f,
+        layer = com.example.circuit.model.GroundsLayer.SEA,
+        bodies =
+          listOf(
+            com.example.circuit.model.RigidBodyState(
+              bodyId = "hw_0",
+              partIds = listOf("hw"),
+              comX = 0f,
+              comY = -2f,
+              comGridX = hwClusters.first().massProps.comGridX,
+              comGridY = hwClusters.first().massProps.comGridY,
+              partHeat = mapOf("hw" to 80f),
+            ),
+          ),
+      )
+    val hwAfter =
+      com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+        state = hwStart,
+        parts = listOf(hotWheel),
+        connections = emptyList(),
+        components = emptyList(),
+        dtSec = 0.1f,
+        cachedClusters = hwClusters,
+        layer = com.example.circuit.model.GroundsLayer.SEA,
+        simTimeSec = 0f,
+      )
+    assertTrue("Submerged hot wheel must cool significantly in Sea: ${hwAfter.maxHeat}", hwAfter.maxHeat < 75f)
+
+    // 4. Save codec round-trip preserves buildLayer and custom rotationAngleDeg
+    val customRotPart = blk.copy(id = "rot1", rotationSteps = 0, rotationAngleDeg = 30f, buildLayer = 2)
+    val enc =
+      CircuitSaveCodec.encode(
+        SavedCircuitSnapshot(
+          appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+          components = emptyList(),
+          wires = emptyList(),
+          vehicleParts = listOf(blk, customRotPart),
+        ),
+      )
+    val dec = CircuitSaveCodec.decode(enc).getOrThrow()
+    assertEquals("2.6", dec.appVersion)
+    val decodedRot = dec.vehicleParts.first { it.id == "rot1" }
+    assertEquals(2, decodedRot.buildLayer)
+    assertEquals(30f, decodedRot.rotationAngleDeg ?: -1f, 0.01f)
   }
 }

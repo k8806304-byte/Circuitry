@@ -38,12 +38,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.circuit.data.CircuitSaveCodec
 import com.example.circuit.model.AppMode
 import com.example.circuit.model.CategoryUiStyle
+import com.example.circuit.model.GroundsLayer
 import com.example.circuit.model.ToolMode
 import com.example.circuit.ui.BottomCircuitDock
 import com.example.circuit.ui.BottomRightUtilitiesCorner
 import com.example.circuit.ui.BugTesterOverlay
 import com.example.circuit.ui.CircuitCanvas
 import com.example.circuit.ui.GroundsScreen
+import com.example.circuit.ui.GroundsSpawnLayerDialog
 import com.example.circuit.ui.LeftVerticalToolsRail
 import com.example.circuit.ui.ManualBookOverlay
 import com.example.circuit.ui.OverviewDisplayInspectorModal
@@ -175,6 +177,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         !uiState.isSavesOpen &&
         !uiState.isBugTesterOpen &&
         (uiState.isSettingsOpen ||
+          uiState.isGroundsLayerPickerOpen ||
           uiState.isConnectionsOpen ||
           uiState.placingUiComponentId != null ||
           (uiState.appMode == AppMode.BUILD && uiState.selectedVehiclePartId != null) ||
@@ -185,6 +188,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
   ) {
     when {
       uiState.isSettingsOpen -> viewModel.closeSettings()
+      uiState.isGroundsLayerPickerOpen -> viewModel.dismissGroundsLayerPicker()
       uiState.isConnectionsOpen -> viewModel.toggleConnectionsPanel(false)
       uiState.placingUiComponentId != null -> viewModel.finishUiPlacement()
       uiState.appMode == AppMode.BUILD && uiState.selectedVehiclePartId != null ->
@@ -204,6 +208,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       AppMode.GROUNDS -> {
         GroundsScreen(
           groundsState = uiState.groundsState,
+          groundsLayer = uiState.groundsLayer,
           vehicleParts = uiState.vehicleParts,
           components = uiState.components,
           placingComponent = uiState.placingUiComponent,
@@ -219,6 +224,9 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         VehicleBuildWorkspace(
           parts = uiState.vehicleParts,
           selectedPartId = uiState.selectedVehiclePartId,
+          activeBuildLayer = uiState.activeBuildLayer,
+          gridSnap = uiState.buildGridSnap,
+          rotationStepDeg = uiState.buildRotationStepDeg,
           vehicleWelds = uiState.vehicleWelds,
           buildToolMode = uiState.buildToolMode,
           pendingWeldPartId = uiState.pendingWeldPartId,
@@ -229,6 +237,8 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           onSelectCategory = viewModel::selectVehicleCategory,
           onSelectPartType = viewModel::selectVehiclePartType,
           onSelectBuildToolMode = viewModel::setBuildToolMode,
+          onStepGridSnap = viewModel::stepBuildGridSnap,
+          onStepRotationDeg = viewModel::stepBuildRotationDeg,
           onWeldTapPart = viewModel::handleWeldTap,
           onWeldTogglePair = viewModel::toggleWeldPair,
           onOpenConnectionsForPart = viewModel::openConnectionsForPart,
@@ -401,15 +411,36 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       }
     }
 
-    // Top-Left Mode Navigation (Grounds | Build | Logics + Connections)
+    // Top-Left Mode Navigation (Grounds | Build | Logics + Layer 1/2 bar below)
     if (uiState.placingUiComponentId == null) {
+      val headerLayer =
+        if (uiState.appMode == AppMode.GROUNDS) {
+          if (uiState.groundsLayer == GroundsLayer.SEA) 2 else 1
+        } else {
+          uiState.activeBuildLayer
+        }
       TopLeftModeNavigationBar(
         appMode = uiState.appMode,
+        activeLayer = headerLayer,
         connectionCount = uiState.vehicleConnections.size,
         showConnectionsButton = false,
         onSelectMode = viewModel::selectAppMode,
+        onOpenGroundsPicker = viewModel::openGroundsLayerPicker,
+        onSelectLayer = viewModel::selectActiveLayer,
         onOpenConnections = { viewModel.toggleConnectionsPanel() },
         modifier = Modifier.align(Alignment.TopStart),
+      )
+    }
+
+    // Centered Spawn Layer Mini Menu (Layer 1: Ingrounds vs Layer 2: Sea)
+    AnimatedVisibility(
+      visible = uiState.isGroundsLayerPickerOpen,
+      enter = fadeIn(),
+      exit = fadeOut(),
+    ) {
+      GroundsSpawnLayerDialog(
+        onSelectLayer = viewModel::spawnGroundsAtLayer,
+        onDismiss = viewModel::dismissGroundsLayerPicker,
       )
     }
 
@@ -511,7 +542,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         },
         onExportLog = { logText ->
           pendingBugLogText = logText
-          createBugLogLauncher.launch("circuitry_v25_debugger_log.txt")
+          createBugLogLauncher.launch("circuitry_v26_debugger_log.txt")
         },
         onClose = viewModel::closeBugTester,
         onStepTick = viewModel::stepSimulationOnce,

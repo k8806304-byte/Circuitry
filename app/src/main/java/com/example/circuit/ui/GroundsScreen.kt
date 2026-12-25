@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.PathEffect
 import com.example.circuit.engine.GroundsPhysicsEngine
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentType
+import com.example.circuit.model.GroundsLayer
 import com.example.circuit.model.GroundsPhysicsState
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.VehiclePart
@@ -81,10 +82,19 @@ import com.example.ui.theme.GroundsGrassDeep
 import com.example.ui.theme.GroundsSkyHorizon
 import com.example.ui.theme.GroundsSkyTop
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LowHueUiBorder
+import com.example.ui.theme.LowHueUiSurface
+import com.example.ui.theme.LowHueUiText
 import com.example.ui.theme.ModeAccentGrounds
+import com.example.ui.theme.ModeAccentSea
 import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.ScaleHandleBlue
 import com.example.ui.theme.ScaleHandleRed
+import com.example.ui.theme.SeaFloorDeep
+import com.example.ui.theme.SeaFloorLight
+import com.example.ui.theme.SeaSurfaceBright
+import com.example.ui.theme.SeaWaterDeep
+import com.example.ui.theme.SeaWaterTop
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfacePanel
 import com.example.ui.theme.TextMuted
@@ -99,6 +109,7 @@ import kotlin.math.roundToInt
 @Composable
 fun GroundsScreen(
   groundsState: GroundsPhysicsState,
+  groundsLayer: GroundsLayer = GroundsLayer.INGROUNDS,
   vehicleParts: List<VehiclePart>,
   components: List<CircuitComponent>,
   placingComponent: CircuitComponent?,
@@ -113,6 +124,9 @@ fun GroundsScreen(
   val uiPlacers = remember(components) { components.filter { it.type == ComponentType.UI_PLACER } }
   val screenUis = remember(components) { components.filter { it.type == ComponentType.SCREEN_UI } }
   val partsById = remember(vehicleParts) { vehicleParts.associateBy { it.id } }
+  val bgParts = remember(vehicleParts) { vehicleParts.filter { it.buildLayer == 2 } }
+  val fgParts = remember(vehicleParts) { vehicleParts.filter { it.buildLayer == 1 } }
+  val isSea = groundsLayer == GroundsLayer.SEA
 
   // Reusable draw objects to eliminate per-frame GC churn
   val dirtPath = remember { Path() }
@@ -120,6 +134,9 @@ fun GroundsScreen(
   val grassTopPath = remember { Path() }
   val scratchPartPath = remember { Path() }
   val trajectoryPath = remember { Path() }
+  val seaWaveFillPath = remember { Path() }
+  val seaWaveTopPath = remember { Path() }
+  val seaFloorPath = remember { Path() }
   val trajectoryDash = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 7f), 0f) }
 
   BoxWithConstraints(
@@ -138,14 +155,28 @@ fun GroundsScreen(
         endY = screenH,
       )
     }
+    val seaWaterBrush = remember(screenH, groundBaselineY) {
+      Brush.verticalGradient(
+        colors = listOf(SeaWaterTop.copy(alpha = 0.72f), SeaWaterDeep.copy(alpha = 0.92f)),
+        startY = groundBaselineY - pxPerUnit * 1.5f,
+        endY = screenH,
+      )
+    }
+    val seaFloorBrush = remember(screenH, pxPerUnit) {
+      Brush.verticalGradient(
+        colors = listOf(SeaFloorLight, SeaFloorDeep),
+        startY = groundBaselineY + pxPerUnit * 18f,
+        endY = screenH,
+      )
+    }
 
-    // 1. Infinite 2D Volumetric Grounds & Free-Will Multi-Body Canvas
+    // 1. Infinite 2D Volumetric Grounds / Sea & Free-Will Multi-Body Canvas
     Canvas(modifier = Modifier.fillMaxSize().testTag("grounds_canvas")) {
       // Sky background (cached brush)
       drawRect(brush = skyBrush, size = size)
 
       val camX = groundsState.vehicleX
-      val baselineY = size.height * 0.68f
+      val baselineY = if (isSea) size.height * 0.56f else size.height * 0.68f
       fun worldToScreenX(wx: Float): Float = size.width * 0.5f + (wx - camX) * pxPerUnit
       fun worldToScreenY(wy: Float): Float = baselineY - wy * pxPerUnit
       fun worldToScreen(wx: Float, wy: Float): Offset = Offset(worldToScreenX(wx), worldToScreenY(wy))
@@ -154,6 +185,28 @@ fun GroundsScreen(
       val minVisibleX = camX - visibleHalfUnits
       val maxVisibleX = camX + visibleHalfUnits
 
+      if (isSea) {
+        // Sea floor terrain behind deep water
+        seaFloorPath.reset()
+        val floorStep = 1.0f
+        var fx = floor(minVisibleX) - 1f
+        var firstFloor = true
+        while (fx <= maxVisibleX + 2f) {
+          val sx = worldToScreenX(fx)
+          val sy = worldToScreenY(GroundsPhysicsEngine.seaFloorHeightAt(fx))
+          if (firstFloor) {
+            seaFloorPath.moveTo(sx, size.height)
+            seaFloorPath.lineTo(sx, sy)
+            firstFloor = false
+          } else {
+            seaFloorPath.lineTo(sx, sy)
+          }
+          fx += floorStep
+        }
+        seaFloorPath.lineTo(worldToScreenX(fx), size.height)
+        seaFloorPath.close()
+        drawPath(path = seaFloorPath, brush = seaFloorBrush)
+      } else {
       // Chunk-cached Volumetric Terrain Strip (only processes chunks strictly in view)
       val visibleChunks = GroundsPhysicsEngine.getTerrainChunksInView(minVisibleX, maxVisibleX)
       val samplePoints = ArrayList<Pair<Float, Float>>(visibleChunks.size * 34)
@@ -234,7 +287,7 @@ fun GroundsScreen(
         drawPath(path = grassTopPath, color = GroundsGrassBright, style = Stroke(width = 4.2f))
       }
 
-      // 50-Width Spawn Baseplate [-25f, +25f]
+      // 50-Width Spawn Baseplate [-25f, +25f] (Layer 1 Ingrounds only)
       val bpLeftX = -GroundsPhysicsEngine.BASEPLATE_HALF_WIDTH
       val bpRightX = GroundsPhysicsEngine.BASEPLATE_HALF_WIDTH
       if (maxVisibleX >= bpLeftX && minVisibleX <= bpRightX) {
@@ -266,6 +319,7 @@ fun GroundsScreen(
           }
           seam += 5f
         }
+      }
       }
 
       // Trajectory preview arc when moving
@@ -305,6 +359,25 @@ fun GroundsScreen(
           withTransform({
             rotate(degrees = angleDeg, pivot = comScreen)
           }) {
+            // Draw Layer 2 non-colliding background decor parts behind the primary body
+            if (body === groundsState.bodies.firstOrNull() && bgParts.isNotEmpty()) {
+              for (bgPart in bgParts) {
+                val tl =
+                  Offset(
+                    x = comScreen.x + (bgPart.gridX - body.comGridX) * pxPerUnit,
+                    y = comScreen.y - (body.comGridY - bgPart.gridY) * pxPerUnit,
+                  )
+                drawVehiclePartVisual(
+                  part = bgPart,
+                  topLeft = tl,
+                  partSize = Size(bgPart.width * pxPerUnit, bgPart.height * pxPerUnit),
+                  isSelected = false,
+                  wheelAngleRad = body.wheelAngleRad,
+                  scratchPath = scratchPartPath,
+                  alphaMultiplier = 0.62f,
+                )
+              }
+            }
             // Draw base body parts first
             for (partId in body.partIds) {
               if (partId in controlledToServo) continue
@@ -359,13 +432,13 @@ fun GroundsScreen(
         }
       } else if (vehicleParts.isNotEmpty()) {
         // First-frame fallback before first physics tick emits bodies
-        val props = GroundsPhysicsEngine.computeMassProperties(vehicleParts)
+        val props = GroundsPhysicsEngine.computeMassProperties(fgParts.ifEmpty { vehicleParts })
         val comScreen = worldToScreen(groundsState.vehicleX, groundsState.vehicleY + props.comLocalY)
         val angleDeg = (-groundsState.angleRad * 180.0 / PI).toFloat()
         withTransform({
           rotate(degrees = angleDeg, pivot = comScreen)
         }) {
-          for (part in vehicleParts) {
+          for (part in bgParts + fgParts) {
             val tl =
               Offset(
                 x = comScreen.x + (part.gridX - props.comGridX) * pxPerUnit,
@@ -378,9 +451,37 @@ fun GroundsScreen(
               isSelected = false,
               wheelAngleRad = groundsState.wheelAngleRad,
               scratchPath = scratchPartPath,
+              alphaMultiplier = if (part.buildLayer == 2) 0.62f else 1f,
             )
           }
         }
+      }
+
+      // Translucent Sea water overlay drawn in front of submerged hulls for depth & wave animation
+      if (isSea) {
+        seaWaveFillPath.reset()
+        seaWaveTopPath.reset()
+        val waveStep = 0.55f
+        var wx = floor(minVisibleX) - 1f
+        var firstWave = true
+        while (wx <= maxVisibleX + 2f) {
+          val sx = worldToScreenX(wx)
+          val sy = worldToScreenY(GroundsPhysicsEngine.seaWaveHeightAt(wx, groundsState.seaTimeSec))
+          if (firstWave) {
+            seaWaveFillPath.moveTo(sx, size.height)
+            seaWaveFillPath.lineTo(sx, sy)
+            seaWaveTopPath.moveTo(sx, sy)
+            firstWave = false
+          } else {
+            seaWaveFillPath.lineTo(sx, sy)
+            seaWaveTopPath.lineTo(sx, sy)
+          }
+          wx += waveStep
+        }
+        seaWaveFillPath.lineTo(worldToScreenX(wx), size.height)
+        seaWaveFillPath.close()
+        drawPath(path = seaWaveFillPath, brush = seaWaterBrush)
+        drawPath(path = seaWaveTopPath, color = SeaSurfaceBright, style = Stroke(width = 3.8f))
       }
     }
 
@@ -436,9 +537,12 @@ fun GroundsScreen(
           val heatSuffix =
             if (groundsState.maxHeat >= 2f) " • ${formatNumberClean(groundsState.maxHeat.toDouble() + 20.0)}°C"
             else ""
+          val buoySuffix =
+            if (isSea) " • BUOY:${formatNumberClean(groundsState.buoyancyForce.toDouble())}N"
+            else ""
           val forceMag = kotlin.math.hypot(groundsState.netForceX, groundsState.netForceY)
           Text(
-            text = "SPD:${formatNumberClean(groundsState.speed.toDouble())} • P:${formatNumberClean(groundsState.momentumMag.toDouble())} • F:${formatNumberClean(forceMag.toDouble())}N$heatSuffix$bodyCountSuffix",
+            text = "SPD:${formatNumberClean(groundsState.speed.toDouble())} • P:${formatNumberClean(groundsState.momentumMag.toDouble())} • F:${formatNumberClean(forceMag.toDouble())}N$buoySuffix$heatSuffix$bodyCountSuffix",
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
             fontFamily = JetBrainsMonoFontFamily,
             color = if (groundsState.maxHeat >= 40f) NodeBoolOrange else TextPrimary,
@@ -450,8 +554,8 @@ fun GroundsScreen(
         ) {
           Icon(
             imageVector = Icons.Rounded.RestartAlt,
-            contentDescription = "Respawn on Baseplate",
-            tint = ModeAccentGrounds,
+            contentDescription = if (isSea) "Respawn on Sea" else "Respawn on Baseplate",
+            tint = if (isSea) ModeAccentSea else ModeAccentGrounds,
             modifier = Modifier.size(20.dp),
           )
         }
@@ -614,6 +718,77 @@ fun GroundsScreen(
             )
             gy += gridStepPx
             row++
+          }
+        }
+
+        // V2.6: Render all OTHER Logics UI elements with low hue so users can align against each other
+        uiPlacers.forEach { other ->
+          if (other.id == placingComponent.id) return@forEach
+          val owDp = other.config.uiPlacerWidthDp.coerceIn(48f, 240f)
+          val ohDp = other.config.uiPlacerHeightDp.coerceIn(48f, 200f)
+          val owPx = with(density) { owDp.dp.toPx() }
+          val ohPx = with(density) { ohDp.dp.toPx() }
+          val oLeft = (other.config.uiPlacerX * screenW - owPx * 0.5f).coerceIn(0f, (screenW - owPx).coerceAtLeast(0f))
+          val oTop = (other.config.uiPlacerY * screenH - ohPx * 0.5f).coerceIn(0f, (screenH - ohPx).coerceAtLeast(0f))
+          Box(
+            modifier =
+              Modifier
+                .offset { IntOffset(oLeft.roundToInt(), oTop.roundToInt()) }
+                .size(width = owDp.dp, height = ohDp.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(LowHueUiSurface.copy(alpha = 0.28f))
+                .border(1.2.dp, LowHueUiBorder.copy(alpha = 0.48f), RoundedCornerShape(14.dp))
+                .padding(6.dp)
+                .testTag("placement_ref_ui_placer_${other.id}"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = other.config.uiPlacerLabel.ifBlank { "BTN" },
+              style = MaterialTheme.typography.labelMedium,
+              fontFamily = JetBrainsMonoFontFamily,
+              color = LowHueUiText.copy(alpha = 0.6f),
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+        screenUis.forEach { other ->
+          if (other.id == placingComponent.id) return@forEach
+          val owDp = other.config.uiPlacerWidthDp.coerceIn(56f, 240f)
+          val ohDp = other.config.uiPlacerHeightDp.coerceIn(48f, 200f)
+          val owPx = with(density) { owDp.dp.toPx() }
+          val ohPx = with(density) { ohDp.dp.toPx() }
+          val oLeft = (other.config.uiPlacerX * screenW - owPx * 0.5f).coerceIn(0f, (screenW - owPx).coerceAtLeast(0f))
+          val oTop = (other.config.uiPlacerY * screenH - ohPx * 0.5f).coerceIn(0f, (screenH - ohPx).coerceAtLeast(0f))
+          Column(
+            modifier =
+              Modifier
+                .offset { IntOffset(oLeft.roundToInt(), oTop.roundToInt()) }
+                .size(width = owDp.dp, height = ohDp.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(LowHueUiSurface.copy(alpha = 0.28f))
+                .border(1.2.dp, LowHueUiBorder.copy(alpha = 0.48f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .testTag("placement_ref_screen_ui_${other.id}"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+          ) {
+            Text(
+              text = other.config.uiPlacerLabel.ifBlank { "UI" },
+              style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+              color = LowHueUiText.copy(alpha = 0.55f),
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = "UI",
+              style = MaterialTheme.typography.labelMedium,
+              fontFamily = JetBrainsMonoFontFamily,
+              color = LowHueUiText.copy(alpha = 0.5f),
+              fontWeight = FontWeight.Medium,
+            )
           }
         }
 

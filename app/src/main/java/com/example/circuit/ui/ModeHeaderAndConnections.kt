@@ -23,9 +23,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Terrain
+import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +54,7 @@ import com.example.circuit.model.AppMode
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentType
 import com.example.circuit.model.ContentConnectionPortSpec
+import com.example.circuit.model.GroundsLayer
 import com.example.circuit.model.NodeDirection
 import com.example.circuit.model.SignalType
 import com.example.circuit.model.SignalValue
@@ -69,6 +72,7 @@ import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.ModeAccentBuild
 import com.example.ui.theme.ModeAccentGrounds
+import com.example.ui.theme.ModeAccentSea
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.SurfacePanel
@@ -79,22 +83,25 @@ import com.example.ui.theme.TextSecondary
 @Composable
 fun TopLeftModeNavigationBar(
   appMode: AppMode,
+  activeLayer: Int = 1,
   @Suppress("UNUSED_PARAMETER")
   connectionCount: Int = 0,
   @Suppress("UNUSED_PARAMETER")
   showConnectionsButton: Boolean = false,
   onSelectMode: (AppMode) -> Unit,
+  onOpenGroundsPicker: () -> Unit = { onSelectMode(AppMode.GROUNDS) },
+  onSelectLayer: (Int) -> Unit = {},
   @Suppress("UNUSED_PARAMETER")
   onOpenConnections: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
-  Row(
+  Column(
     modifier =
       modifier
         .statusBarsPadding()
         .padding(start = 12.dp, top = 8.dp),
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
-    verticalAlignment = Alignment.CenterVertically,
+    verticalArrangement = Arrangement.spacedBy(5.dp),
+    horizontalAlignment = Alignment.Start,
   ) {
     Row(
       modifier =
@@ -108,11 +115,11 @@ fun TopLeftModeNavigationBar(
     ) {
       ModeSwitchChip(
         label = stringResource(R.string.mode_grounds),
-        icon = Icons.Rounded.Terrain,
+        icon = if (appMode == AppMode.GROUNDS && activeLayer == 2) Icons.Rounded.Waves else Icons.Rounded.Terrain,
         selected = appMode == AppMode.GROUNDS,
-        accent = ModeAccentGrounds,
+        accent = if (appMode == AppMode.GROUNDS && activeLayer == 2) ModeAccentSea else ModeAccentGrounds,
         testTag = "mode_grounds_button",
-        onClick = { onSelectMode(AppMode.GROUNDS) },
+        onClick = { onOpenGroundsPicker() },
       )
       ModeSwitchChip(
         label = stringResource(R.string.mode_build),
@@ -131,6 +138,237 @@ fun TopLeftModeNavigationBar(
         onClick = { onSelectMode(AppMode.LOGICS) },
       )
     }
+
+    // V2.6 Layer bar right below Grounds | Build | Logics (default: Layer 1)
+    val layer1Label =
+      when (appMode) {
+        AppMode.GROUNDS -> "1: Ingrounds"
+        AppMode.BUILD -> "1: Collide"
+        AppMode.LOGICS -> "Layer 1"
+      }
+    val layer2Label =
+      when (appMode) {
+        AppMode.GROUNDS -> "2: Sea"
+        AppMode.BUILD -> "2: BG"
+        AppMode.LOGICS -> "Layer 2"
+      }
+    val layer1Accent = if (appMode == AppMode.GROUNDS) ModeAccentGrounds else ModeAccentBuild
+    val layer2Accent = if (appMode == AppMode.GROUNDS) ModeAccentSea else AccentCyan
+
+    Row(
+      modifier =
+        Modifier
+          .clip(RoundedCornerShape(12.dp))
+          .background(SurfacePanel.copy(alpha = 0.92f))
+          .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+          .padding(horizontal = 4.dp, vertical = 2.dp)
+          .testTag("layer_switcher_bar"),
+      horizontalArrangement = Arrangement.spacedBy(3.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Layers,
+        contentDescription = "Active Layer",
+        tint = TextMuted,
+        modifier = Modifier.padding(start = 4.dp, end = 2.dp).size(14.dp),
+      )
+      LayerPillChip(
+        label = layer1Label,
+        selected = activeLayer == 1,
+        accent = layer1Accent,
+        testTag = "layer_1_button",
+        onClick = { onSelectLayer(1) },
+      )
+      LayerPillChip(
+        label = layer2Label,
+        selected = activeLayer == 2,
+        accent = layer2Accent,
+        testTag = "layer_2_button",
+        onClick = { onSelectLayer(2) },
+      )
+    }
+  }
+}
+
+@Composable
+private fun LayerPillChip(
+  label: String,
+  selected: Boolean,
+  accent: Color,
+  testTag: String,
+  onClick: () -> Unit,
+) {
+  Box(
+    modifier =
+      Modifier
+        .heightIn(min = 48.dp)
+        .clip(RoundedCornerShape(9.dp))
+        .background(if (selected) accent.copy(alpha = 0.2f) else Color.Transparent)
+        .border(
+          width = 1.dp,
+          color = if (selected) accent.copy(alpha = 0.75f) else Color.Transparent,
+          shape = RoundedCornerShape(9.dp),
+        )
+        .clickable(onClick = onClick)
+        .padding(horizontal = 10.dp, vertical = 4.dp)
+        .testTag(testTag),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      fontFamily = JetBrainsMonoFontFamily,
+      color = if (selected) accent else TextSecondary,
+      fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+      maxLines = 1,
+    )
+  }
+}
+
+@Composable
+fun GroundsSpawnLayerDialog(
+  onSelectLayer: (GroundsLayer) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  Box(
+    modifier =
+      Modifier
+        .fillMaxSize()
+        .background(AmoledBlack.copy(alpha = 0.72f))
+        .clickable(onClick = onDismiss)
+        .padding(24.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Column(
+      modifier =
+        Modifier
+          .widthIn(max = 420.dp)
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(18.dp))
+          .background(SurfacePanel)
+          .border(1.dp, BorderSubtle, RoundedCornerShape(18.dp))
+          .clickable(enabled = false) {}
+          .padding(16.dp)
+          .testTag("grounds_spawn_layer_dialog"),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column {
+          Text(
+            text = "Spawn Layer",
+            style = MaterialTheme.typography.titleMedium,
+            color = TextPrimary,
+            fontWeight = FontWeight.Bold,
+          )
+          Text(
+            text = "Choose where to launch your vehicle",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextSecondary,
+          )
+        }
+        IconButton(
+          onClick = onDismiss,
+          modifier = Modifier.size(48.dp).testTag("grounds_spawn_picker_close"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Close,
+            contentDescription = "Cancel",
+            tint = TextPrimary,
+          )
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        SpawnLayerOptionCard(
+          title = "Layer 1",
+          subtitle = "Ingrounds",
+          detail = "Baseplate & Terrain",
+          icon = Icons.Rounded.Terrain,
+          accent = ModeAccentGrounds,
+          testTag = "spawn_layer_1_ingrounds",
+          onClick = { onSelectLayer(GroundsLayer.INGROUNDS) },
+          modifier = Modifier.weight(1f),
+        )
+        SpawnLayerOptionCard(
+          title = "Layer 2",
+          subtitle = "Sea",
+          detail = "Waves & Buoyancy",
+          icon = Icons.Rounded.Waves,
+          accent = ModeAccentSea,
+          testTag = "spawn_layer_2_sea",
+          onClick = { onSelectLayer(GroundsLayer.SEA) },
+          modifier = Modifier.weight(1f),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun SpawnLayerOptionCard(
+  title: String,
+  subtitle: String,
+  detail: String,
+  icon: ImageVector,
+  accent: Color,
+  testTag: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Column(
+    modifier =
+      modifier
+        .heightIn(min = 112.dp)
+        .clip(RoundedCornerShape(14.dp))
+        .background(SurfaceCard)
+        .border(1.5.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+        .clickable(onClick = onClick)
+        .padding(14.dp)
+        .testTag(testTag),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+  ) {
+    Box(
+      modifier =
+        Modifier
+          .size(38.dp)
+          .clip(CircleShape)
+          .background(accent.copy(alpha = 0.18f)),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = "$title $subtitle",
+        tint = accent,
+        modifier = Modifier.size(22.dp),
+      )
+    }
+    Text(
+      text = title,
+      style = MaterialTheme.typography.labelSmall,
+      fontFamily = JetBrainsMonoFontFamily,
+      color = accent,
+      fontWeight = FontWeight.Bold,
+    )
+    Text(
+      text = subtitle,
+      style = MaterialTheme.typography.titleSmall,
+      color = TextPrimary,
+      fontWeight = FontWeight.Bold,
+    )
+    Text(
+      text = detail,
+      style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+      color = TextSecondary,
+      maxLines = 1,
+    )
   }
 }
 

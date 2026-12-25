@@ -85,25 +85,46 @@ object VehicleHitboxes {
     val y1 = part.gridY + part.height
     val rot = ((part.rotationSteps % 4) + 4) % 4
 
-    return when (part.type) {
-      VehiclePartType.BLOCK_1X1,
-      VehiclePartType.ANGLE_SENSOR,
-      VehiclePartType.WEIGHT_SENSOR,
-      VehiclePartType.RADAR,
-      VehiclePartType.HEAT_SEEKER_RADAR,
-      VehiclePartType.SERVO,
-      -> listOf(Vec2f(x0, y0), Vec2f(x1, y0), Vec2f(x1, y1), Vec2f(x0, y1))
+    val baseVerts =
+      when (part.type) {
+        VehiclePartType.BLOCK_1X1,
+        VehiclePartType.ANGLE_SENSOR,
+        VehiclePartType.WEIGHT_SENSOR,
+        VehiclePartType.RADAR,
+        VehiclePartType.HEAT_SEEKER_RADAR,
+        VehiclePartType.SERVO,
+        -> listOf(Vec2f(x0, y0), Vec2f(x1, y0), Vec2f(x1, y1), Vec2f(x0, y1))
 
-      VehiclePartType.WEDGE_1X1 ->
-        when (rot) {
-          0 -> listOf(Vec2f(x0, y1), Vec2f(x1, y1), Vec2f(x0, y0))
-          1 -> listOf(Vec2f(x0, y0), Vec2f(x1, y0), Vec2f(x0, y1))
-          2 -> listOf(Vec2f(x1, y0), Vec2f(x1, y1), Vec2f(x0, y1))
-          else -> listOf(Vec2f(x1, y0), Vec2f(x1, y1), Vec2f(x0, y0))
+        VehiclePartType.WEDGE_1X1 ->
+          when (rot) {
+            0 -> listOf(Vec2f(x0, y1), Vec2f(x1, y1), Vec2f(x0, y0))
+            1 -> listOf(Vec2f(x0, y0), Vec2f(x1, y0), Vec2f(x0, y1))
+            2 -> listOf(Vec2f(x1, y0), Vec2f(x1, y1), Vec2f(x0, y1))
+            else -> listOf(Vec2f(x1, y0), Vec2f(x1, y1), Vec2f(x0, y0))
+          }
+
+        VehiclePartType.WHEEL_2X2 -> wheelCapGridPolygon(part)
+      }
+
+    // If a custom non-90° rotationAngleDeg is set on a non-wheel part, rotate vertices around center
+    val freeDeg = part.rotationAngleDeg
+    if (freeDeg != null && part.type != VehiclePartType.WHEEL_2X2) {
+      val rem = abs(freeDeg % 90f)
+      if (rem > 0.05f && rem < 89.95f) {
+        val baseDeg = if (part.type == VehiclePartType.WEDGE_1X1) rot * 90f else 0f
+        val extraRad = Math.toRadians((freeDeg - baseDeg).toDouble())
+        val c = cos(extraRad).toFloat()
+        val s = sin(extraRad).toFloat()
+        val cx = part.centerX
+        val cy = part.centerY
+        return baseVerts.map { pt ->
+          val dx = pt.x - cx
+          val dy = pt.y - cy
+          Vec2f(cx + dx * c - dy * s, cy + dx * s + dy * c)
         }
-
-      VehiclePartType.WHEEL_2X2 -> wheelCapGridPolygon(part)
+      }
     }
+    return baseVerts
   }
 
   /**
@@ -131,8 +152,7 @@ object VehicleHitboxes {
         listOf(Vec2f(-hw, top), Vec2f(hw, top), Vec2f(hw, bot), Vec2f(-hw, bot))
       }
 
-    val rotSteps = ((part.rotationSteps % 4) + 4) % 4
-    val angleRad = rotSteps * (PI * 0.5)
+    val angleRad = Math.toRadians(part.effectiveRotationDeg.toDouble())
     val c = cos(angleRad).toFloat()
     val s = sin(angleRad).toFloat()
     return rawLocal.map { pt ->
@@ -241,8 +261,11 @@ object VehicleHitboxes {
     parts: List<VehiclePart>,
     welds: List<VehicleWeld> = emptyList(),
   ): List<BodyCluster> {
-    if (parts.isEmpty()) return emptyList()
-    val partById = parts.associateBy { it.id }
+    // Only Layer 1 parts participate in collisions & rigid-body clustering;
+    // Layer 2 parts are decorative background Structure elements.
+    val collidableParts = parts.filter { it.buildLayer == 1 }
+    if (collidableParts.isEmpty()) return emptyList()
+    val partById = collidableParts.associateBy { it.id }
 
     // Filter valid welds whose endpoints both exist
     val validWelds =
@@ -261,7 +284,7 @@ object VehicleHitboxes {
     val resultClusters = mutableListOf<BodyCluster>()
 
     // --- Type 1: Automatic proximity welding (strictly excludes Weld-tool parts) ---
-    val autoParts = parts.filter { it.id !in weldToolPartIds }
+    val autoParts = collidableParts.filter { it.id !in weldToolPartIds }
     if (autoParts.isNotEmpty()) {
       val n = autoParts.size
       val parent = IntArray(n) { it }

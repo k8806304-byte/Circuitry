@@ -76,3 +76,13 @@ val VehicleWheelFender = Color(0xFF475569)
 val ScaleHandleRed = Color(0xFFFF4D4F)
 val ScaleHandleBlue = Color(0xFF3B82F6)
 
+// V2.6 Sea (Layer 2) & Low-Hue UI Placement Tokens
+val ModeAccentSea = Color(0xFF0EA5E9)
+val SeaSurfaceBright = Color(0xFF7DD3FC)
+val SeaWaterTop = Color(0xFF0284C7)
+val SeaWaterDeep = Color(0xFF082F49)
+val SeaFloorLight = Color(0xFF334155)
+val SeaFloorDeep = Color(0xFF0F172A)
+val LowHueUiSurface = Color(0xFF3A3F47)
+val LowHueUiBorder = Color(0xFF6B7280)
+val LowHueUiText = Color(0xFF9CA3AF)
