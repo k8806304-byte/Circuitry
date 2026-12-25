@@ -11,9 +11,23 @@ object UpdateLogsRepository {
   val versions: List<UpdateLogVersion> =
     listOf(
       UpdateLogVersion(
+        version = "2.7",
+        title = "Performance Update",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Major Ingrounds FPS & low-end device optimizations: adaptive frame pacing, lighter physics solver allocations, primitive terrain buffers, off-screen particle culling, and a calm Sea flat-line fast path.",
+            "Added Easy Mode checkbox in Settings: removes the UI category in Logics and unlocks direct control of functional parts without wiring.",
+            "Added Keybinds button beside Grounds | Build | Logics in Easy Mode with drag-to-move, single-edge resize arrows, low-hue placement boxes, and a hovering name + tag(s) pill when selected.",
+            "Smart Keybind grouping: same key + same content type combine into one shared holdable key; same key + different content types stay separate.",
+            "Preloaded Ionex config: Thrust (auto 100 default), Power (100% constant slider), and customizable Keybind (instant holdable 100%).",
+            "Preloaded Wheel config: A (reverse) & D (forward) preloaded keys with Max Speed and Torque sliders.",
+          ),
+      ),
+      UpdateLogVersion(
         version = "2.6",
         title = "Propulsion, Physics Parts, Ripples & Layer Hue",
-        isPresent = true,
+        isPresent = false,
         highlights =
           listOf(
             "Dynamic Servo actuation: Servos now smoothly slew with angular velocity and spring-damper dynamics toward target angles.",

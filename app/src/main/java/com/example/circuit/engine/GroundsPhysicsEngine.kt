@@ -158,6 +158,8 @@ object GroundsPhysicsEngine {
     simTimeSec: Float = state.seaTimeSec,
     allParts: List<VehiclePart> = parts,
     weldsRef: List<VehicleWeld> = welds,
+    easyModeEnabled: Boolean = false,
+    activeKeybindGroupKeys: Set<String> = emptySet(),
   ): GroundsPhysicsState {
     if (parts.isEmpty()) return GroundsPhysicsState(layer = layer, seaTimeSec = simTimeSec + dtSec)
     val clusters =
@@ -172,6 +174,8 @@ object GroundsPhysicsEngine {
       simTimeSec = simTimeSec,
       allParts = allParts,
       welds = weldsRef,
+      easyModeEnabled = easyModeEnabled,
+      activeKeybindGroupKeys = activeKeybindGroupKeys,
     )
   }
 }

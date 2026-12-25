@@ -54,6 +54,8 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -179,6 +181,11 @@ fun VehicleBuildWorkspace(
   onUpdateSeparatorForce: (Float) -> Unit = {},
   onUpdateSuspensionStiffness: (Float) -> Unit = {},
   onUpdateSuspensionDamping: (Float) -> Unit = {},
+  onUpdateIonexThrust: (Float) -> Unit = {},
+  onUpdateIonexPower: (Float) -> Unit = {},
+  onUpdateIonexKeybind: (String) -> Unit = {},
+  onUpdateWheelMaxSpeed: (Float) -> Unit = {},
+  onUpdateWheelTorque: (Float) -> Unit = {},
   onPan: (Offset) -> Unit,
   onZoom: (Float) -> Unit,
   modifier: Modifier = Modifier,
@@ -306,6 +313,11 @@ fun VehicleBuildWorkspace(
         onUpdateSeparatorForce = onUpdateSeparatorForce,
         onUpdateSuspensionStiffness = onUpdateSuspensionStiffness,
         onUpdateSuspensionDamping = onUpdateSuspensionDamping,
+        onUpdateIonexThrust = onUpdateIonexThrust,
+        onUpdateIonexPower = onUpdateIonexPower,
+        onUpdateIonexKeybind = onUpdateIonexKeybind,
+        onUpdateWheelMaxSpeed = onUpdateWheelMaxSpeed,
+        onUpdateWheelTorque = onUpdateWheelTorque,
       )
     }
 
@@ -1479,6 +1491,11 @@ private fun VehicleConfigCornerPanel(
   onUpdateSeparatorForce: (Float) -> Unit = {},
   onUpdateSuspensionStiffness: (Float) -> Unit = {},
   onUpdateSuspensionDamping: (Float) -> Unit = {},
+  onUpdateIonexThrust: (Float) -> Unit = {},
+  onUpdateIonexPower: (Float) -> Unit = {},
+  onUpdateIonexKeybind: (String) -> Unit = {},
+  onUpdateWheelMaxSpeed: (Float) -> Unit = {},
+  onUpdateWheelTorque: (Float) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   Column(
@@ -1582,6 +1599,24 @@ private fun VehicleConfigCornerPanel(
             onToggle = { onUpdateWheelFlipWedge(!selectedPart.flipWedge) },
           )
         }
+        CompactConfigSlider(
+          label = "Max Speed",
+          valueText = "${selectedPart.wheelMaxSpeedPreset.roundToInt()}",
+          value = selectedPart.wheelMaxSpeedPreset.coerceIn(5f, 140f),
+          valueRange = 5f..140f,
+          accentColor = ModeAccentBuild,
+          testTag = "config_wheel_max_speed_slider",
+          onValueChange = onUpdateWheelMaxSpeed,
+        )
+        CompactConfigSlider(
+          label = "Torque",
+          valueText = "${selectedPart.wheelTorquePreset.roundToInt()}",
+          value = selectedPart.wheelTorquePreset.coerceIn(5f, 200f),
+          valueRange = 5f..200f,
+          accentColor = ModeAccentBuild,
+          testTag = "config_wheel_torque_slider",
+          onValueChange = onUpdateWheelTorque,
+        )
       }
 
       if (selectedPart.type == VehiclePartType.RADAR || selectedPart.type == VehiclePartType.HEAT_SEEKER_RADAR) {
@@ -1657,6 +1692,53 @@ private fun VehicleConfigCornerPanel(
           accentColor = SuspensionCoilMint,
           testTag = "config_suspension_damping_slider",
           onValueChange = onUpdateSuspensionDamping,
+        )
+      }
+
+      if (selectedPart.type == VehiclePartType.IONEX) {
+        CompactConfigSlider(
+          label = "Thrust",
+          valueText = "${selectedPart.ionexThrustPreset.roundToInt()}",
+          value = selectedPart.ionexThrustPreset.coerceIn(0f, 500f),
+          valueRange = 0f..500f,
+          accentColor = IonTrailBlue,
+          testTag = "config_ionex_thrust_slider",
+          onValueChange = onUpdateIonexThrust,
+        )
+        CompactConfigSlider(
+          label = "Power",
+          valueText = "${selectedPart.ionexPowerPreset.roundToInt()}%",
+          value = selectedPart.ionexPowerPreset.coerceIn(0f, 100f),
+          valueRange = 0f..100f,
+          accentColor = IonTrailBlue,
+          testTag = "config_ionex_power_slider",
+          onValueChange = onUpdateIonexPower,
+        )
+        OutlinedTextField(
+          value = selectedPart.ionexKeybind,
+          onValueChange = onUpdateIonexKeybind,
+          label = { Text("Keybind", style = MaterialTheme.typography.labelSmall) },
+          singleLine = true,
+          textStyle =
+            MaterialTheme.typography.labelMedium.copy(
+              fontFamily = JetBrainsMonoFontFamily,
+              fontWeight = FontWeight.Bold,
+              color = TextPrimary,
+            ),
+          colors =
+            OutlinedTextFieldDefaults.colors(
+              focusedBorderColor = IonTrailBlue,
+              unfocusedBorderColor = BorderSubtle,
+              focusedLabelColor = IonTrailBlue,
+              unfocusedLabelColor = TextSecondary,
+              cursorColor = IonTrailBlue,
+              focusedContainerColor = SurfaceCard,
+              unfocusedContainerColor = SurfaceCard,
+            ),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .testTag("config_ionex_keybind_input"),
         )
       }
     }

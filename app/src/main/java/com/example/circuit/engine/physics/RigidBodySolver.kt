@@ -13,8 +13,9 @@ import com.example.circuit.model.VehicleConnectionDirection
 import com.example.circuit.model.VehiclePart
 import com.example.circuit.model.VehiclePartType
 import com.example.circuit.model.VehicleWeld
-import com.example.circuit.model.roundMax3Decimals
+import com.example.circuit.model.makeKeybindGroupKey
 import kotlin.math.PI
+import kotlin.math.round
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -32,8 +33,8 @@ import kotlin.math.sqrt
  * - Evaluates hidden-vision Radar and Heat Seeker Radar detections outputting live Vector2 world positions.
  */
 object RigidBodySolver {
-  private const val SUBSTEPS = 3
-  private const val VELOCITY_ITERATIONS = 6
+  private const val SUBSTEPS = 2
+  private const val VELOCITY_ITERATIONS = 4
   private const val PENETRATION_SLOP = 0.012f
   private const val POS_CORRECTION_PERCENT = 0.52f
   private const val AIR_LINEAR_DRAG = 0.09f
@@ -47,6 +48,7 @@ object RigidBodySolver {
   const val MAX_PART_HEAT = 250f
   const val HEAT_DETECT_THRESHOLD = 4.0f
   const val RADAR_MAX_RANGE = 60f
+  private const val RADAR_MAX_RANGE_SQ = RADAR_MAX_RANGE * RADAR_MAX_RANGE
 
   // V2.6 Dynamic Servo actuation constants
   private const val SERVO_KP = 28f
@@ -54,9 +56,17 @@ object RigidBodySolver {
   private const val SERVO_MAX_ACCEL = 45f
   private const val SERVO_MAX_OMEGA = 6.5f
 
-  // V2.6 Sea ripple & VFX caps
-  private const val MAX_SEA_RIPPLES = 16
-  private const val MAX_VFX_PARTICLES = 120
+  // Performance Update caps for smooth low-end device rendering
+  private const val MAX_SEA_RIPPLES = 10
+  private const val MAX_VFX_PARTICLES = 72
+
+  // Reusable scratch lists to eliminate per-substep GC churn during Servo checks
+  private val servoControlledScratch = ArrayList<WorldPartShape>(16)
+  private val servoBaseScratch = ArrayList<WorldPartShape>(2)
+  private val servoObstacleScratch = ArrayList<WorldPartShape>(32)
+
+  private fun round3(value: Float): Float =
+    if (value.isNaN() || value.isInfinite()) 0f else round(value * 1000f) * 0.001f
 
   private data class ContactPoint(
     val wx: Float,
@@ -103,6 +113,12 @@ object RigidBodySolver {
     var buoyancyForce: Float = 0f,
     var submergedRatio: Float = 0f,
     var worldShapes: List<WorldPartShape> = emptyList(),
+    val invMass: Float = 1f / cluster.massProps.totalMass.coerceAtLeast(0.05f),
+    val invInertia: Float = 1f / cluster.massProps.inertia.coerceAtLeast(0.05f),
+    val hasWheels: Boolean = false,
+    val avgWheelRadius: Float = 0.5f,
+    val hasSuspension: Boolean = false,
+    val hasIonex: Boolean = false,
   )
 
   fun resolveWheelSpeedSignal(
@@ -242,11 +258,11 @@ object RigidBodySolver {
     startY: Float,
     vx: Float,
     vy: Float,
-    steps: Int = 10,
-    stepSec: Float = 0.14f,
+    steps: Int = 8,
+    stepSec: Float = 0.15f,
   ): List<Pair<Float, Float>> {
-    val speed = hypot(vx, vy)
-    if (speed < 0.35f) return emptyList()
+    val speedSq = vx * vx + vy * vy
+    if (speedSq < 0.64f) return emptyList()
     val pts = ArrayList<Pair<Float, Float>>(steps)
     for (i in 1..steps) {
       val t = i * stepSec
@@ -254,10 +270,10 @@ object RigidBodySolver {
       val py = startY + vy * t + 0.5f * GroundsTerrain.GRAVITY * t * t
       val gy = GroundsTerrain.terrainHeightAt(px)
       if (py <= gy) {
-        pts.add(roundMax3Decimals(px.toDouble()).toFloat() to roundMax3Decimals(gy.toDouble()).toFloat())
+        pts.add(round3(px) to round3(gy))
         break
       }
-      pts.add(roundMax3Decimals(px.toDouble()).toFloat() to roundMax3Decimals(py.toDouble()).toFloat())
+      pts.add(round3(px) to round3(py))
     }
     return pts
   }
@@ -279,9 +295,9 @@ object RigidBodySolver {
         partIds = cluster.parts.map { it.id },
         comX = initComX,
         comY = initComY,
-        totalMass = roundMax3Decimals(props.totalMass.toDouble()).toFloat(),
-        totalWeight = roundMax3Decimals(props.totalWeight.toDouble()).toFloat(),
-        inertia = roundMax3Decimals(props.inertia.toDouble()).toFloat(),
+        totalMass = round3(props.totalMass),
+        totalWeight = round3(props.totalWeight),
+        inertia = round3(props.inertia),
         comGridX = props.comGridX,
         comGridY = props.comGridY,
         isBalanced = true,
@@ -299,21 +315,31 @@ object RigidBodySolver {
     simTimeSec: Float = state.seaTimeSec,
     allParts: List<VehiclePart> = emptyList(),
     welds: List<VehicleWeld> = emptyList(),
+    easyModeEnabled: Boolean = false,
+    activeKeybindGroupKeys: Set<String> = emptySet(),
   ): GroundsPhysicsState {
     if (clusters.isEmpty()) return GroundsPhysicsState(layer = layer, seaTimeSec = simTimeSec + dtSec)
     val totalDt = dtSec.coerceIn(0.004f, 0.055f)
     val nextTimeSec = simTimeSec + totalDt
     val subDt = totalDt / SUBSTEPS
-    val componentsById = components.associateBy { it.id }
+    val componentsById =
+      if (components.isEmpty()) emptyMap()
+      else components.associateBy { it.id }
 
-    // Prune expired calm-ocean ripples
+    // Prune expired calm-ocean ripples without extra list pass when empty
     val activeRipples =
-      state.seaRipples
-        .filter { ripple ->
+      if (state.seaRipples.isEmpty()) {
+        ArrayList(4)
+      } else {
+        val list = ArrayList<SeaRipple>(state.seaRipples.size)
+        for (ripple in state.seaRipples) {
           val age = nextTimeSec - ripple.birthTimeSec
-          age >= 0f && age * ripple.speed <= ripple.maxRadius + 3f
+          if (age >= 0f && age * ripple.speed <= ripple.maxRadius + 3f) {
+            list.add(ripple)
+          }
         }
-        .toMutableList()
+        list
+      }
 
     // Check newly triggered Separator parts (rising edge only)
     val allInputParts = allParts.ifEmpty { clusters.flatMap { it.parts } }
@@ -342,36 +368,77 @@ object RigidBodySolver {
     val baselineBottomGridY = primaryCluster.massProps.maxBottomGridY
     val primaryComGridX = primaryCluster.massProps.comGridX
 
-    // Pre-resolve wheel, Ionex, and Servo commands once per tick
+    // Pre-resolve wheel, Ionex, and Servo commands once per tick (including Easy Mode direct keybinds)
     val wheelCommands = HashMap<String, Pair<Float, Float>>() // partId -> (targetLinearSpeed, torque)
     val ionexCommands = HashMap<String, Pair<Float, Float>>() // partId -> (rawThrust, powerPct)
     val activeIonexThrust = LinkedHashMap<String, Float>()
     val servoTargets = HashMap<String, Float>()
+    var hasAnyActiveIonex = false
+    var hasAnyRadar = false
+    val checkKeybinds = easyModeEnabled && activeKeybindGroupKeys.isNotEmpty()
     for (cluster in effectiveClusters) {
       for (part in cluster.parts) {
         when (part.type) {
           VehiclePartType.WHEEL_2X2 -> {
-            val spd = resolveWheelSpeedSignal(part, connections, componentsById)
-            if (spd != null) {
-              val radius = (part.width.coerceIn(1f, 5f) * 0.5f)
-              val linearTarget = spd.toFloat().coerceIn(-140f, 140f) * 0.52f * sqrt(radius)
-              val trqSig = resolveWheelTorqueSignal(part, connections, componentsById)
-              val torque = (trqSig?.toFloat() ?: part.wheelTorque.toFloat().coerceIn(8f, 40f)).coerceIn(0f, 320f)
-              wheelCommands[part.id] = linearTarget to torque
+            val radius = (part.width.coerceIn(1f, 5f) * 0.5f)
+            if (checkKeybinds) {
+              val revActive =
+                makeKeybindGroupKey(part.type, part.wheelReverseKeybind) in activeKeybindGroupKeys
+              val fwdActive =
+                makeKeybindGroupKey(part.type, part.wheelForwardKeybind) in activeKeybindGroupKeys
+              if (revActive || fwdActive) {
+                val dir = (if (fwdActive) 1f else 0f) + (if (revActive) -1f else 0f)
+                val linearTarget =
+                  dir * part.wheelMaxSpeedPreset.coerceIn(5f, 140f) * 0.52f * sqrt(radius)
+                val torque = part.wheelTorquePreset.coerceIn(5f, 200f)
+                wheelCommands[part.id] = linearTarget to torque
+                continue
+              }
+            }
+            if (connections.isNotEmpty()) {
+              val spd = resolveWheelSpeedSignal(part, connections, componentsById)
+              if (spd != null) {
+                val linearTarget = spd.toFloat().coerceIn(-140f, 140f) * 0.52f * sqrt(radius)
+                val trqSig = resolveWheelTorqueSignal(part, connections, componentsById)
+                val torque =
+                  (trqSig?.toFloat() ?: part.wheelTorquePreset.coerceIn(5f, 200f)).coerceIn(0f, 320f)
+                wheelCommands[part.id] = linearTarget to torque
+              }
             }
           }
           VehiclePartType.IONEX -> {
-            val tp = resolveIonexThrustPower(part, connections, componentsById)
-            ionexCommands[part.id] = tp
-            val eff = max(0f, tp.first) * (tp.second.coerceIn(0f, 100f) / 100f)
-            if (eff > 0.01f) activeIonexThrust[part.id] = roundMax3Decimals(eff.toDouble()).toFloat()
+            if (checkKeybinds && makeKeybindGroupKey(part.type, part.ionexKeybind) in activeKeybindGroupKeys) {
+              val rawT = part.ionexThrustPreset.coerceIn(0f, 500f)
+              val pct = part.ionexPowerPreset.coerceIn(0f, 100f)
+              ionexCommands[part.id] = rawT to pct
+              val eff = rawT * (pct / 100f)
+              if (eff > 0.01f) {
+                activeIonexThrust[part.id] = round3(eff)
+                hasAnyActiveIonex = true
+              }
+              continue
+            }
+            if (connections.isNotEmpty()) {
+              val tp = resolveIonexThrustPower(part, connections, componentsById)
+              ionexCommands[part.id] = tp
+              val eff = max(0f, tp.first) * (tp.second.coerceIn(0f, 100f) / 100f)
+              if (eff > 0.01f) {
+                activeIonexThrust[part.id] = round3(eff)
+                hasAnyActiveIonex = true
+              }
+            }
           }
+          VehiclePartType.RADAR,
+          VehiclePartType.HEAT_SEEKER_RADAR,
+          -> hasAnyRadar = true
           else -> Unit
         }
       }
-      for (meta in cluster.servoGroups) {
-        val servoPart = cluster.parts.find { it.id == meta.servoPartId } ?: continue
-        servoTargets[meta.servoPartId] = resolveServoAngleSignal(servoPart, connections, componentsById)
+      if (connections.isNotEmpty()) {
+        for (meta in cluster.servoGroups) {
+          val servoPart = cluster.parts.find { it.id == meta.servoPartId } ?: continue
+          servoTargets[meta.servoPartId] = resolveServoAngleSignal(servoPart, connections, componentsById)
+        }
       }
     }
 
@@ -410,6 +477,24 @@ object RigidBodySolver {
           initialHeat[part.id] = sanitize(prevH).coerceIn(0f, MAX_PART_HEAT)
         }
 
+        var wheelCount = 0
+        var wheelWidthSum = 0f
+        var bodyHasSuspension = false
+        var bodyHasIonex = false
+        for (p in cluster.parts) {
+          when (p.type) {
+            VehiclePartType.WHEEL_2X2 -> {
+              wheelCount++
+              wheelWidthSum += p.width
+            }
+            VehiclePartType.SUSPENSION -> bodyHasSuspension = true
+            VehiclePartType.IONEX -> bodyHasIonex = true
+            else -> Unit
+          }
+        }
+        val bodyAvgWheelR =
+          if (wheelCount > 0) ((wheelWidthSum / wheelCount).coerceAtLeast(0.9f) * 0.5f) else 0.5f
+
         if (prev != null && prevExact != null) {
           MutableBody(
             cluster = cluster,
@@ -427,6 +512,10 @@ object RigidBodySolver {
             servoStates = initialServos,
             servoAngularVelocity = initialServoOmegas,
             partHeat = initialHeat,
+            hasWheels = wheelCount > 0,
+            avgWheelRadius = bodyAvgWheelR,
+            hasSuspension = bodyHasSuspension,
+            hasIonex = bodyHasIonex,
           )
         } else if (prev != null) {
           // Inherit world pose & velocities when splitting off from a parent body via Separator
@@ -449,6 +538,10 @@ object RigidBodySolver {
             servoStates = initialServos,
             servoAngularVelocity = initialServoOmegas,
             partHeat = initialHeat,
+            hasWheels = wheelCount > 0,
+            avgWheelRadius = bodyAvgWheelR,
+            hasSuspension = bodyHasSuspension,
+            hasIonex = bodyHasIonex,
           )
         } else {
           val initComX =
@@ -475,6 +568,10 @@ object RigidBodySolver {
             servoStates = initialServos,
             servoAngularVelocity = initialServoOmegas,
             partHeat = initialHeat,
+            hasWheels = wheelCount > 0,
+            avgWheelRadius = bodyAvgWheelR,
+            hasSuspension = bodyHasSuspension,
+            hasIonex = bodyHasIonex,
           )
         }
       }
@@ -561,16 +658,18 @@ object RigidBodySolver {
     }
 
     // Emit calm-ocean splash/wake ripples & Ionex blue trail / underwater steam & evenly spaced bubble VFX
-    emitOceanRipplesAndIonexVfx(
-      bodies = bodies,
-      ionexCommands = ionexCommands,
-      layer = layer,
-      timeSec = nextTimeSec,
-      activeRipples = activeRipples,
-      prevSubmergedByBody = prevSubmergedByBody,
-      particles = nextParticles,
-      lastBubbleEmitTime = nextLastBubbleEmit,
-    )
+    if (layer == GroundsLayer.SEA || hasAnyActiveIonex) {
+      emitOceanRipplesAndIonexVfx(
+        bodies = bodies,
+        ionexCommands = ionexCommands,
+        layer = layer,
+        timeSec = nextTimeSec,
+        activeRipples = activeRipples,
+        prevSubmergedByBody = prevSubmergedByBody,
+        particles = nextParticles,
+        lastBubbleEmitTime = nextLastBubbleEmit,
+      )
+    }
     while (activeRipples.size > MAX_SEA_RIPPLES) {
       activeRipples.removeAt(0)
     }
@@ -606,20 +705,18 @@ object RigidBodySolver {
           }
         }
         h = if (h < 0.05f) 0f else h.coerceIn(0f, MAX_PART_HEAT)
-        val roundedH = roundMax3Decimals(h.toDouble()).toFloat()
+        val roundedH = round3(h)
         body.partHeat[part.id] = roundedH
         allPartHeat[part.id] = roundedH
         if (roundedH > globalMaxHeat) globalMaxHeat = roundedH
       }
       for (ws in body.worldShapes) {
-        allPartWorldCenters[ws.part.id] =
-          roundMax3Decimals(ws.center.x.toDouble()).toFloat() to
-            roundMax3Decimals(ws.center.y.toDouble()).toFloat()
+        allPartWorldCenters[ws.part.id] = round3(ws.center.x) to round3(ws.center.y)
       }
     }
 
-    // Evaluate hidden-vision Radar and Heat Seeker Radar detections across all bodies
-    val radarTargets = computeRadarTargets(bodies)
+    // Evaluate hidden-vision Radar and Heat Seeker Radar detections across all bodies (skip if no radars)
+    val radarTargets = if (hasAnyRadar) computeRadarTargets(bodies) else emptyMap()
 
     val allServoAngles = LinkedHashMap<String, Float>()
     val allServoOmegas = LinkedHashMap<String, Float>()
@@ -644,65 +741,68 @@ object RigidBodySolver {
         val trajectory = predictTrajectory(body.comX, body.comY, body.vx, body.vy)
 
         val partAngles = LinkedHashMap<String, Float>(body.cluster.parts.size)
+        val wrappedBodyAngle = wrapAngleRad(body.angleRad)
         for (p in body.cluster.parts) {
-          partAngles[p.id] = wrapAngleRad(body.angleRad)
+          partAngles[p.id] = wrappedBodyAngle
         }
         for ((servoId, sState) in body.servoStates) {
           allServoAngles[servoId] = sState.currentAngleRad
-          allServoOmegas[servoId] = roundMax3Decimals((body.servoAngularVelocity[servoId] ?: 0f).toDouble()).toFloat()
+          allServoOmegas[servoId] = round3(body.servoAngularVelocity[servoId] ?: 0f)
+          val childAngle = wrapAngleRad(body.angleRad - sState.currentAngleRad)
           for (cid in sState.controlledPartIds) {
-            partAngles[cid] = wrapAngleRad(body.angleRad - sState.currentAngleRad)
+            partAngles[cid] = childAngle
           }
         }
         for ((partId, comp) in body.suspensionCompressions) {
-          allSuspensionCompressions[partId] = roundMax3Decimals(comp.toDouble()).toFloat()
+          allSuspensionCompressions[partId] = round3(comp)
         }
         val bodyWorldCenters = LinkedHashMap<String, Pair<Float, Float>>(body.worldShapes.size)
         for (ws in body.worldShapes) {
-          bodyWorldCenters[ws.part.id] =
-            roundMax3Decimals(ws.center.x.toDouble()).toFloat() to
-              roundMax3Decimals(ws.center.y.toDouble()).toFloat()
+          bodyWorldCenters[ws.part.id] = round3(ws.center.x) to round3(ws.center.y)
         }
-        val bodyMaxHeat = body.partHeat.values.maxOrNull() ?: 0f
+        var bodyMaxHeat = 0f
+        for (hv in body.partHeat.values) {
+          if (hv > bodyMaxHeat) bodyMaxHeat = hv
+        }
 
         RigidBodyState(
           bodyId = body.cluster.bodyId,
           partIds = body.cluster.parts.map { it.id },
-          comX = roundMax3Decimals(body.comX.toDouble()).toFloat(),
-          comY = roundMax3Decimals(body.comY.toDouble()).toFloat(),
-          vx = roundMax3Decimals(body.vx.toDouble()).toFloat(),
-          vy = roundMax3Decimals(body.vy.toDouble()).toFloat(),
-          angleRad = wrapAngleRad(body.angleRad),
-          angularVelocity = roundMax3Decimals(body.angularVelocity.toDouble()).toFloat(),
+          comX = round3(body.comX),
+          comY = round3(body.comY),
+          vx = round3(body.vx),
+          vy = round3(body.vy),
+          angleRad = wrappedBodyAngle,
+          angularVelocity = round3(body.angularVelocity),
           wheelAngleRad = body.wheelAngleRad,
-          totalMass = roundMax3Decimals(props.totalMass.toDouble()).toFloat(),
-          totalWeight = roundMax3Decimals(props.totalWeight.toDouble()).toFloat(),
-          inertia = roundMax3Decimals(props.inertia.toDouble()).toFloat(),
+          totalMass = round3(props.totalMass),
+          totalWeight = round3(props.totalWeight),
+          inertia = round3(props.inertia),
           comGridX = props.comGridX,
           comGridY = props.comGridY,
-          netForceX = roundMax3Decimals(body.netForceX.toDouble()).toFloat(),
-          netForceY = roundMax3Decimals(body.netForceY.toDouble()).toFloat(),
-          frictionForce = roundMax3Decimals(body.frictionForce.toDouble()).toFloat(),
-          netTorque = roundMax3Decimals(body.netTorque.toDouble()).toFloat(),
-          momentumX = roundMax3Decimals(momX.toDouble()).toFloat(),
-          momentumY = roundMax3Decimals(momY.toDouble()).toFloat(),
-          momentumMag = roundMax3Decimals(momMag.toDouble()).toFloat(),
-          speed = roundMax3Decimals(speed.toDouble()).toFloat(),
+          netForceX = round3(body.netForceX),
+          netForceY = round3(body.netForceY),
+          frictionForce = round3(body.frictionForce),
+          netTorque = round3(body.netTorque),
+          momentumX = round3(momX),
+          momentumY = round3(momY),
+          momentumMag = round3(momMag),
+          speed = round3(speed),
           trajectoryPoints = trajectory,
           groundedContacts = body.groundedContacts,
           wheelCountGrounded = body.wheelCountGrounded,
           isBalanced = isBalanced,
           isTipping = isTipping,
-          activeSpeedCmd = roundMax3Decimals(body.activeSpeedCmd.toDouble()).toFloat(),
-          activeTorqueCmd = roundMax3Decimals(body.activeTorqueCmd.toDouble()).toFloat(),
-          servoStates = body.servoStates.toMap(),
-          servoAngularVelocity = body.servoAngularVelocity.toMap(),
+          activeSpeedCmd = round3(body.activeSpeedCmd),
+          activeTorqueCmd = round3(body.activeTorqueCmd),
+          servoStates = if (body.servoStates.isEmpty()) emptyMap() else body.servoStates.toMap(),
+          servoAngularVelocity = if (body.servoAngularVelocity.isEmpty()) emptyMap() else body.servoAngularVelocity.toMap(),
           partBodyAnglesRad = partAngles,
           partHeat = body.partHeat.toMap(),
-          maxHeat = roundMax3Decimals(bodyMaxHeat.toDouble()).toFloat(),
-          buoyancyForce = roundMax3Decimals(body.buoyancyForce.toDouble()).toFloat(),
-          submergedRatio = roundMax3Decimals(body.submergedRatio.toDouble()).toFloat(),
-          suspensionCompressions = body.suspensionCompressions.toMap(),
+          maxHeat = round3(bodyMaxHeat),
+          buoyancyForce = round3(body.buoyancyForce),
+          submergedRatio = round3(body.submergedRatio),
+          suspensionCompressions = if (body.suspensionCompressions.isEmpty()) emptyMap() else body.suspensionCompressions.toMap(),
           partWorldCenters = bodyWorldCenters,
         )
       }
@@ -713,7 +813,7 @@ object RigidBodySolver {
     return GroundsPhysicsState(
       layer = layer,
       vehicleX = primary.comX,
-      vehicleY = roundMax3Decimals(vehicleBottomY.toDouble()).toFloat(),
+      vehicleY = round3(vehicleBottomY),
       vx = primary.vx,
       vy = primary.vy,
       angleRad = primary.angleRad,
@@ -723,8 +823,8 @@ object RigidBodySolver {
       activeTorqueCmd = primary.activeTorqueCmd,
       totalMass = primary.totalMass,
       totalWeight = primary.totalWeight,
-      comLocalX = roundMax3Decimals(primaryProps.comLocalX.toDouble()).toFloat(),
-      comLocalY = roundMax3Decimals(primaryProps.comLocalY.toDouble()).toFloat(),
+      comLocalX = round3(primaryProps.comLocalX),
+      comLocalY = round3(primaryProps.comLocalY),
       inertia = primary.inertia,
       netForceX = primary.netForceX,
       netForceY = primary.netForceY,
@@ -738,7 +838,7 @@ object RigidBodySolver {
       isBalanced = primary.isBalanced,
       isTipping = primary.isTipping,
       wheelCountGrounded = primary.wheelCountGrounded,
-      maxHeat = roundMax3Decimals(globalMaxHeat.toDouble()).toFloat(),
+      maxHeat = round3(globalMaxHeat),
       buoyancyForce = primary.buoyancyForce,
       submergedRatio = primary.submergedRatio,
       seaTimeSec = nextTimeSec,
@@ -833,8 +933,10 @@ object RigidBodySolver {
       } else {
         body.servoAngularVelocity[meta.servoPartId] = nextOmega
         // Gentle reaction torque onto parent body (opposite sense of Servo arm slew)
-        val armMass =
-          body.cluster.parts.filter { it.id in meta.controlledPartIds }.sumOf { it.mass.toDouble() }.toFloat()
+        var armMass = 0f
+        for (p in body.cluster.parts) {
+          if (p.id in meta.controlledPartIds) armMass += p.mass
+        }
         val reactionFactor = (armMass / props.totalMass.coerceAtLeast(0.5f)).coerceIn(0f, 0.35f) * 0.42f
         body.angularVelocity = (body.angularVelocity + (nextOmega - omega) * reactionFactor).coerceIn(-18f, 18f)
       }
@@ -848,24 +950,24 @@ object RigidBodySolver {
     controlledPartIds: Set<String>,
     outContacts: MutableList<BodyContact>,
   ): Pair<Float, Float> {
-    val controlledShapes = ArrayList<WorldPartShape>(controlledPartIds.size)
-    val servoBaseShapes = ArrayList<WorldPartShape>(1)
-    val obstacleShapes = ArrayList<WorldPartShape>(body.worldShapes.size)
+    servoControlledScratch.clear()
+    servoBaseScratch.clear()
+    servoObstacleScratch.clear()
     for (ws in body.worldShapes) {
       when {
-        ws.part.id in controlledPartIds -> controlledShapes.add(ws)
-        ws.part.id == servoPartId -> servoBaseShapes.add(ws)
-        else -> obstacleShapes.add(ws)
+        ws.part.id in controlledPartIds -> servoControlledScratch.add(ws)
+        ws.part.id == servoPartId -> servoBaseScratch.add(ws)
+        else -> servoObstacleScratch.add(ws)
       }
     }
-    if (controlledShapes.isEmpty()) return 0f to 0f
+    if (servoControlledScratch.isEmpty()) return 0f to 0f
 
     var maxServoPen = 0f
-    if (servoBaseShapes.isNotEmpty()) {
+    if (servoBaseScratch.isNotEmpty()) {
       outContacts.clear()
       BodyCollisionSolver.detectPairContacts(
-        shapesA = controlledShapes,
-        shapesB = servoBaseShapes,
+        shapesA = servoControlledScratch,
+        shapesB = servoBaseScratch,
         bodyAIdx = bodyIdx,
         bodyBIdx = bodyIdx,
         out = outContacts,
@@ -876,11 +978,11 @@ object RigidBodySolver {
     }
 
     var maxObstaclePen = 0f
-    if (obstacleShapes.isNotEmpty()) {
+    if (servoObstacleScratch.isNotEmpty()) {
       outContacts.clear()
       BodyCollisionSolver.detectPairContacts(
-        shapesA = controlledShapes,
-        shapesB = obstacleShapes,
+        shapesA = servoControlledScratch,
+        shapesB = servoObstacleScratch,
         bodyAIdx = bodyIdx,
         bodyBIdx = bodyIdx,
         out = outContacts,
@@ -1067,8 +1169,8 @@ object RigidBodySolver {
     activeRipples: List<SeaRipple>,
   ) {
     val props = body.cluster.massProps
-    val invMass = 1f / props.totalMass
-    val invInertia = 1f / props.inertia
+    val invMass = body.invMass
+    val invInertia = body.invInertia
 
     // 1. Gravity + light aerodynamic damping
     body.vy += GroundsTerrain.GRAVITY * dt
@@ -1089,29 +1191,31 @@ object RigidBodySolver {
     var ionForceX = 0f
     var ionForceY = 0f
     var ionTorque = 0f
-    for (ws in body.worldShapes) {
-      if (ws.part.type != VehiclePartType.IONEX) continue
-      val tp = ionexCommands[ws.part.id] ?: continue
-      val effThrust = max(0f, tp.first) * (tp.second.coerceIn(0f, 100f) / 100f)
-      if (effThrust <= 0.01f) continue
-      val topGrid = VehicleHitboxes.partTopDirectionGridDeg(ws.part.effectiveRotationDeg)
-      val localFwdX = topGrid.x
-      val localFwdY = -topGrid.y
-      val cosE = cos(ws.effectiveAngleRad)
-      val sinE = sin(ws.effectiveAngleRad)
-      val fwdX = localFwdX * cosE - localFwdY * sinE
-      val fwdY = localFwdX * sinE + localFwdY * cosE
-      val fx = fwdX * effThrust
-      val fy = fwdY * effThrust
-      val rx = ws.center.x - body.comX
-      val ry = ws.center.y - body.comY
-      val tq = rx * fy - ry * fx
-      body.vx += (fx * dt) * invMass
-      body.vy += (fy * dt) * invMass
-      body.angularVelocity += (tq * dt) * invInertia
-      ionForceX += fx
-      ionForceY += fy
-      ionTorque += tq
+    if (body.hasIonex && ionexCommands.isNotEmpty()) {
+      for (ws in body.worldShapes) {
+        if (ws.part.type != VehiclePartType.IONEX) continue
+        val tp = ionexCommands[ws.part.id] ?: continue
+        val effThrust = max(0f, tp.first) * (tp.second.coerceIn(0f, 100f) / 100f)
+        if (effThrust <= 0.01f) continue
+        val topGrid = VehicleHitboxes.partTopDirectionGridDeg(ws.part.effectiveRotationDeg)
+        val localFwdX = topGrid.x
+        val localFwdY = -topGrid.y
+        val cosE = cos(ws.effectiveAngleRad)
+        val sinE = sin(ws.effectiveAngleRad)
+        val fwdX = localFwdX * cosE - localFwdY * sinE
+        val fwdY = localFwdX * sinE + localFwdY * cosE
+        val fx = fwdX * effThrust
+        val fy = fwdY * effThrust
+        val rx = ws.center.x - body.comX
+        val ry = ws.center.y - body.comY
+        val tq = rx * fy - ry * fx
+        body.vx += (fx * dt) * invMass
+        body.vy += (fy * dt) * invMass
+        body.angularVelocity += (tq * dt) * invInertia
+        ionForceX += fx
+        ionForceY += fy
+        ionTorque += tq
+      }
     }
 
     // 3b. V2.6 Calm ripple-reactive Buoyancy physics (Buoyancy x weight) when in Layer 2 (Sea)
@@ -1234,35 +1338,37 @@ object RigidBodySolver {
     var torqueSum = 0f
     var drivenCount = 0
 
-    // 4b. Suspension spring-damper restoring force & live compression visual ratio
-    val nextCompressions = HashMap<String, Float>()
-    for (c in contacts) {
-      val susPart = c.suspensionPart ?: continue
-      val maxStroke = (susPart.height * 0.48f).coerceAtLeast(0.25f)
-      val compression = c.penetration.coerceIn(0f, maxStroke)
-      val ratio = (compression / maxStroke).coerceIn(0f, 1f) * 0.48f
-      val prevRatio = nextCompressions[susPart.id] ?: 0f
-      if (ratio > prevRatio) nextCompressions[susPart.id] = ratio
+    // 4b. Suspension spring-damper restoring force & live compression visual ratio (skip allocation if none)
+    if (body.hasSuspension) {
+      val nextCompressions = HashMap<String, Float>()
+      for (c in contacts) {
+        val susPart = c.suspensionPart ?: continue
+        val maxStroke = (susPart.height * 0.48f).coerceAtLeast(0.25f)
+        val compression = c.penetration.coerceIn(0f, maxStroke)
+        val ratio = (compression / maxStroke).coerceIn(0f, 1f) * 0.48f
+        val prevRatio = nextCompressions[susPart.id] ?: 0f
+        if (ratio > prevRatio) nextCompressions[susPart.id] = ratio
 
-      if (compression > 0.005f) {
-        val vpx = body.vx - body.angularVelocity * c.ry
-        val vpy = body.vy + body.angularVelocity * c.rx
-        val vn = vpx * c.nx + vpy * c.ny
-        val k = susPart.suspensionStiffness.coerceIn(10f, 200f) * 1.45f
-        val d = susPart.suspensionDamping.coerceIn(1f, 40f) * 1.15f
-        val springForce = (k * compression - d * vn).coerceIn(0f, 800f)
-        val fx = c.nx * springForce
-        val fy = c.ny * springForce
-        body.vx += (fx * dt) * invMass
-        body.vy += (fy * dt) * invMass
-        val tq = c.rx * fy - c.ry * fx
-        body.angularVelocity += (tq * dt) * invInertia
-        tickForceX += fx
-        tickForceY += fy
-        tickTorque += tq
+        if (compression > 0.005f) {
+          val vpx = body.vx - body.angularVelocity * c.ry
+          val vpy = body.vy + body.angularVelocity * c.rx
+          val vn = vpx * c.nx + vpy * c.ny
+          val k = susPart.suspensionStiffness.coerceIn(10f, 200f) * 1.45f
+          val d = susPart.suspensionDamping.coerceIn(1f, 40f) * 1.15f
+          val springForce = (k * compression - d * vn).coerceIn(0f, 800f)
+          val fx = c.nx * springForce
+          val fy = c.ny * springForce
+          body.vx += (fx * dt) * invMass
+          body.vy += (fy * dt) * invMass
+          val tq = c.rx * fy - c.ry * fx
+          body.angularVelocity += (tq * dt) * invInertia
+          tickForceX += fx
+          tickForceY += fy
+          tickTorque += tq
+        }
       }
+      body.suspensionCompressions = nextCompressions
     }
-    body.suspensionCompressions = nextCompressions
 
     // 5. Sequential Impulse Solver (Normal + Coulomb Friction + Wheel Traction)
     if (contacts.isNotEmpty()) {
@@ -1380,12 +1486,10 @@ object RigidBodySolver {
     body.vy = body.vy.coerceIn(-120f, 120f)
     body.angularVelocity = body.angularVelocity.coerceIn(-18f, 18f)
 
-    // 8. Wheel spin visual angle
-    val wheels = body.cluster.parts.filter { it.type == VehiclePartType.WHEEL_2X2 }
-    if (wheels.isNotEmpty()) {
-      val avgR = (wheels.sumOf { it.width.toDouble() } / wheels.size).toFloat().coerceAtLeast(0.9f) * 0.5f
+    // 8. Wheel spin visual angle (uses precomputed avgWheelRadius — zero allocation)
+    if (body.hasWheels) {
       val spinLinear = if (drivenCount > 0 && body.wheelCountGrounded == 0) speedSum / drivenCount else body.vx
-      body.wheelAngleRad = (((body.wheelAngleRad + (spinLinear * dt) / avgR) % TWO_PI) + TWO_PI) % TWO_PI
+      body.wheelAngleRad = (((body.wheelAngleRad + (spinLinear * dt) / body.avgWheelRadius) % TWO_PI) + TWO_PI) % TWO_PI
     }
 
     body.netForceX = tickForceX
@@ -1617,8 +1721,9 @@ object RigidBodySolver {
             }
             val dx = tws.center.x - ws.center.x
             val dy = tws.center.y - ws.center.y
-            val dist = hypot(dx, dy)
-            if (dist < 0.05f || dist > RADAR_MAX_RANGE) continue
+            val distSq = dx * dx + dy * dy
+            if (distSq < 0.0025f || distSq > RADAR_MAX_RANGE_SQ) continue
+            val dist = sqrt(distSq)
             val dot = (dx * fwdX + dy * fwdY) / dist
             if (dot + 1e-4f >= cosHalfFov && dist < bestDist) {
               bestDist = dist
@@ -1630,9 +1735,7 @@ object RigidBodySolver {
         }
 
         if (found) {
-          result[part.id] =
-            roundMax3Decimals(bestX.toDouble()).toFloat() to
-              roundMax3Decimals(bestY.toDouble()).toFloat()
+          result[part.id] = round3(bestX) to round3(bestY)
         }
       }
     }

@@ -180,6 +180,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           uiState.isGroundsLayerPickerOpen ||
           uiState.isConnectionsOpen ||
           uiState.placingUiComponentId != null ||
+          uiState.isPlacingKeybinds ||
           (uiState.appMode == AppMode.BUILD && uiState.selectedVehiclePartId != null) ||
           uiState.overviewTipStep != null ||
           uiState.overviewInspectTarget != null ||
@@ -191,6 +192,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       uiState.isGroundsLayerPickerOpen -> viewModel.dismissGroundsLayerPicker()
       uiState.isConnectionsOpen -> viewModel.toggleConnectionsPanel(false)
       uiState.placingUiComponentId != null -> viewModel.finishUiPlacement()
+      uiState.isPlacingKeybinds -> viewModel.finishKeybindPlacement()
       uiState.appMode == AppMode.BUILD && uiState.selectedVehiclePartId != null ->
         viewModel.selectVehiclePart(null)
       uiState.overviewTipStep != null -> viewModel.skipOverviewTips()
@@ -213,6 +215,15 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           vehicleParts = uiState.vehicleParts,
           components = uiState.components,
           placingComponent = uiState.placingUiComponent,
+          easyModeEnabled = uiState.easyModeEnabled,
+          keybindLayouts = uiState.keybindLayouts,
+          isPlacingKeybinds = uiState.isPlacingKeybinds,
+          selectedKeybindGroupKey = uiState.selectedKeybindGroupKey,
+          activeKeybindGroupKeys = uiState.activeKeybindGroupKeys,
+          onKeybindPressed = viewModel::setKeybindPressed,
+          onSelectKeybindGroup = viewModel::selectKeybindGroup,
+          onUpdateKeybindPlacement = viewModel::updateKeybindPlacement,
+          onFinishKeybindPlacement = viewModel::finishKeybindPlacement,
           onUiPlacerPressed = viewModel::setUiPlacerPressed,
           onUpdateUiPlacementRect = viewModel::updateUiPlacementRect,
           onFinishPlacement = viewModel::finishUiPlacement,
@@ -257,6 +268,11 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           onUpdateSeparatorForce = viewModel::updateSelectedSeparatorForce,
           onUpdateSuspensionStiffness = viewModel::updateSelectedSuspensionStiffness,
           onUpdateSuspensionDamping = viewModel::updateSelectedSuspensionDamping,
+          onUpdateIonexThrust = viewModel::updateSelectedIonexThrust,
+          onUpdateIonexPower = viewModel::updateSelectedIonexPower,
+          onUpdateIonexKeybind = viewModel::updateSelectedIonexKeybind,
+          onUpdateWheelMaxSpeed = viewModel::updateSelectedWheelMaxSpeed,
+          onUpdateWheelTorque = viewModel::updateSelectedWheelTorque,
           onPan = viewModel::panVehicleCanvas,
           onZoom = viewModel::zoomVehicleCanvas,
           modifier = Modifier.fillMaxSize(),
@@ -299,6 +315,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         if (showVerticalCategories) {
           RightVerticalCategoriesRail(
             activeCategory = uiState.activeCategory,
+            easyModeEnabled = uiState.easyModeEnabled,
             onSelectCategory = viewModel::selectCategory,
             modifier = Modifier.align(Alignment.CenterEnd),
           )
@@ -319,6 +336,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           activeTool = uiState.activeTool,
           activeCategory = uiState.activeCategory,
           categoryUiStyle = uiState.categoryUiStyle,
+          easyModeEnabled = uiState.easyModeEnabled,
           selectedBuildType = uiState.selectedBuildType,
           selectedComponent = uiState.selectedComponent,
           components = uiState.components,
@@ -416,7 +434,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
     }
 
     // Top-Left Mode Navigation (Grounds | Build | Logics + Layer 1/2 bar below)
-    if (uiState.placingUiComponentId == null) {
+    if (uiState.placingUiComponentId == null && !uiState.isPlacingKeybinds) {
       val headerLayer =
         if (uiState.appMode == AppMode.GROUNDS) {
           if (uiState.groundsViewedLayer == GroundsLayer.SEA) 2 else 1
@@ -426,11 +444,14 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       TopLeftModeNavigationBar(
         appMode = uiState.appMode,
         activeLayer = headerLayer,
+        easyModeEnabled = uiState.easyModeEnabled,
+        isPlacingKeybinds = uiState.isPlacingKeybinds,
         connectionCount = uiState.vehicleConnections.size,
         showConnectionsButton = false,
         onSelectMode = viewModel::selectAppMode,
         onOpenGroundsPicker = viewModel::openGroundsLayerPicker,
         onSelectLayer = viewModel::selectActiveLayer,
+        onOpenKeybinds = viewModel::openKeybindPlacement,
         onOpenConnections = { viewModel.toggleConnectionsPanel() },
         modifier = Modifier.align(Alignment.TopStart),
       )
@@ -593,11 +614,13 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
     ) {
       SettingsOverlay(
         categoryUiStyle = uiState.categoryUiStyle,
+        easyModeEnabled = uiState.easyModeEnabled,
         isBugTesterRunning = uiState.isBugTesterRunning,
         bugTestProgress = uiState.bugTestProgress,
         hasUnreadBugReport = uiState.hasUnreadBugReport,
         bugTestReportPassed = uiState.bugTestReport?.allPassed,
         onSelectCategoryUiStyle = viewModel::setCategoryUiStyle,
+        onToggleEasyMode = viewModel::setEasyModeEnabled,
         onOpenBugTester = viewModel::openBugTester,
         onOpenUpdateLogs = viewModel::openUpdateLogs,
         onClose = viewModel::closeSettings,

@@ -1,6 +1,7 @@
 package com.example.circuit.data.save
 
 import com.example.circuit.model.CircuitComponent
+import com.example.circuit.model.KeybindPlacement
 import com.example.circuit.model.VehicleConnection
 import com.example.circuit.model.VehiclePart
 import com.example.circuit.model.VehicleWeld
@@ -17,7 +18,7 @@ data class SaveSlotInfo(
 )
 
 data class SavedCircuitSnapshot(
-  val appVersion: String = "2.6",
+  val appVersion: String = "2.7",
   val savedAtMs: Long = 0L,
   val cameraOffsetX: Float = 0f,
   val cameraOffsetY: Float = 0f,
@@ -30,4 +31,5 @@ data class SavedCircuitSnapshot(
   val vehicleCameraOffsetX: Float = 0f,
   val vehicleCameraOffsetY: Float = 0f,
   val vehicleZoom: Float = 1f,
+  val keybindLayouts: Map<String, KeybindPlacement> = emptyMap(),
 )

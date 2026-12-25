@@ -364,6 +364,7 @@ fun LeftVerticalToolsRail(
 @Composable
 fun RightVerticalCategoriesRail(
   activeCategory: ComponentCategory,
+  easyModeEnabled: Boolean = false,
   onSelectCategory: (ComponentCategory) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -376,6 +377,12 @@ fun RightVerticalCategoriesRail(
       expandedCategory = null
     }
   }
+
+  val visibleCategories =
+    remember(easyModeEnabled) {
+      if (easyModeEnabled) ComponentCategory.entries.filter { it != ComponentCategory.UI }
+      else ComponentCategory.entries
+    }
 
   Column(
     modifier =
@@ -390,7 +397,7 @@ fun RightVerticalCategoriesRail(
     verticalArrangement = Arrangement.spacedBy(4.dp),
     horizontalAlignment = Alignment.End,
   ) {
-    ComponentCategory.entries.forEach { category ->
+    visibleCategories.forEach { category ->
       val isSelected = category == activeCategory
       val isExpanded = expandedCategory == category
       val accent = categoryAccentColor(category)
@@ -570,6 +577,7 @@ fun BottomCircuitDock(
   activeTool: ToolMode,
   activeCategory: ComponentCategory,
   categoryUiStyle: CategoryUiStyle = CategoryUiStyle.VERTICAL_BAR,
+  easyModeEnabled: Boolean = false,
   selectedBuildType: ComponentType,
   selectedComponent: CircuitComponent?,
   components: List<CircuitComponent>,
@@ -688,6 +696,7 @@ fun BottomCircuitDock(
       BuildPanelWithConnectedCategories(
         activeCategory = activeCategory,
         categoryUiStyle = categoryUiStyle,
+        easyModeEnabled = easyModeEnabled,
         selectedBuildType = selectedBuildType,
         onSelectCategory = onSelectCategory,
         onSelectBuildType = onSelectBuildType,
@@ -864,6 +873,7 @@ private fun BackgroundPlaytestBanner(
 private fun BuildPanelWithConnectedCategories(
   activeCategory: ComponentCategory,
   categoryUiStyle: CategoryUiStyle,
+  easyModeEnabled: Boolean,
   selectedBuildType: ComponentType,
   onSelectCategory: (ComponentCategory) -> Unit,
   onSelectBuildType: (ComponentType) -> Unit,
@@ -1087,6 +1097,7 @@ private fun BuildPanelWithConnectedCategories(
     if (categoryUiStyle == CategoryUiStyle.COMPONENT_BAR) {
       ComponentBarCategorySelector(
         activeCategory = activeCategory,
+        easyModeEnabled = easyModeEnabled,
         onSelectCategory = onSelectCategory,
       )
     }
@@ -1096,6 +1107,7 @@ private fun BuildPanelWithConnectedCategories(
 @Composable
 private fun ComponentBarCategorySelector(
   activeCategory: ComponentCategory,
+  easyModeEnabled: Boolean = false,
   onSelectCategory: (ComponentCategory) -> Unit,
 ) {
   var showName by remember { mutableStateOf(false) }
@@ -1108,7 +1120,11 @@ private fun ComponentBarCategorySelector(
     }
   }
 
-  val categories = ComponentCategory.entries
+  val categories =
+    remember(easyModeEnabled) {
+      if (easyModeEnabled) ComponentCategory.entries.filter { it != ComponentCategory.UI }
+      else ComponentCategory.entries
+    }
   val idx = categories.indexOf(activeCategory).coerceAtLeast(0)
   val accent = categoryAccentColor(activeCategory)
   val icon = categoryIconForPanel(activeCategory)

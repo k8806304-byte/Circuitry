@@ -27,6 +27,7 @@ import com.example.circuit.model.ComponentType
 import com.example.circuit.model.ConstantMode
 import com.example.circuit.model.GroundsLayer
 import com.example.circuit.model.GroundsPhysicsState
+import com.example.circuit.model.KeybindPlacement
 import com.example.circuit.model.NodeRef
 import com.example.circuit.model.PendingBuildPlacement
 import com.example.circuit.model.SignalType
@@ -100,6 +101,11 @@ data class CircuitUiState(
   val isSavesOpen: Boolean = false,
   val isSettingsOpen: Boolean = false,
   val categoryUiStyle: CategoryUiStyle = CategoryUiStyle.VERTICAL_BAR,
+  val easyModeEnabled: Boolean = false,
+  val keybindLayouts: Map<String, KeybindPlacement> = emptyMap(),
+  val isPlacingKeybinds: Boolean = false,
+  val selectedKeybindGroupKey: String? = null,
+  val activeKeybindGroupKeys: Set<String> = emptySet(),
   val isBugTesterOpen: Boolean = false,
   val isBugTesterRunning: Boolean = false,
   val hasUnreadBugReport: Boolean = false,
@@ -138,6 +144,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
                 ?: CategoryUiStyle.VERTICAL_BAR.name,
             )
           }.getOrDefault(CategoryUiStyle.VERTICAL_BAR),
+        easyModeEnabled = prefs.getBoolean("easy_mode_enabled", false),
       ),
     )
   val uiState: StateFlow<CircuitUiState> = _uiState.asStateFlow()
@@ -147,16 +154,36 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   private var cachedClusterWeldsSource: List<VehicleWeld>? = null
   private var cachedClusterDetachedSeparators: Set<String> = emptySet()
   private var cachedClusters: List<BodyCluster> = emptyList()
-  private var lastNodeSyncKey: Triple<Int, Int, Int>? = null
+  private var lastSyncComponents: List<CircuitComponent>? = null
+  private var lastSyncParts: List<VehiclePart>? = null
+  private var lastSyncConnections: List<VehicleConnection>? = null
+  private var lastPhysicsTickNano: Long = 0L
 
   init {
     saveStorage.loadAutoSave()?.getOrNull()?.let { snapshot ->
       applyLoadedSnapshot(snapshot, hint = "", closeSaves = false)
     }
     viewModelScope.launch {
+      lastPhysicsTickNano = System.nanoTime()
       while (isActive) {
-        delay(50L)
-        tickSimulation()
+        val state = _uiState.value
+        val modalOpen =
+          state.isUpdateLogOpen ||
+            state.isManualOpen ||
+            state.isSavesOpen ||
+            state.isSettingsOpen ||
+            state.isBugTesterOpen ||
+            state.isConnectionsOpen
+        val activeGrounds =
+          state.appMode == AppMode.GROUNDS &&
+            state.placingUiComponentId == null &&
+            !state.isPlacingKeybinds &&
+            !modalOpen
+        delay(if (activeGrounds) 16L else 60L)
+        val nowNano = System.nanoTime()
+        val elapsedSec = ((nowNano - lastPhysicsTickNano) / 1_000_000_000f).coerceIn(0.008f, 0.05f)
+        lastPhysicsTickNano = nowNano
+        tickSimulation(dtSec = if (activeGrounds) elapsedSec else 0.05f)
       }
     }
   }
@@ -286,28 +313,32 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     return cachedClusters
   }
 
-  private fun tickSimulation() {
+  private fun tickSimulation(dtSec: Float = 0.05f) {
     val now = System.currentTimeMillis()
     _uiState.update { state ->
-      val syncKey =
-        Triple(
-          state.components.hashCode(),
-          state.vehicleParts.hashCode(),
-          state.vehicleConnections.hashCode(),
-        )
+      val needsSync =
+        state.components !== lastSyncComponents ||
+          state.vehicleParts !== lastSyncParts ||
+          state.vehicleConnections !== lastSyncConnections
       val withNodeTypes =
-        if (syncKey != lastNodeSyncKey) {
-          lastNodeSyncKey = syncKey
-          syncVehicleConnectionNodeTypes(
-            components = state.components,
-            vehicleParts = state.vehicleParts,
-            vehicleConnections = state.vehicleConnections,
-          )
+        if (needsSync) {
+          val synced =
+            syncVehicleConnectionNodeTypes(
+              components = state.components,
+              vehicleParts = state.vehicleParts,
+              vehicleConnections = state.vehicleConnections,
+            )
+          lastSyncComponents = synced
+          lastSyncParts = state.vehicleParts
+          lastSyncConnections = state.vehicleConnections
+          synced
         } else {
           state.components
         }
+      val hasVehicleToLogics =
+        state.vehicleConnections.any { it.direction == VehicleConnectionDirection.VEHICLE_TO_LOGICS }
       val withTelemetry =
-        if (state.vehicleConnections.any { it.direction == VehicleConnectionDirection.VEHICLE_TO_LOGICS }) {
+        if (hasVehicleToLogics) {
           applyVehicleTelemetryInputs(
             components = withNodeTypes,
             vehicleConnections = state.vehicleConnections,
@@ -317,7 +348,9 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         } else {
           withNodeTypes
         }
-      val updated = CircuitSimulator.step(withTelemetry, state.wires, now)
+      val updated =
+        if (withTelemetry.isEmpty()) withTelemetry
+        else CircuitSimulator.step(withTelemetry, state.wires, now)
       val anyModalBlockingPhysics =
         state.isUpdateLogOpen ||
           state.isManualOpen ||
@@ -326,13 +359,18 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
           state.isBugTesterOpen ||
           state.isConnectionsOpen
       val nextGrounds =
-        if (state.appMode == AppMode.GROUNDS && state.placingUiComponentId == null && !anyModalBlockingPhysics) {
+        if (
+          state.appMode == AppMode.GROUNDS &&
+            state.placingUiComponentId == null &&
+            !state.isPlacingKeybinds &&
+            !anyModalBlockingPhysics
+        ) {
           GroundsPhysicsEngine.stepVehicle(
             state = state.groundsState,
             parts = state.vehicleParts,
             connections = state.vehicleConnections,
             components = updated,
-            dtSec = 0.05f,
+            dtSec = dtSec,
             cachedClusters =
               getCachedClusters(
                 state.vehicleParts,
@@ -344,20 +382,28 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
             simTimeSec = state.groundsState.seaTimeSec,
             allParts = state.vehicleParts,
             weldsRef = state.vehicleWelds,
+            easyModeEnabled = state.easyModeEnabled,
+            activeKeybindGroupKeys = state.activeKeybindGroupKeys,
           )
         } else {
           state.groundsState
         }
-      if (updated == state.components && nextGrounds == state.groundsState) {
+      val compsChanged = updated !== state.components && updated != state.components
+      val groundsChanged = nextGrounds !== state.groundsState
+      if (!compsChanged && !groundsChanged) {
         state
       } else {
-        state.copy(components = updated, groundsState = nextGrounds)
+        if (compsChanged) lastSyncComponents = updated
+        state.copy(
+          components = if (compsChanged) updated else state.components,
+          groundsState = nextGrounds,
+        )
       }
     }
   }
 
   fun stepSimulationOnce() {
-    tickSimulation()
+    tickSimulation(dtSec = 0.05f)
   }
 
   fun openGroundsLayerPicker() {
@@ -466,6 +512,9 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         groundsViewedLayer = if (mode == AppMode.GROUNDS) state.groundsSpawnedLayer else state.groundsViewedLayer,
         isGroundsLayerPickerOpen = false,
         placingUiComponentId = if (mode == AppMode.GROUNDS) state.placingUiComponentId else null,
+        isPlacingKeybinds = if (mode == AppMode.GROUNDS) state.isPlacingKeybinds else false,
+        selectedKeybindGroupKey = if (mode == AppMode.GROUNDS) state.selectedKeybindGroupKey else null,
+        activeKeybindGroupKeys = if (mode == AppMode.GROUNDS) state.activeKeybindGroupKeys else emptySet(),
         isConnectionsOpen = false,
         groundsState = nextGrounds,
         statusHint = null,
@@ -770,6 +819,91 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
           state.vehicleParts.map { part ->
             if (part.id == id && part.type == VehiclePartType.SUSPENSION) {
               part.copy(suspensionDamping = clamped)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedIonexThrust(thrust: Float) {
+    val clamped = thrust.coerceIn(0f, 500f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.IONEX) {
+              part.copy(ionexThrustPreset = clamped)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedIonexPower(powerPct: Float) {
+    val clamped = powerPct.coerceIn(0f, 100f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.IONEX) {
+              part.copy(ionexPowerPreset = clamped)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedIonexKeybind(rawKey: String) {
+    val cleaned = rawKey.take(12)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.IONEX) {
+              part.copy(ionexKeybind = cleaned)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedWheelMaxSpeed(maxSpeed: Float) {
+    val clamped = maxSpeed.coerceIn(5f, 140f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.WHEEL_2X2) {
+              part.copy(wheelMaxSpeedPreset = clamped)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedWheelTorque(torque: Float) {
+    val clamped = torque.coerceIn(5f, 200f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.WHEEL_2X2) {
+              part.copy(wheelTorquePreset = clamped)
             } else {
               part
             }
@@ -1148,6 +1282,91 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     _uiState.update { it.copy(categoryUiStyle = style) }
   }
 
+  fun setEasyModeEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean("easy_mode_enabled", enabled).apply()
+    _uiState.update { state ->
+      val nextCat =
+        if (enabled && state.activeCategory == ComponentCategory.UI) ComponentCategory.DISPLAYS
+        else state.activeCategory
+      val nextBuildType =
+        if (enabled && state.selectedBuildType.category == ComponentCategory.UI) ComponentType.SCREEN
+        else state.selectedBuildType
+      state.copy(
+        easyModeEnabled = enabled,
+        activeCategory = nextCat,
+        selectedBuildType = nextBuildType,
+        isPlacingKeybinds = if (!enabled) false else state.isPlacingKeybinds,
+        selectedKeybindGroupKey = if (!enabled) null else state.selectedKeybindGroupKey,
+        activeKeybindGroupKeys = if (!enabled) emptySet() else state.activeKeybindGroupKeys,
+      )
+    }
+  }
+
+  fun openKeybindPlacement() {
+    _uiState.update { state ->
+      if (!state.easyModeEnabled) return@update state
+      state.copy(
+        appMode = AppMode.GROUNDS,
+        isPlacingKeybinds = true,
+        placingUiComponentId = null,
+        selectedKeybindGroupKey = null,
+        activeKeybindGroupKeys = emptySet(),
+        isGroundsLayerPickerOpen = false,
+        isConnectionsOpen = false,
+        isSettingsOpen = false,
+        isSavesOpen = false,
+        isManualOpen = false,
+        isUpdateLogOpen = false,
+        isBugTesterOpen = false,
+      )
+    }
+  }
+
+  fun finishKeybindPlacement() {
+    _uiState.update {
+      it.copy(
+        isPlacingKeybinds = false,
+        selectedKeybindGroupKey = null,
+      )
+    }
+  }
+
+  fun selectKeybindGroup(groupKey: String?) {
+    _uiState.update { it.copy(selectedKeybindGroupKey = groupKey) }
+  }
+
+  fun updateKeybindPlacement(
+    groupKey: String,
+    defaultPlacement: KeybindPlacement,
+    normX: Float? = null,
+    normY: Float? = null,
+    widthDp: Float? = null,
+    heightDp: Float? = null,
+  ) {
+    _uiState.update { state ->
+      val existing = state.keybindLayouts[groupKey] ?: defaultPlacement
+      val next =
+        existing.copy(
+          groupKey = groupKey,
+          normX = (normX ?: existing.normX).coerceIn(0.04f, 0.96f),
+          normY = (normY ?: existing.normY).coerceIn(0.06f, 0.94f),
+          widthDp = (widthDp ?: existing.widthDp).coerceIn(48f, 240f),
+          heightDp = (heightDp ?: existing.heightDp).coerceIn(48f, 200f),
+        )
+      state.copy(keybindLayouts = state.keybindLayouts + (groupKey to next))
+    }
+  }
+
+  fun setKeybindPressed(groupKey: String, pressed: Boolean) {
+    _uiState.update { state ->
+      val nextKeys =
+        if (pressed) state.activeKeybindGroupKeys + groupKey
+        else state.activeKeybindGroupKeys - groupKey
+      if (nextKeys == state.activeKeybindGroupKeys) state
+      else state.copy(activeKeybindGroupKeys = nextKeys)
+    }
+  }
+
   fun openBugTester() {
     val state = _uiState.value
     _uiState.update {
@@ -1300,6 +1519,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       vehicleCameraOffsetX = state.vehicleCameraOffset.x,
       vehicleCameraOffsetY = state.vehicleCameraOffset.y,
       vehicleZoom = state.vehicleZoom,
+      keybindLayouts = state.keybindLayouts,
     )
   }
 
@@ -1416,6 +1636,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         zoom = snapshot.zoom.coerceIn(0.45f, 2.2f),
         vehicleCameraOffset = Offset(snapshot.vehicleCameraOffsetX, snapshot.vehicleCameraOffsetY),
         vehicleZoom = snapshot.vehicleZoom.coerceIn(0.45f, 2.2f),
+        keybindLayouts = snapshot.keybindLayouts,
+        activeKeybindGroupKeys = emptySet(),
         pendingPlacement = null,
         selectedComponentId = null,
         selectedWireOrigin = null,

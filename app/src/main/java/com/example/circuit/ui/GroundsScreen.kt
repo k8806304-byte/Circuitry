@@ -61,8 +61,13 @@ import com.example.circuit.model.ComponentType
 import com.example.circuit.model.GroundsLayer
 import com.example.circuit.model.GroundsParticleKind
 import com.example.circuit.model.GroundsPhysicsState
+import com.example.circuit.model.KeybindActionRole
+import com.example.circuit.model.KeybindGroup
+import com.example.circuit.model.KeybindPlacement
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.VehiclePart
+import com.example.circuit.model.buildKeybindGroups
+import com.example.circuit.model.defaultKeybindPlacement
 import com.example.circuit.model.formatNumberClean
 import com.example.circuit.model.formatShort
 import com.example.circuit.model.hexToComposeColor
@@ -120,6 +125,15 @@ fun GroundsScreen(
   vehicleParts: List<VehiclePart>,
   components: List<CircuitComponent>,
   placingComponent: CircuitComponent?,
+  easyModeEnabled: Boolean = false,
+  keybindLayouts: Map<String, KeybindPlacement> = emptyMap(),
+  isPlacingKeybinds: Boolean = false,
+  selectedKeybindGroupKey: String? = null,
+  activeKeybindGroupKeys: Set<String> = emptySet(),
+  onKeybindPressed: (String, Boolean) -> Unit = { _, _ -> },
+  onSelectKeybindGroup: (String?) -> Unit = {},
+  onUpdateKeybindPlacement: (String, KeybindPlacement, Float?, Float?, Float?, Float?) -> Unit = { _, _, _, _, _, _ -> },
+  onFinishKeybindPlacement: () -> Unit = {},
   onUiPlacerPressed: (String, Boolean) -> Unit,
   onUpdateUiPlacementRect: (String, Float?, Float?, Float?, Float?) -> Unit,
   onFinishPlacement: () -> Unit,
@@ -128,8 +142,32 @@ fun GroundsScreen(
 ) {
   val density = LocalDensity.current
   val pxPerUnit = with(density) { 26.dp.toPx() }
-  val uiPlacers = remember(components) { components.filter { it.type == ComponentType.UI_PLACER } }
-  val screenUis = remember(components) { components.filter { it.type == ComponentType.SCREEN_UI } }
+  val uiPlacers =
+    remember(components, easyModeEnabled) {
+      if (easyModeEnabled) emptyList()
+      else components.filter { it.type == ComponentType.UI_PLACER }
+    }
+  val screenUis =
+    remember(components, easyModeEnabled) {
+      if (easyModeEnabled) emptyList()
+      else components.filter { it.type == ComponentType.SCREEN_UI }
+    }
+  val keybindGroups =
+    remember(vehicleParts, easyModeEnabled) {
+      if (easyModeEnabled) buildKeybindGroups(vehicleParts)
+      else emptyList()
+    }
+  val defaultKeybindPlacements =
+    remember(keybindGroups) {
+      val roleCounts = mutableMapOf<KeybindActionRole, Int>()
+      buildMap<String, KeybindPlacement> {
+        for (group in keybindGroups) {
+          val idx = roleCounts[group.role] ?: 0
+          roleCounts[group.role] = idx + 1
+          put(group.groupKey, defaultKeybindPlacement(group, idx))
+        }
+      }
+    }
   val partsById = remember(vehicleParts) { vehicleParts.associateBy { it.id } }
   val bgParts = remember(vehicleParts) { vehicleParts.filter { it.buildLayer == 2 } }
   val fgParts = remember(vehicleParts) { vehicleParts.filter { it.buildLayer == 1 } }
@@ -137,7 +175,7 @@ fun GroundsScreen(
   val isHuedOut = viewedLayer != groundsLayer
   val vehicleAlpha = if (isHuedOut) 0.34f else 1f
 
-  // Reusable draw objects to eliminate per-frame GC churn
+  // Reusable draw objects & primitive buffers to eliminate per-frame GC churn
   val dirtPath = remember { Path() }
   val grassBandPath = remember { Path() }
   val grassTopPath = remember { Path() }
@@ -146,7 +184,10 @@ fun GroundsScreen(
   val seaWaveFillPath = remember { Path() }
   val seaWaveTopPath = remember { Path() }
   val seaFloorPath = remember { Path() }
+  val terrainBufHolder = remember { object { var xs = FloatArray(512); var ys = FloatArray(512) } }
+  val controlledToServoScratch = remember { HashMap<String, com.example.circuit.model.ServoGroupState>(8) }
   val trajectoryDash = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 7f), 0f) }
+  val pebbleColor = remember { GroundsDirtPebble.copy(alpha = 0.56f) }
 
   BoxWithConstraints(
     modifier = modifier.fillMaxSize().background(GroundsSkyTop).testTag("grounds_screen"),
@@ -216,29 +257,37 @@ fun GroundsScreen(
         seaFloorPath.close()
         drawPath(path = seaFloorPath, brush = seaFloorBrush)
       } else {
-      // Chunk-cached Volumetric Terrain Strip (only processes chunks strictly in view)
+      // Chunk-cached Volumetric Terrain Strip using primitive FloatArray buffers (zero Pair allocations)
       val visibleChunks = GroundsPhysicsEngine.getTerrainChunksInView(minVisibleX, maxVisibleX)
-      val samplePoints = ArrayList<Pair<Float, Float>>(visibleChunks.size * 34)
+      val maxNeeded = visibleChunks.size * 34
+      if (terrainBufHolder.xs.size < maxNeeded) {
+        terrainBufHolder.xs = FloatArray(maxNeeded + 64)
+        terrainBufHolder.ys = FloatArray(maxNeeded + 64)
+      }
+      val tXs = terrainBufHolder.xs
+      val tYs = terrainBufHolder.ys
+      var sampleCount = 0
       for (chunkIdx in visibleChunks.indices) {
         val chunk = visibleChunks[chunkIdx]
         val startI = if (chunkIdx == 0) 0 else 1
         for (i in startI until chunk.heights.size) {
           val wx = chunk.startX + i * chunk.stepX
           if (wx < minVisibleX - 1f || wx > maxVisibleX + 1f) continue
-          samplePoints.add(wx to chunk.heights[i])
+          tXs[sampleCount] = wx
+          tYs[sampleCount] = chunk.heights[i]
+          sampleCount++
         }
       }
 
-      if (samplePoints.size >= 2) {
+      if (sampleCount >= 2) {
         dirtPath.reset()
         grassBandPath.reset()
         grassTopPath.reset()
 
         var lastSX = 0f
-        for (i in samplePoints.indices) {
-          val (wx, h) = samplePoints[i]
-          val sx = worldToScreenX(wx)
-          val sy = worldToScreenY(h)
+        for (i in 0 until sampleCount) {
+          val sx = worldToScreenX(tXs[i])
+          val sy = worldToScreenY(tYs[i])
           if (i == 0) {
             dirtPath.moveTo(sx, size.height)
             dirtPath.lineTo(sx, sy)
@@ -254,41 +303,37 @@ fun GroundsScreen(
         dirtPath.lineTo(lastSX, size.height)
         dirtPath.close()
 
-        for (i in samplePoints.indices.reversed()) {
-          val (wx, h) = samplePoints[i]
-          grassBandPath.lineTo(worldToScreenX(wx), worldToScreenY(h - GroundsPhysicsEngine.GRASS_THICKNESS))
+        for (i in sampleCount - 1 downTo 0) {
+          grassBandPath.lineTo(worldToScreenX(tXs[i]), worldToScreenY(tYs[i] - GroundsPhysicsEngine.GRASS_THICKNESS))
         }
         grassBandPath.close()
 
         drawPath(path = dirtPath, brush = dirtBrush)
 
-        // Cached in-view pebbles sampled directly from chunk array
-        val pebbleColor = GroundsDirtPebble.copy(alpha = 0.62f)
+        // Lightweight in-view pebbles (reduced stride for smooth low-end frame rates)
         for (chunk in visibleChunks) {
           val cStart = floor(chunk.startX).toInt()
           val cEnd = ceil(chunk.endX).toInt()
-          var cellX = cStart and 1.inv()
+          var cellX = cStart and 3.inv()
           while (cellX < cEnd) {
             val wx = cellX + 0.5f
             if (wx in minVisibleX..maxVisibleX) {
               val hIdx = (((wx - chunk.startX) / chunk.stepX).toInt()).coerceIn(0, chunk.heights.lastIndex)
               val surfaceH = chunk.heights[hIdx]
-              for (layer in 1..2) {
-                val hash = ((cellX * 73856093) xor (layer * 19349663))
-                val rx = ((hash and 0xFF) / 255f) - 0.5f
-                val ry = (((hash ushr 8) and 0xFF) / 255f) * 0.8f + layer * 1.9f
-                val radius = 4f + (((hash ushr 16) and 0x7) * 1.2f)
-                val py = worldToScreenY(surfaceH - GroundsPhysicsEngine.GRASS_THICKNESS - ry)
-                if (py < size.height && py > baselineY - pxPerUnit * 6f) {
-                  drawCircle(
-                    color = pebbleColor,
-                    radius = radius,
-                    center = Offset(worldToScreenX(wx + rx), py),
-                  )
-                }
+              val hash = (cellX * 73856093) xor 19349663
+              val rx = ((hash and 0xFF) / 255f) - 0.5f
+              val ry = (((hash ushr 8) and 0xFF) / 255f) * 1.6f + 1.4f
+              val radius = 4.5f + (((hash ushr 16) and 0x7) * 1.2f)
+              val py = worldToScreenY(surfaceH - GroundsPhysicsEngine.GRASS_THICKNESS - ry)
+              if (py < size.height && py > baselineY - pxPerUnit * 6f) {
+                drawCircle(
+                  color = pebbleColor,
+                  radius = radius,
+                  center = Offset(worldToScreenX(wx + rx), py),
+                )
               }
             }
-            cellX += 2
+            cellX += 4
           }
         }
 
@@ -359,12 +404,15 @@ fun GroundsScreen(
           if (body.comX < minVisibleX - 14f || body.comX > maxVisibleX + 14f) continue
           val comScreen = worldToScreen(body.comX, body.comY)
           val angleDeg = (-body.angleRad * 180.0 / PI).toFloat()
-          val controlledToServo = HashMap<String, com.example.circuit.model.ServoGroupState>()
-          for (sState in body.servoStates.values) {
-            for (cid in sState.controlledPartIds) {
-              controlledToServo[cid] = sState
+          controlledToServoScratch.clear()
+          if (body.servoStates.isNotEmpty()) {
+            for (sState in body.servoStates.values) {
+              for (cid in sState.controlledPartIds) {
+                controlledToServoScratch[cid] = sState
+              }
             }
           }
+          val controlledToServo = controlledToServoScratch
           withTransform({
             rotate(degrees = angleDeg, pivot = comScreen)
           }) {
@@ -492,12 +540,16 @@ fun GroundsScreen(
         }
       }
 
-      // Live VFX particles (Ionex blue trail, underwater evaporated steam, and evenly spaced bubbles)
+      // Live VFX particles (skip off-screen particles for low-end performance)
+      val alphaScale = if (isHuedOut) 0.35f else 1f
       for (p in groundsState.vfxParticles) {
-        val lifeFrac = (1f - p.ageSec / p.maxAgeSec).coerceIn(0f, 1f)
-        val sp = worldToScreen(p.x, p.y)
+        val spX = worldToScreenX(p.x)
         val rPx = (p.radius * pxPerUnit).coerceAtLeast(2f)
-        val alphaScale = if (isHuedOut) 0.35f else 1f
+        if (spX < -rPx * 2f || spX > size.width + rPx * 2f) continue
+        val spY = worldToScreenY(p.y)
+        if (spY < -rPx * 2f || spY > size.height + rPx * 2f) continue
+        val lifeFrac = (1f - p.ageSec / p.maxAgeSec).coerceIn(0f, 1f)
+        val sp = Offset(spX, spY)
         when (p.kind) {
           GroundsParticleKind.ION_TRAIL -> {
             drawCircle(
@@ -538,43 +590,58 @@ fun GroundsScreen(
         }
       }
 
-      // Translucent calm ripple-reactive Sea water overlay drawn in front of submerged hulls
+      // Translucent calm ripple-reactive Sea water overlay (2-vertex flat-line fast path when calm)
       if (isSea) {
-        seaWaveFillPath.reset()
-        seaWaveTopPath.reset()
-        val waveStep = 0.55f
-        var wx = floor(minVisibleX) - 1f
-        var firstWave = true
-        while (wx <= maxVisibleX + 2f) {
-          val sx = worldToScreenX(wx)
-          val sy =
-            worldToScreenY(
-              GroundsPhysicsEngine.seaWaveHeightAt(
-                worldX = wx,
-                timeSec = groundsState.seaTimeSec,
-                ripples = groundsState.seaRipples,
-              ),
-            )
-          if (firstWave) {
-            seaWaveFillPath.moveTo(sx, size.height)
-            seaWaveFillPath.lineTo(sx, sy)
-            seaWaveTopPath.moveTo(sx, sy)
-            firstWave = false
-          } else {
-            seaWaveFillPath.lineTo(sx, sy)
-            seaWaveTopPath.lineTo(sx, sy)
+        if (groundsState.seaRipples.isEmpty()) {
+          val flatY = worldToScreenY(GroundsPhysicsEngine.SEA_SURFACE_Y)
+          drawRect(
+            brush = seaWaterBrush,
+            topLeft = Offset(0f, flatY),
+            size = Size(size.width, (size.height - flatY).coerceAtLeast(1f)),
+          )
+          drawLine(
+            color = SeaSurfaceBright,
+            start = Offset(0f, flatY),
+            end = Offset(size.width, flatY),
+            strokeWidth = 3.8f,
+          )
+        } else {
+          seaWaveFillPath.reset()
+          seaWaveTopPath.reset()
+          val waveStep = 0.75f
+          var wx = floor(minVisibleX) - 1f
+          var firstWave = true
+          while (wx <= maxVisibleX + 2f) {
+            val sx = worldToScreenX(wx)
+            val sy =
+              worldToScreenY(
+                GroundsPhysicsEngine.seaWaveHeightAt(
+                  worldX = wx,
+                  timeSec = groundsState.seaTimeSec,
+                  ripples = groundsState.seaRipples,
+                ),
+              )
+            if (firstWave) {
+              seaWaveFillPath.moveTo(sx, size.height)
+              seaWaveFillPath.lineTo(sx, sy)
+              seaWaveTopPath.moveTo(sx, sy)
+              firstWave = false
+            } else {
+              seaWaveFillPath.lineTo(sx, sy)
+              seaWaveTopPath.lineTo(sx, sy)
+            }
+            wx += waveStep
           }
-          wx += waveStep
+          seaWaveFillPath.lineTo(worldToScreenX(wx), size.height)
+          seaWaveFillPath.close()
+          drawPath(path = seaWaveFillPath, brush = seaWaterBrush)
+          drawPath(path = seaWaveTopPath, color = SeaSurfaceBright, style = Stroke(width = 3.8f))
         }
-        seaWaveFillPath.lineTo(worldToScreenX(wx), size.height)
-        seaWaveFillPath.close()
-        drawPath(path = seaWaveFillPath, brush = seaWaterBrush)
-        drawPath(path = seaWaveTopPath, color = SeaSurfaceBright, style = Stroke(width = 3.8f))
       }
     }
 
-    // 2. Live Runtime HUD Buttons (when NOT in Paused HUD Placement Mode)
-    if (placingComponent == null) {
+    // 2. Live Runtime HUD Buttons (when NOT in Paused Placement Mode)
+    if (placingComponent == null && !isPlacingKeybinds) {
       // Telemetry + Respawn chip at top-right
       Row(
         modifier =
@@ -771,7 +838,392 @@ fun GroundsScreen(
           )
         }
       }
-    } else {
+
+      // Easy Mode preloaded grouped Keybind runtime buttons
+      keybindGroups.forEach { group ->
+        val defaultPos = defaultKeybindPlacements[group.groupKey] ?: defaultKeybindPlacement(group)
+        val placement = keybindLayouts[group.groupKey] ?: defaultPos
+        val wDp = placement.widthDp.coerceIn(48f, 240f)
+        val hDp = placement.heightDp.coerceIn(48f, 200f)
+        val wPx = with(density) { wDp.dp.toPx() }
+        val hPx = with(density) { hDp.dp.toPx() }
+        val leftPx = (placement.normX * screenW - wPx * 0.5f).coerceIn(0f, (screenW - wPx).coerceAtLeast(0f))
+        val topPx = (placement.normY * screenH - hPx * 0.5f).coerceIn(0f, (screenH - hPx).coerceAtLeast(0f))
+        val active = group.groupKey in activeKeybindGroupKeys
+        val accent =
+          when (group.role) {
+            KeybindActionRole.IONEX_THRUST -> IonTrailBlue
+            KeybindActionRole.WHEEL_REVERSE, KeybindActionRole.WHEEL_FORWARD -> ActionConfirmGreen
+          }
+        val roleSubLabel =
+          when (group.role) {
+            KeybindActionRole.WHEEL_REVERSE -> "REV"
+            KeybindActionRole.WHEEL_FORWARD -> "FWD"
+            KeybindActionRole.IONEX_THRUST -> "HOLD"
+          }
+
+        Box(
+          modifier =
+            Modifier
+              .offset { IntOffset(leftPx.roundToInt(), topPx.roundToInt()) }
+              .size(width = wDp.dp, height = hDp.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(if (active) accent.copy(alpha = 0.30f) else SurfacePanel.copy(alpha = 0.88f))
+              .border(
+                width = if (active) 2.dp else 1.5.dp,
+                color = if (active) accent else accent.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(14.dp),
+              )
+              .pointerInput(group.groupKey) {
+                detectTapGestures(
+                  onPress = {
+                    onKeybindPressed(group.groupKey, true)
+                    tryAwaitRelease()
+                    onKeybindPressed(group.groupKey, false)
+                  },
+                )
+              }
+              .padding(6.dp)
+              .testTag("hud_keybind_${group.groupKey}"),
+          contentAlignment = Alignment.Center,
+        ) {
+          Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+              text = group.keyLabel,
+              style = MaterialTheme.typography.labelLarge,
+              fontFamily = JetBrainsMonoFontFamily,
+              color = if (active) accent else TextPrimary,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = roleSubLabel,
+              style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+              color = if (active) accent else TextMuted,
+              maxLines = 1,
+            )
+          }
+        }
+      }
+    } else if (isPlacingKeybinds) {
+      // 2b. PAUSED EASY MODE KEYBINDS PLACEMENT MODE (drag to move, red/blue single-edge resize, hover name + tag)
+      Box(
+        modifier =
+          Modifier
+            .fillMaxSize()
+            .background(AmoledBlack.copy(alpha = 0.36f))
+            .pointerInput(Unit) {
+              detectTapGestures(onTap = { onSelectKeybindGroup(null) })
+            }
+            .testTag("keybinds_placement_overlay"),
+      ) {
+        val gridStepPx = with(density) { 24.dp.toPx() }
+        Canvas(modifier = Modifier.fillMaxSize()) {
+          var gx = 0f
+          var col = 0
+          while (gx <= size.width) {
+            drawLine(
+              color = if (col % 4 == 0) GridMajor else GridMinor.copy(alpha = 0.7f),
+              start = Offset(gx, 0f),
+              end = Offset(gx, size.height),
+              strokeWidth = if (col % 4 == 0) 1.4f else 0.8f,
+            )
+            gx += gridStepPx
+            col++
+          }
+          var gy = 0f
+          var row = 0
+          while (gy <= size.height) {
+            drawLine(
+              color = if (row % 4 == 0) GridMajor else GridMinor.copy(alpha = 0.7f),
+              start = Offset(0f, gy),
+              end = Offset(size.width, gy),
+              strokeWidth = if (row % 4 == 0) 1.4f else 0.8f,
+            )
+            gy += gridStepPx
+            row++
+          }
+        }
+
+        // Top-Middle Done Button
+        Column(
+          modifier =
+            Modifier
+              .align(Alignment.TopCenter)
+              .statusBarsPadding()
+              .padding(top = 10.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Row(
+            modifier =
+              Modifier
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(ActionConfirmGreen)
+                .border(1.5.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+                .clickable(onClick = onFinishKeybindPlacement)
+                .padding(horizontal = 22.dp, vertical = 10.dp)
+                .testTag("keybinds_done_button"),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Check,
+              contentDescription = "Done",
+              tint = AmoledBlack,
+              modifier = Modifier.size(20.dp),
+            )
+            Text(
+              text = "Done",
+              style = MaterialTheme.typography.titleSmall,
+              color = AmoledBlack,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+          Text(
+            text = "Keybinds Placement • Tap to select • Drag to move • Red/Blue arrows to resize",
+            style = MaterialTheme.typography.labelSmall,
+            color = TextPrimary,
+            modifier =
+              Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(SurfacePanel.copy(alpha = 0.88f))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+          )
+        }
+
+        if (keybindGroups.isEmpty()) {
+          Box(
+            modifier =
+              Modifier
+                .align(Alignment.Center)
+                .clip(RoundedCornerShape(14.dp))
+                .background(SurfacePanel.copy(alpha = 0.92f))
+                .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+          ) {
+            Text(
+              text = "Add Wheels or Ionex in Build to preload Easy Mode keybinds.",
+              style = MaterialTheme.typography.labelMedium,
+              color = TextSecondary,
+            )
+          }
+        }
+
+        // Draw unselected keybinds first (low hue), then selected keybind with handles + hovering name & tag pill
+        val unselectedGroups = keybindGroups.filter { it.groupKey != selectedKeybindGroupKey }
+        unselectedGroups.forEach { group ->
+          val defaultPos = defaultKeybindPlacements[group.groupKey] ?: defaultKeybindPlacement(group)
+          val placement = keybindLayouts[group.groupKey] ?: defaultPos
+          val wDp = placement.widthDp.coerceIn(48f, 240f)
+          val hDp = placement.heightDp.coerceIn(48f, 200f)
+          val wPx = with(density) { wDp.dp.toPx() }
+          val hPx = with(density) { hDp.dp.toPx() }
+          val leftPx = (placement.normX * screenW - wPx * 0.5f).coerceIn(0f, (screenW - wPx).coerceAtLeast(0f))
+          val topPx = (placement.normY * screenH - hPx * 0.5f).coerceIn(0f, (screenH - hPx).coerceAtLeast(0f))
+          Box(
+            modifier =
+              Modifier
+                .offset { IntOffset(leftPx.roundToInt(), topPx.roundToInt()) }
+                .size(width = wDp.dp, height = hDp.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(LowHueUiSurface.copy(alpha = 0.42f))
+                .border(1.2.dp, LowHueUiBorder.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
+                .clickable { onSelectKeybindGroup(group.groupKey) }
+                .padding(6.dp)
+                .testTag("placement_keybind_${group.groupKey}"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = group.keyLabel,
+              style = MaterialTheme.typography.labelMedium,
+              fontFamily = JetBrainsMonoFontFamily,
+              color = LowHueUiText.copy(alpha = 0.85f),
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+
+        val selectedGroup = keybindGroups.find { it.groupKey == selectedKeybindGroupKey }
+        if (selectedGroup != null) {
+          val defaultPos = defaultKeybindPlacements[selectedGroup.groupKey] ?: defaultKeybindPlacement(selectedGroup)
+          val latestPlacement by rememberUpdatedState(keybindLayouts[selectedGroup.groupKey] ?: defaultPos)
+          val wDp = latestPlacement.widthDp.coerceIn(48f, 240f)
+          val hDp = latestPlacement.heightDp.coerceIn(48f, 200f)
+          val wPx = with(density) { wDp.dp.toPx() }
+          val hPx = with(density) { hDp.dp.toPx() }
+          val centerX = (latestPlacement.normX * screenW).coerceIn(wPx * 0.5f, (screenW - wPx * 0.5f).coerceAtLeast(wPx * 0.5f))
+          val centerY = (latestPlacement.normY * screenH).coerceIn(hPx * 0.5f, (screenH - hPx * 0.5f).coerceAtLeast(hPx * 0.5f))
+          val leftPx = centerX - wPx * 0.5f
+          val topPx = centerY - hPx * 0.5f
+          val arrowSizePx = with(density) { 48.dp.toPx() }
+          val gapPx = with(density) { 6.dp.toPx() }
+          val accent =
+            when (selectedGroup.role) {
+              KeybindActionRole.IONEX_THRUST -> IonTrailBlue
+              KeybindActionRole.WHEEL_REVERSE, KeybindActionRole.WHEEL_FORWARD -> ActionConfirmGreen
+            }
+
+          // Small hovering name + tag(s) pill directly above (or below if near top edge)
+          val pillAboveY = (topPx - arrowSizePx - gapPx - with(density) { 26.dp.toPx() })
+          val pillY = if (pillAboveY >= 64f) pillAboveY else (topPx + hPx + arrowSizePx + gapPx + 4f)
+          val pillX = (centerX - with(density) { 80.dp.toPx() }).coerceIn(8f, (screenW - with(density) { 160.dp.toPx() }).coerceAtLeast(8f))
+          Box(
+            modifier =
+              Modifier
+                .offset { IntOffset(pillX.roundToInt(), pillY.roundToInt()) }
+                .clip(RoundedCornerShape(8.dp))
+                .background(SurfacePanel.copy(alpha = 0.94f))
+                .border(1.dp, accent.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+                .testTag("keybind_selected_info_pill"),
+          ) {
+            Text(
+              text = selectedGroup.hoverSummary,
+              style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+              fontFamily = JetBrainsMonoFontFamily,
+              color = accent,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+
+          // Draggable selected keybind box
+          Box(
+            modifier =
+              Modifier
+                .offset { IntOffset(leftPx.roundToInt(), topPx.roundToInt()) }
+                .size(width = wDp.dp, height = hDp.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(SurfaceCard.copy(alpha = 0.94f))
+                .border(2.dp, accent, RoundedCornerShape(14.dp))
+                .pointerInput(selectedGroup.groupKey) {
+                  detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    val nx = latestPlacement.normX + dragAmount.x / screenW
+                    val ny = latestPlacement.normY + dragAmount.y / screenH
+                    onUpdateKeybindPlacement(selectedGroup.groupKey, defaultPos, nx, ny, null, null)
+                  }
+                }
+                .padding(6.dp)
+                .testTag("keybind_drag_box"),
+            contentAlignment = Alignment.Center,
+          ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              Text(
+                text = selectedGroup.keyLabel,
+                style = MaterialTheme.typography.labelLarge,
+                fontFamily = JetBrainsMonoFontFamily,
+                color = accent,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = "${wDp.roundToInt()}×${hDp.roundToInt()}",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                fontFamily = JetBrainsMonoFontFamily,
+                color = TextSecondary,
+              )
+            }
+          }
+
+          PlacementResizeArrow(
+            icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+            contentDescription = "Resize Keybind Left",
+            tint = ScaleHandleRed,
+            offset = IntOffset((leftPx - arrowSizePx - gapPx).roundToInt(), (centerY - arrowSizePx * 0.5f).roundToInt()),
+            testTag = "keybind_red_left",
+            onDragDelta = { dx, _ ->
+              val res =
+                computeSingleEdgeUiResize(
+                  edge = UiResizeEdge.LEFT,
+                  currentNormX = latestPlacement.normX,
+                  currentNormY = latestPlacement.normY,
+                  currentWidthDp = latestPlacement.widthDp,
+                  currentHeightDp = latestPlacement.heightDp,
+                  deltaPx = dx,
+                  density = density.density,
+                  screenWidthPx = screenW,
+                  screenHeightPx = screenH,
+                )
+              onUpdateKeybindPlacement(selectedGroup.groupKey, defaultPos, res.nextNormX, null, res.nextWidthDp, null)
+            },
+          )
+          PlacementResizeArrow(
+            icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = "Resize Keybind Right",
+            tint = ScaleHandleRed,
+            offset = IntOffset((leftPx + wPx + gapPx).roundToInt(), (centerY - arrowSizePx * 0.5f).roundToInt()),
+            testTag = "keybind_red_right",
+            onDragDelta = { dx, _ ->
+              val res =
+                computeSingleEdgeUiResize(
+                  edge = UiResizeEdge.RIGHT,
+                  currentNormX = latestPlacement.normX,
+                  currentNormY = latestPlacement.normY,
+                  currentWidthDp = latestPlacement.widthDp,
+                  currentHeightDp = latestPlacement.heightDp,
+                  deltaPx = dx,
+                  density = density.density,
+                  screenWidthPx = screenW,
+                  screenHeightPx = screenH,
+                )
+              onUpdateKeybindPlacement(selectedGroup.groupKey, defaultPos, res.nextNormX, null, res.nextWidthDp, null)
+            },
+          )
+          PlacementResizeArrow(
+            icon = Icons.Rounded.KeyboardArrowUp,
+            contentDescription = "Resize Keybind Top",
+            tint = ScaleHandleBlue,
+            offset = IntOffset((centerX - arrowSizePx * 0.5f).roundToInt(), (topPx - arrowSizePx - gapPx).roundToInt()),
+            testTag = "keybind_blue_top",
+            onDragDelta = { _, dy ->
+              val res =
+                computeSingleEdgeUiResize(
+                  edge = UiResizeEdge.TOP,
+                  currentNormX = latestPlacement.normX,
+                  currentNormY = latestPlacement.normY,
+                  currentWidthDp = latestPlacement.widthDp,
+                  currentHeightDp = latestPlacement.heightDp,
+                  deltaPx = dy,
+                  density = density.density,
+                  screenWidthPx = screenW,
+                  screenHeightPx = screenH,
+                )
+              onUpdateKeybindPlacement(selectedGroup.groupKey, defaultPos, null, res.nextNormY, null, res.nextHeightDp)
+            },
+          )
+          PlacementResizeArrow(
+            icon = Icons.Rounded.KeyboardArrowDown,
+            contentDescription = "Resize Keybind Bottom",
+            tint = ScaleHandleBlue,
+            offset = IntOffset((centerX - arrowSizePx * 0.5f).roundToInt(), (topPx + hPx + gapPx).roundToInt()),
+            testTag = "keybind_blue_bottom",
+            onDragDelta = { _, dy ->
+              val res =
+                computeSingleEdgeUiResize(
+                  edge = UiResizeEdge.BOTTOM,
+                  currentNormX = latestPlacement.normX,
+                  currentNormY = latestPlacement.normY,
+                  currentWidthDp = latestPlacement.widthDp,
+                  currentHeightDp = latestPlacement.heightDp,
+                  deltaPx = dy,
+                  density = density.density,
+                  screenWidthPx = screenW,
+                  screenHeightPx = screenH,
+                )
+              onUpdateKeybindPlacement(selectedGroup.groupKey, defaultPos, null, res.nextNormY, null, res.nextHeightDp)
+            },
+          )
+        }
+      }
+    } else if (placingComponent != null) {
       // 3. PAUSED HUD PLACEMENT MODE (from UI Placer -> Placement button)
       Box(
         modifier =

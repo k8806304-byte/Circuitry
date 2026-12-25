@@ -5,6 +5,7 @@ import com.example.circuit.model.ComponentConfig
 import com.example.circuit.model.ComponentRuntime
 import com.example.circuit.model.ComponentType
 import com.example.circuit.model.ConstantMode
+import com.example.circuit.model.KeybindPlacement
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.VehicleConnection
 import com.example.circuit.model.VehicleConnectionDirection
@@ -18,7 +19,7 @@ import com.example.circuit.model.rgbToHex
 
 object CircuitSaveCodecImpl {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "2.6"
+  const val CURRENT_APP_VERSION = "2.7"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)
@@ -85,7 +86,14 @@ object CircuitSaveCodecImpl {
       sb.append("\"buildLayer\": ").append(part.buildLayer.coerceIn(1, 2)).append(", ")
       sb.append("\"separatorForce\": ").append(safeJsonNumber(part.separatorForce.toDouble())).append(", ")
       sb.append("\"suspensionStiffness\": ").append(safeJsonNumber(part.suspensionStiffness.toDouble())).append(", ")
-      sb.append("\"suspensionDamping\": ").append(safeJsonNumber(part.suspensionDamping.toDouble()))
+      sb.append("\"suspensionDamping\": ").append(safeJsonNumber(part.suspensionDamping.toDouble())).append(", ")
+      sb.append("\"ionexThrustPreset\": ").append(safeJsonNumber(part.ionexThrustPreset.toDouble())).append(", ")
+      sb.append("\"ionexPowerPreset\": ").append(safeJsonNumber(part.ionexPowerPreset.toDouble())).append(", ")
+      sb.append("\"ionexKeybind\": ").append(encodeJsonString(part.ionexKeybind)).append(", ")
+      sb.append("\"wheelMaxSpeedPreset\": ").append(safeJsonNumber(part.wheelMaxSpeedPreset.toDouble())).append(", ")
+      sb.append("\"wheelTorquePreset\": ").append(safeJsonNumber(part.wheelTorquePreset.toDouble())).append(", ")
+      sb.append("\"wheelReverseKeybind\": ").append(encodeJsonString(part.wheelReverseKeybind)).append(", ")
+      sb.append("\"wheelForwardKeybind\": ").append(encodeJsonString(part.wheelForwardKeybind))
       if (part.rotationAngleDeg != null) {
         sb.append(", \"rotationAngleDeg\": ").append(safeJsonNumber(part.rotationAngleDeg.toDouble()))
       }
@@ -126,6 +134,20 @@ object CircuitSaveCodecImpl {
       sb.append("\"toPortId\": ").append(encodeJsonString(conn.toPortId))
       sb.append("}")
       if (idx < snapshot.vehicleConnections.lastIndex) sb.append(",")
+      sb.append("\n")
+    }
+    sb.append("  ],\n")
+    sb.append("  \"keybindLayouts\": [\n")
+    val layoutEntries = snapshot.keybindLayouts.values.toList()
+    layoutEntries.forEachIndexed { idx, kp ->
+      sb.append("    {")
+      sb.append("\"groupKey\": ").append(encodeJsonString(kp.groupKey)).append(", ")
+      sb.append("\"normX\": ").append(safeJsonNumber(kp.normX.toDouble())).append(", ")
+      sb.append("\"normY\": ").append(safeJsonNumber(kp.normY.toDouble())).append(", ")
+      sb.append("\"widthDp\": ").append(safeJsonNumber(kp.widthDp.toDouble())).append(", ")
+      sb.append("\"heightDp\": ").append(safeJsonNumber(kp.heightDp.toDouble()))
+      sb.append("}")
+      if (idx < layoutEntries.lastIndex) sb.append(",")
       sb.append("\n")
     }
     sb.append("  ]\n")
@@ -230,6 +252,13 @@ object CircuitSaveCodecImpl {
           val separatorForce = ((map["separatorForce"] as? Number)?.toFloat() ?: 320f).coerceIn(50f, 1500f)
           val suspensionStiffness = ((map["suspensionStiffness"] as? Number)?.toFloat() ?: 65f).coerceIn(10f, 200f)
           val suspensionDamping = ((map["suspensionDamping"] as? Number)?.toFloat() ?: 12f).coerceIn(1f, 40f)
+          val ionexThrustPreset = ((map["ionexThrustPreset"] as? Number)?.toFloat() ?: 100f).coerceIn(0f, 500f)
+          val ionexPowerPreset = ((map["ionexPowerPreset"] as? Number)?.toFloat() ?: 100f).coerceIn(0f, 100f)
+          val ionexKeybind = (map["ionexKeybind"] as? String)?.takeIf { it.isNotBlank() } ?: "THRUST"
+          val wheelMaxSpeedPreset = ((map["wheelMaxSpeedPreset"] as? Number)?.toFloat() ?: 40f).coerceIn(5f, 140f)
+          val wheelTorquePreset = ((map["wheelTorquePreset"] as? Number)?.toFloat() ?: 40f).coerceIn(5f, 200f)
+          val wheelReverseKeybind = (map["wheelReverseKeybind"] as? String)?.takeIf { it.isNotBlank() } ?: "A"
+          val wheelForwardKeybind = (map["wheelForwardKeybind"] as? String)?.takeIf { it.isNotBlank() } ?: "D"
           VehiclePart(
             id = id,
             type = type,
@@ -249,6 +278,13 @@ object CircuitSaveCodecImpl {
             separatorForce = separatorForce,
             suspensionStiffness = suspensionStiffness,
             suspensionDamping = suspensionDamping,
+            ionexThrustPreset = ionexThrustPreset,
+            ionexPowerPreset = ionexPowerPreset,
+            ionexKeybind = ionexKeybind,
+            wheelMaxSpeedPreset = wheelMaxSpeedPreset,
+            wheelTorquePreset = wheelTorquePreset,
+            wheelReverseKeybind = wheelReverseKeybind,
+            wheelForwardKeybind = wheelForwardKeybind,
           )
         }
       val partIds = vehicleParts.map { it.id }.toSet()
@@ -305,6 +341,20 @@ object CircuitSaveCodecImpl {
       val vehicleCamY = (root["vehicleCameraOffsetY"] as? Number)?.toFloat() ?: 0f
       val vehicleZoom = ((root["vehicleZoom"] as? Number)?.toFloat() ?: 1f).coerceIn(0.45f, 2.2f)
 
+      val rawKeybindLayouts = root["keybindLayouts"] as? List<*> ?: emptyList<Any>()
+      val keybindLayouts =
+        buildMap<String, KeybindPlacement> {
+          rawKeybindLayouts.forEach { item ->
+            val map = item as? Map<*, *> ?: return@forEach
+            val groupKey = (map["groupKey"] as? String)?.takeIf { it.isNotBlank() } ?: return@forEach
+            val nx = ((map["normX"] as? Number)?.toFloat() ?: 0.5f).coerceIn(0.04f, 0.96f)
+            val ny = ((map["normY"] as? Number)?.toFloat() ?: 0.8f).coerceIn(0.06f, 0.94f)
+            val w = ((map["widthDp"] as? Number)?.toFloat() ?: 72f).coerceIn(48f, 240f)
+            val h = ((map["heightDp"] as? Number)?.toFloat() ?: 56f).coerceIn(48f, 200f)
+            put(groupKey, KeybindPlacement(groupKey = groupKey, normX = nx, normY = ny, widthDp = w, heightDp = h))
+          }
+        }
+
       SavedCircuitSnapshot(
         appVersion = appVersion,
         savedAtMs = savedAtMs,
@@ -319,6 +369,7 @@ object CircuitSaveCodecImpl {
         vehicleCameraOffsetX = vehicleCamX,
         vehicleCameraOffsetY = vehicleCamY,
         vehicleZoom = vehicleZoom,
+        keybindLayouts = keybindLayouts,
       )
     }
 

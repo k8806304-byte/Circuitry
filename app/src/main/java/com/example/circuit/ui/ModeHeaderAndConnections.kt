@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Memory
@@ -84,6 +85,8 @@ import com.example.ui.theme.TextSecondary
 fun TopLeftModeNavigationBar(
   appMode: AppMode,
   activeLayer: Int = 1,
+  easyModeEnabled: Boolean = false,
+  isPlacingKeybinds: Boolean = false,
   @Suppress("UNUSED_PARAMETER")
   connectionCount: Int = 0,
   @Suppress("UNUSED_PARAMETER")
@@ -91,6 +94,7 @@ fun TopLeftModeNavigationBar(
   onSelectMode: (AppMode) -> Unit,
   onOpenGroundsPicker: () -> Unit = { onSelectMode(AppMode.GROUNDS) },
   onSelectLayer: (Int) -> Unit = {},
+  onOpenKeybinds: () -> Unit = {},
   @Suppress("UNUSED_PARAMETER")
   onOpenConnections: () -> Unit = {},
   modifier: Modifier = Modifier,
@@ -104,39 +108,81 @@ fun TopLeftModeNavigationBar(
     horizontalAlignment = Alignment.Start,
   ) {
     Row(
-      modifier =
-        Modifier
-          .clip(RoundedCornerShape(14.dp))
-          .background(SurfacePanel.copy(alpha = 0.94f))
-          .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
-          .padding(horizontal = 4.dp, vertical = 3.dp),
-      horizontalArrangement = Arrangement.spacedBy(3.dp),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      ModeSwitchChip(
-        label = stringResource(R.string.mode_grounds),
-        icon = if (appMode == AppMode.GROUNDS && activeLayer == 2) Icons.Rounded.Waves else Icons.Rounded.Terrain,
-        selected = appMode == AppMode.GROUNDS,
-        accent = if (appMode == AppMode.GROUNDS && activeLayer == 2) ModeAccentSea else ModeAccentGrounds,
-        testTag = "mode_grounds_button",
-        onClick = { onOpenGroundsPicker() },
-      )
-      ModeSwitchChip(
-        label = stringResource(R.string.mode_build),
-        icon = Icons.Rounded.Build,
-        selected = appMode == AppMode.BUILD,
-        accent = ModeAccentBuild,
-        testTag = "mode_build_button",
-        onClick = { onSelectMode(AppMode.BUILD) },
-      )
-      ModeSwitchChip(
-        label = stringResource(R.string.mode_logics),
-        icon = Icons.Rounded.Memory,
-        selected = appMode == AppMode.LOGICS,
-        accent = AccentCyan,
-        testTag = "mode_logics_button",
-        onClick = { onSelectMode(AppMode.LOGICS) },
-      )
+      Row(
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(SurfacePanel.copy(alpha = 0.94f))
+            .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        ModeSwitchChip(
+          label = stringResource(R.string.mode_grounds),
+          icon = if (appMode == AppMode.GROUNDS && activeLayer == 2) Icons.Rounded.Waves else Icons.Rounded.Terrain,
+          selected = appMode == AppMode.GROUNDS,
+          accent = if (appMode == AppMode.GROUNDS && activeLayer == 2) ModeAccentSea else ModeAccentGrounds,
+          testTag = "mode_grounds_button",
+          onClick = { onOpenGroundsPicker() },
+        )
+        ModeSwitchChip(
+          label = stringResource(R.string.mode_build),
+          icon = Icons.Rounded.Build,
+          selected = appMode == AppMode.BUILD,
+          accent = ModeAccentBuild,
+          testTag = "mode_build_button",
+          onClick = { onSelectMode(AppMode.BUILD) },
+        )
+        ModeSwitchChip(
+          label = stringResource(R.string.mode_logics),
+          icon = Icons.Rounded.Memory,
+          selected = appMode == AppMode.LOGICS,
+          accent = AccentCyan,
+          testTag = "mode_logics_button",
+          onClick = { onSelectMode(AppMode.LOGICS) },
+        )
+      }
+
+      if (easyModeEnabled) {
+        Row(
+          modifier =
+            Modifier
+              .heightIn(min = 48.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(
+                if (isPlacingKeybinds) ActionConfirmGreen.copy(alpha = 0.22f)
+                else SurfacePanel.copy(alpha = 0.94f),
+              )
+              .border(
+                1.dp,
+                if (isPlacingKeybinds) ActionConfirmGreen else ActionConfirmGreen.copy(alpha = 0.65f),
+                RoundedCornerShape(14.dp),
+              )
+              .clickable(onClick = onOpenKeybinds)
+              .padding(horizontal = 10.dp, vertical = 6.dp)
+              .testTag("nav_keybinds_button"),
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Keyboard,
+            contentDescription = "Keybinds",
+            tint = ActionConfirmGreen,
+            modifier = Modifier.size(16.dp),
+          )
+          Text(
+            text = "Keybinds",
+            style = MaterialTheme.typography.labelMedium,
+            color = ActionConfirmGreen,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+          )
+        }
+      }
     }
 
     // V2.6 Layer bar right below Grounds | Build | Logics (default: Layer 1)

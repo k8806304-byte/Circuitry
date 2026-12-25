@@ -1025,7 +1025,7 @@ class CircuitSimulatorTest {
     val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
 
-    assertEquals("2.6", decoded.appVersion)
+    assertEquals("2.7", decoded.appVersion)
     val decTouch = decoded.components.first { it.id == "t1" }
     val decSplit = decoded.components.first { it.id == "v1" }
     val decMem = decoded.components.first { it.id == "m1" }
@@ -1413,7 +1413,7 @@ class CircuitSimulatorTest {
         "V1.8 Color & 8MEM",
       )
     val dec = CircuitSaveCodec.decode(json).getOrThrow()
-    assertEquals("2.6", dec.appVersion)
+    assertEquals("2.7", dec.appVersion)
     assertEquals("#A855F7", dec.components.first { it.id == "rgb1" }.config.rgbSourceHex)
     assertEquals(22, dec.components.first { it.id == "hex1" }.config.hexEncoderG)
     assertEquals("#22D3EE", dec.components.first { it.id == "lamp1" }.config.lampDefaultHex)
@@ -1456,7 +1456,7 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals("2.6", report.appVersion)
+      assertEquals("2.7", report.appVersion)
       assertEquals(63, ComponentType.entries.size)
       val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 252 = 267
       assertEquals(ComponentType.entries.size * expectedPerComponent, expectedCombos)
@@ -1486,7 +1486,7 @@ class CircuitSimulatorTest {
 
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V2.6 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V2.7 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("CATEGORY: COLOR"))
       assertTrue(logText.contains("CATEGORY: UI"))
@@ -1674,7 +1674,7 @@ class CircuitSimulatorTest {
   @Test
   fun `v2_0 update logs expose present and historical versions and open on build mode`() {
     val versions = com.example.circuit.data.UpdateLogsRepository.versions
-    assertTrue(versions.any { it.isPresent && it.version.contains("2.6") })
+    assertTrue(versions.any { it.isPresent && it.version.contains("2.7") && it.title == "Performance Update" })
     assertTrue(versions.any { !it.isPresent && it.version.contains("2.1") })
     assertTrue(versions.count { !it.isPresent } >= 8)
 
@@ -2466,7 +2466,7 @@ class CircuitSimulatorTest {
     assertEquals(SignalValue.NumberVal(77.5), steppedSui.first { it.id == "sui1" }.runtime.inputs["value"])
     val enc = CircuitSaveCodec.encode(SavedCircuitSnapshot(appVersion = CircuitSaveCodec.CURRENT_APP_VERSION, components = steppedSui, wires = emptyList()))
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("2.6", dec.appVersion)
+    assertEquals("2.7", dec.appVersion)
     assertEquals("#10B981", dec.components.first { it.id == "sui1" }.config.screenUiDefaultHex)
     assertEquals(false, dec.components.first { it.id == "btn_hold" }.config.uiPlacerHoldable)
   }
@@ -2575,7 +2575,7 @@ class CircuitSimulatorTest {
         ),
       )
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("2.6", dec.appVersion)
+    assertEquals("2.7", dec.appVersion)
     assertEquals(95f, dec.vehicleParts.first { it.id == "rdr" }.radarVisionDegrees, 0.01f)
     assertEquals(42f, dec.vehicleParts.first { it.id == "hsr" }.radarVisionDegrees, 0.01f)
   }
@@ -2713,7 +2713,7 @@ class CircuitSimulatorTest {
         ),
       )
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("2.6", dec.appVersion)
+    assertEquals("2.7", dec.appVersion)
     val decodedRot = dec.vehicleParts.first { it.id == "rot1" }
     assertEquals(2, decodedRot.buildLayer)
     assertEquals(30f, decodedRot.rotationAngleDeg ?: -1f, 0.01f)
@@ -2943,5 +2943,180 @@ class CircuitSimulatorTest {
     val ui = com.example.circuit.viewmodel.CircuitUiState()
     assertEquals(com.example.circuit.model.GroundsLayer.INGROUNDS, ui.groundsSpawnedLayer)
     assertEquals(com.example.circuit.model.GroundsLayer.INGROUNDS, ui.groundsViewedLayer)
+  }
+
+  @Test
+  fun v2_7_easy_mode_keybinds_grouping_direct_control_and_save_roundtrip() {
+    // 1. Keybind grouping rules:
+    // - Same key + same VehiclePartType => combined into ONE group with aggregated sorted tags
+    // - Same key + different VehiclePartType => kept SEPARATE
+    val ionA =
+      com.example.circuit.model.VehiclePart(
+        id = "ionA",
+        type = com.example.circuit.model.VehiclePartType.IONEX,
+        gridX = 0f,
+        gridY = 0f,
+        tag = "002",
+        ionexThrustPreset = 120f,
+        ionexPowerPreset = 50f,
+        ionexKeybind = "w",
+      )
+    val ionB =
+      ionA.copy(
+        id = "ionB",
+        gridX = 1f,
+        tag = "001",
+        ionexKeybind = " W ", // normalizes to "W"
+      )
+    val whSameKey =
+      com.example.circuit.model.VehiclePart(
+        id = "wh1",
+        type = com.example.circuit.model.VehiclePartType.WHEEL_2X2,
+        gridX = 2f,
+        gridY = 0f,
+        tag = "003",
+        wheelMaxSpeedPreset = 65f,
+        wheelTorquePreset = 80f,
+        wheelReverseKeybind = "A",
+        wheelForwardKeybind = "W",
+      )
+    val bgIon =
+      ionA.copy(
+        id = "bgIon",
+        buildLayer = 2,
+        tag = "099",
+      )
+
+    val groups = com.example.circuit.model.buildKeybindGroups(listOf(ionA, ionB, whSameKey, bgIon))
+    val ionWGroups = groups.filter { it.keyLabel == "W" && it.partType == com.example.circuit.model.VehiclePartType.IONEX }
+    val wheelWGroups = groups.filter { it.keyLabel == "W" && it.partType == com.example.circuit.model.VehiclePartType.WHEEL_2X2 }
+    val wheelAGroups = groups.filter { it.keyLabel == "A" && it.partType == com.example.circuit.model.VehiclePartType.WHEEL_2X2 }
+
+    assertEquals("Same key + same Ionex type must merge into 1 group", 1, ionWGroups.size)
+    assertEquals(listOf("001", "002"), ionWGroups.first().tags)
+    assertEquals("Ionex • #001, #002", ionWGroups.first().hoverSummary)
+    assertEquals("Same key + different part type (Wheel vs Ionex) must remain separate", 1, wheelWGroups.size)
+    assertEquals(listOf("003"), wheelWGroups.first().tags)
+    assertEquals("Preloaded wheel A reverse key must exist", 1, wheelAGroups.size)
+
+    // 2. Direct control in Easy Mode — Ionex instant 100% holdable key fires without Logics wiring
+    val ionClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(ionA), emptyList())
+    val ionGroupKey = ionWGroups.first().groupKey
+    val ionHeld =
+      com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+        state = com.example.circuit.model.GroundsPhysicsState(vehicleX = 0f, vehicleY = 4f),
+        parts = listOf(ionA),
+        connections = emptyList(),
+        components = emptyList(),
+        dtSec = 0.04f,
+        cachedClusters = ionClusters,
+        easyModeEnabled = true,
+        activeKeybindGroupKeys = setOf(ionGroupKey),
+      )
+    assertEquals("Easy Mode Ionex hold must output Thrust * Power% = 60", 60f, ionHeld.activeIonexThrust["ionA"] ?: 0f, 0.1f)
+    assertTrue("Easy Mode Ionex hold must push upward", ionHeld.vy > 0f)
+
+    val ionReleased =
+      com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+        state = ionHeld,
+        parts = listOf(ionA),
+        connections = emptyList(),
+        components = emptyList(),
+        dtSec = 0.04f,
+        cachedClusters = ionClusters,
+        easyModeEnabled = true,
+        activeKeybindGroupKeys = emptySet(),
+      )
+    assertEquals("Releasing Ionex keybind must cut thrust to 0", 0f, ionReleased.activeIonexThrust["ionA"] ?: 0f, 0.01f)
+
+    // 3. Direct control in Easy Mode — Wheel A (reverse) / D (forward) preloaded presets
+    val whBlock =
+      com.example.circuit.model.VehiclePart(
+        id = "whBlk",
+        type = com.example.circuit.model.VehiclePartType.BLOCK_1X1,
+        gridX = 0f,
+        gridY = -1f,
+        width = 4f,
+      )
+    val whFront =
+      com.example.circuit.model.VehiclePart(
+        id = "whF",
+        type = com.example.circuit.model.VehiclePartType.WHEEL_2X2,
+        gridX = 0f,
+        gridY = 0f,
+        wheelMaxSpeedPreset = 55f,
+        wheelTorquePreset = 75f,
+        wheelReverseKeybind = "A",
+        wheelForwardKeybind = "D",
+      )
+    val whRear = whFront.copy(id = "whR", gridX = 2f)
+    val roverParts = listOf(whBlock, whFront, whRear)
+    val roverClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(roverParts, emptyList())
+    val roverGroups = com.example.circuit.model.buildKeybindGroups(roverParts)
+    val fwdKey = roverGroups.first { it.role == com.example.circuit.model.KeybindActionRole.WHEEL_FORWARD }.groupKey
+    val revKey = roverGroups.first { it.role == com.example.circuit.model.KeybindActionRole.WHEEL_REVERSE }.groupKey
+
+    var fwdState = com.example.circuit.model.GroundsPhysicsState()
+    repeat(10) {
+      fwdState =
+        com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+          state = fwdState,
+          parts = roverParts,
+          connections = emptyList(),
+          components = emptyList(),
+          dtSec = 0.04f,
+          cachedClusters = roverClusters,
+          easyModeEnabled = true,
+          activeKeybindGroupKeys = setOf(fwdKey),
+        )
+    }
+    assertTrue("Easy Mode D key must drive Wheel forward: vx=${fwdState.vx}", fwdState.vx > 0f)
+
+    var revState = com.example.circuit.model.GroundsPhysicsState()
+    repeat(10) {
+      revState =
+        com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+          state = revState,
+          parts = roverParts,
+          connections = emptyList(),
+          components = emptyList(),
+          dtSec = 0.04f,
+          cachedClusters = roverClusters,
+          easyModeEnabled = true,
+          activeKeybindGroupKeys = setOf(revKey),
+        )
+    }
+    assertTrue("Easy Mode A key must drive Wheel backward: vx=${revState.vx}", revState.vx < 0f)
+
+    // 4. Save codec round-trip preserves Ionex/Wheel preset fields and keybindLayouts
+    val savedPlacement = com.example.circuit.model.KeybindPlacement(groupKey = ionGroupKey, normX = 0.78f, normY = 0.64f, widthDp = 112f, heightDp = 62f)
+    val encoded =
+      CircuitSaveCodec.encode(
+        SavedCircuitSnapshot(
+          appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+          components = emptyList(),
+          wires = emptyList(),
+          vehicleParts = listOf(ionA, whSameKey),
+          keybindLayouts = mapOf(ionGroupKey to savedPlacement),
+        ),
+        "Performance Update Rover",
+      )
+    val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
+    assertEquals("2.7", decoded.appVersion)
+    val decIon = decoded.vehicleParts.first { it.id == "ionA" }
+    assertEquals(120f, decIon.ionexThrustPreset, 0.01f)
+    assertEquals(50f, decIon.ionexPowerPreset, 0.01f)
+    assertEquals("w", decIon.ionexKeybind)
+    val decWh = decoded.vehicleParts.first { it.id == "wh1" }
+    assertEquals(65f, decWh.wheelMaxSpeedPreset, 0.01f)
+    assertEquals(80f, decWh.wheelTorquePreset, 0.01f)
+    assertEquals("A", decWh.wheelReverseKeybind)
+    assertEquals("W", decWh.wheelForwardKeybind)
+    val decPlacement = decoded.keybindLayouts[ionGroupKey]
+    assertNotNull(decPlacement)
+    assertEquals(0.78f, decPlacement!!.normX, 0.001f)
+    assertEquals(0.64f, decPlacement.normY, 0.001f)
+    assertEquals(112f, decPlacement.widthDp, 0.01f)
+    assertEquals(62f, decPlacement.heightDp, 0.01f)
   }
 }

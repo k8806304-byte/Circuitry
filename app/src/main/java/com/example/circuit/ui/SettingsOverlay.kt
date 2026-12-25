@@ -21,8 +21,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ViewSidebar
 import androidx.compose.material.icons.rounded.ViewStream
@@ -60,11 +62,13 @@ import com.example.ui.theme.TextSecondary
 @Composable
 fun SettingsOverlay(
   categoryUiStyle: CategoryUiStyle,
+  easyModeEnabled: Boolean = false,
   isBugTesterRunning: Boolean,
   bugTestProgress: BugTestProgress?,
   hasUnreadBugReport: Boolean,
   bugTestReportPassed: Boolean?,
   onSelectCategoryUiStyle: (CategoryUiStyle) -> Unit,
+  onToggleEasyMode: (Boolean) -> Unit = {},
   onOpenBugTester: () -> Unit,
   onOpenUpdateLogs: () -> Unit,
   onClose: () -> Unit,
@@ -108,7 +112,7 @@ fun SettingsOverlay(
         Modifier
           .widthIn(max = 520.dp)
           .fillMaxWidth()
-          .heightIn(max = 320.dp)
+          .heightIn(max = 360.dp)
           .clip(RoundedCornerShape(20.dp))
           .background(SurfacePanel)
           .border(1.2.dp, BorderActive, RoundedCornerShape(20.dp))
@@ -288,6 +292,76 @@ fun SettingsOverlay(
               testTag = "settings_cat_component_bar",
               modifier = Modifier.weight(1f),
             )
+          }
+        }
+
+        // Easy Mode toggle (checkbox style matching V2.4 global rule)
+        Row(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .heightIn(min = 52.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(if (easyModeEnabled) ActionConfirmGreen.copy(alpha = 0.14f) else SurfaceCard)
+              .border(
+                if (easyModeEnabled) 1.5.dp else 1.dp,
+                if (easyModeEnabled) ActionConfirmGreen.copy(alpha = 0.8f) else BorderSubtle,
+                RoundedCornerShape(14.dp),
+              )
+              .clickable { onToggleEasyMode(!easyModeEnabled) }
+              .padding(horizontal = 12.dp, vertical = 10.dp)
+              .testTag("settings_easy_mode_toggle"),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Keyboard,
+              contentDescription = "Easy Mode",
+              tint = if (easyModeEnabled) ActionConfirmGreen else TextSecondary,
+              modifier = Modifier.size(20.dp),
+            )
+            Column {
+              Text(
+                text = "Easy Mode",
+                style = MaterialTheme.typography.titleSmall,
+                color = if (easyModeEnabled) ActionConfirmGreen else TextPrimary,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text = "Direct vehicle keybinds & hides Logics UI category",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+          Box(
+            modifier =
+              Modifier
+                .size(22.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(if (easyModeEnabled) ActionConfirmGreen else AmoledBlack)
+                .border(
+                  1.5.dp,
+                  if (easyModeEnabled) ActionConfirmGreen else BorderSubtle,
+                  RoundedCornerShape(6.dp),
+                ),
+            contentAlignment = Alignment.Center,
+          ) {
+            if (easyModeEnabled) {
+              Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Easy Mode Enabled",
+                tint = AmoledBlack,
+                modifier = Modifier.size(16.dp),
+              )
+            }
           }
         }
       }

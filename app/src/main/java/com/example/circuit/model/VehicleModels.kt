@@ -291,6 +291,13 @@ data class VehiclePart(
   val separatorForce: Float = 320f, // Force impulse (N) applied when Seperator activates
   val suspensionStiffness: Float = 65f, // Spring stiffness for Suspension strut
   val suspensionDamping: Float = 12f, // Damping coefficient for Suspension strut
+  val ionexThrustPreset: Float = 100f, // Easy Mode preloaded thrust force
+  val ionexPowerPreset: Float = 100f, // Easy Mode preloaded power percentage (0..100)
+  val ionexKeybind: String = "THRUST", // Easy Mode customizable keybind label/letter
+  val wheelMaxSpeedPreset: Float = 40f, // Easy Mode preloaded wheel max speed
+  val wheelTorquePreset: Float = 40f, // Easy Mode preloaded wheel torque
+  val wheelReverseKeybind: String = "A", // Easy Mode preloaded reverse keybind
+  val wheelForwardKeybind: String = "D", // Easy Mode preloaded forward keybind
 ) {
   val effectiveRotationDeg: Float
     get() = rotationAngleDeg ?: (rotationSteps * 90f)
@@ -529,3 +536,146 @@ data class GroundsPhysicsState(
   val lastBubbleEmitTime: Map<String, Float> = emptyMap(),
   val bodies: List<RigidBodyState> = emptyList(),
 )
+
+/** Role of a preloaded Easy Mode keybind action for a part. */
+enum class KeybindActionRole {
+  WHEEL_REVERSE,
+  WHEEL_FORWARD,
+  IONEX_THRUST,
+}
+
+/** Persisted normalized position and dp size for a grouped Easy Mode keybind HUD button. */
+data class KeybindPlacement(
+  val groupKey: String,
+  val normX: Float,
+  val normY: Float,
+  val widthDp: Float = 72f,
+  val heightDp: Float = 56f,
+)
+
+/**
+ * Grouped Easy Mode keybind button definition.
+ * Grouping rule:
+ * - Same normalized key AND same [VehiclePartType] -> combined into one shared button.
+ * - Same normalized key AND different [VehiclePartType] -> kept as separate buttons.
+ */
+data class KeybindGroup(
+  val groupKey: String,
+  val keyLabel: String,
+  val partType: VehiclePartType,
+  val role: KeybindActionRole,
+  val partIds: List<String>,
+  val tags: List<String>,
+) {
+  val hoverSummary: String
+    get() {
+      val tagPart =
+        if (tags.isEmpty()) "No tag"
+        else tags.joinToString(", ") { "#$it" }
+      return "${partType.displayName} • $tagPart"
+    }
+}
+
+fun makeKeybindGroupKey(partType: VehiclePartType, rawKey: String): String {
+  val normalized = rawKey.trim().uppercase().ifBlank {
+    when (partType) {
+      VehiclePartType.IONEX -> "THRUST"
+      else -> "KEY"
+    }
+  }
+  return "${partType.name}::$normalized"
+}
+
+/**
+ * Builds grouped Easy Mode keybinds strictly combining parts that share BOTH
+ * the same normalized key string AND the same [VehiclePartType].
+ */
+fun buildKeybindGroups(parts: List<VehiclePart>): List<KeybindGroup> {
+  if (parts.isEmpty()) return emptyList()
+
+  data class Acc(
+    val keyLabel: String,
+    val partType: VehiclePartType,
+    val role: KeybindActionRole,
+    val partIds: MutableList<String>,
+    val tags: MutableSet<String>,
+  )
+
+  val grouped = LinkedHashMap<String, Acc>()
+  fun addPart(part: VehiclePart, rawKey: String, role: KeybindActionRole) {
+    val label = rawKey.trim().ifBlank {
+      when (role) {
+        KeybindActionRole.WHEEL_REVERSE -> "A"
+        KeybindActionRole.WHEEL_FORWARD -> "D"
+        KeybindActionRole.IONEX_THRUST -> "THRUST"
+      }
+    }
+    val groupKey = makeKeybindGroupKey(part.type, label)
+    val acc =
+      grouped.getOrPut(groupKey) {
+        Acc(
+          keyLabel = label.uppercase(),
+          partType = part.type,
+          role = role,
+          partIds = mutableListOf(),
+          tags = linkedSetOf(),
+        )
+      }
+    if (part.id !in acc.partIds) acc.partIds.add(part.id)
+    if (part.tag.isNotBlank()) acc.tags.add(part.tag)
+  }
+
+  for (part in parts) {
+    if (part.buildLayer == 2) continue
+    when (part.type) {
+      VehiclePartType.WHEEL_2X2 -> {
+        addPart(part, part.wheelReverseKeybind, KeybindActionRole.WHEEL_REVERSE)
+        addPart(part, part.wheelForwardKeybind, KeybindActionRole.WHEEL_FORWARD)
+      }
+      VehiclePartType.IONEX -> {
+        addPart(part, part.ionexKeybind, KeybindActionRole.IONEX_THRUST)
+      }
+      else -> Unit
+    }
+  }
+
+  return grouped.entries.map { (groupKey, acc) ->
+    KeybindGroup(
+      groupKey = groupKey,
+      keyLabel = acc.keyLabel,
+      partType = acc.partType,
+      role = acc.role,
+      partIds = acc.partIds,
+      tags = acc.tags.toList().sorted(),
+    )
+  }
+}
+
+fun defaultKeybindPlacement(group: KeybindGroup, indexInRole: Int = 0): KeybindPlacement =
+  when (group.role) {
+    KeybindActionRole.WHEEL_REVERSE ->
+      KeybindPlacement(
+        groupKey = group.groupKey,
+        normX = (0.12f + indexInRole * 0.12f).coerceIn(0.08f, 0.92f),
+        normY = 0.80f,
+        widthDp = 68f,
+        heightDp = 58f,
+      )
+    KeybindActionRole.WHEEL_FORWARD ->
+      KeybindPlacement(
+        groupKey = group.groupKey,
+        normX = (0.24f + indexInRole * 0.12f).coerceIn(0.08f, 0.92f),
+        normY = 0.80f,
+        widthDp = 68f,
+        heightDp = 58f,
+      )
+    KeybindActionRole.IONEX_THRUST ->
+      KeybindPlacement(
+        groupKey = group.groupKey,
+        normX = (0.86f - indexInRole * 0.14f).coerceIn(0.08f, 0.92f),
+        normY = (0.78f - (indexInRole / 3) * 0.16f).coerceIn(0.18f, 0.90f),
+        widthDp = 88f,
+        heightDp = 62f,
+      )
+  }
+
