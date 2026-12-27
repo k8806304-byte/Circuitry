@@ -96,6 +96,8 @@ object RigidBodySolver {
     var comY: Float,
     var vx: Float,
     var vy: Float,
+    var prevVx: Float = vx,
+    var prevVy: Float = vy,
     var angleRad: Float,
     var angularVelocity: Float,
     var wheelAngleRad: Float,
@@ -115,6 +117,9 @@ object RigidBodySolver {
     var prismaticVelocities: MutableMap<String, Float> = HashMap(),
     var casterFlipDir: MutableMap<String, Float> = HashMap(),
     var flywheelEnergy: MutableMap<String, Float> = HashMap(),
+    var flywheelAnglesRad: MutableMap<String, Float> = HashMap(),
+    var propellerAnglesRad: MutableMap<String, Float> = HashMap(),
+    var propellerAngularVel: MutableMap<String, Float> = HashMap(),
     var rotationalSupplyByPart: MutableMap<String, Float> = HashMap(),
     var partHeat: MutableMap<String, Float> = HashMap(),
     var wheelSlipAccum: MutableMap<String, Float> = HashMap(),
@@ -278,6 +283,7 @@ object RigidBodySolver {
     val torqueRatioByPart: Map<String, Float>,
     val clutchEngagedByPart: Map<String, Boolean>,
     val flywheelEnergy: Map<String, Float>,
+    val flywheelAnglesRad: Map<String, Float>,
     val activeSourceIds: Set<String>,
   )
 
@@ -290,10 +296,11 @@ object RigidBodySolver {
     activeKeybindGroupKeys: Set<String>,
     prevHeat: Map<String, Float>,
     prevFlywheelEnergy: Map<String, Float>,
+    prevFlywheelAngles: Map<String, Float>,
     dt: Float,
   ): RotationalNetworkState {
     if (parts.isEmpty()) {
-      return RotationalNetworkState(emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptySet())
+      return RotationalNetworkState(emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptySet())
     }
     val partById = parts.associateBy { it.id }
     val supply = HashMap<String, Float>(parts.size)
@@ -301,6 +308,7 @@ object RigidBodySolver {
     val torqueRatio = HashMap<String, Float>(parts.size)
     val clutchEngaged = HashMap<String, Boolean>()
     val flywheelEnergy = HashMap<String, Float>()
+    val flywheelAngles = HashMap<String, Float>()
     val activeSources = HashSet<String>()
     val checkKeybinds = controlMode.keybindsEnabled && activeKeybindGroupKeys.isNotEmpty()
 
@@ -349,19 +357,27 @@ object RigidBodySolver {
             }
         }
         VehiclePartType.FLYWHEEL -> {
-          flywheelEnergy[p.id] = (prevFlywheelEnergy[p.id] ?: 0f).coerceIn(0f, 240f)
+          val prevE = (prevFlywheelEnergy[p.id] ?: 0f).coerceIn(0f, 320f)
+          flywheelEnergy[p.id] = prevE
+          flywheelAngles[p.id] = prevFlywheelAngles[p.id] ?: 0f
+          if (prevE > 0.5f) {
+            supply[p.id] = prevE * 0.72f
+            activeSources.add(p.id)
+          }
         }
         else -> Unit
       }
     }
 
     // Propagate rotational energy along pulley connections (respecting Clutch and Flywheel)
+    val incomingUpstreamForce = HashMap<String, Float>()
+    val loadedFlywheelIds = HashSet<String>()
     if (pulleys.isNotEmpty()) {
-      val incomingUpstreamForce = HashMap<String, Float>()
       repeat(4) {
         for (edge in pulleys) {
           val fromP = partById[edge.fromPartId] ?: continue
           val toP = partById[edge.toPartId] ?: continue
+          if (fromP.id == toP.id) continue
           if (fromP.type == VehiclePartType.CLUTCH && clutchEngaged[fromP.id] != true) continue
           val srcSupply =
             if (fromP.type == VehiclePartType.FLYWHEEL) {
@@ -370,6 +386,12 @@ object RigidBodySolver {
               supply[fromP.id] ?: 0f
             }
           if (srcSupply <= 0.1f) continue
+
+          if (fromP.type == VehiclePartType.FLYWHEEL &&
+            (toP.type != VehiclePartType.CLUTCH || clutchEngaged[toP.id] == true)
+          ) {
+            loadedFlywheelIds.add(fromP.id)
+          }
 
           val pulleyGear = (fromP.pulleyRadius / toP.pulleyRadius).coerceIn(0.35f, 2.8f)
           val srcSpd = speedRatio[fromP.id] ?: 1f
@@ -386,25 +408,38 @@ object RigidBodySolver {
           }
         }
       }
-      // Update Flywheel buffered kinetic energy
-      for (p in parts) {
-        if (p.type != VehiclePartType.FLYWHEEL) continue
-        val upstream = incomingUpstreamForce[p.id] ?: 0f
-        val sizeCap = (160f * (p.width * 0.5f).coerceIn(0.5f, 2.5f)).coerceAtMost(320f)
-        val curE = flywheelEnergy[p.id] ?: 0f
-        val nextE =
-          if (upstream > 0.5f) {
-            val target = (upstream * 1.4f).coerceAtMost(sizeCap)
-            if (curE < target) (curE + 62f * dt).coerceAtMost(target)
-            else curE
-          } else {
-            (curE - 16f * dt).coerceAtLeast(0f)
+    }
+
+    // Update Flywheel stored kinetic energy & continuous steel-wheel spin until consumed
+    for (p in parts) {
+      if (p.type != VehiclePartType.FLYWHEEL) continue
+      val upstream = incomingUpstreamForce[p.id] ?: 0f
+      val sizeCap = (160f * (p.width * 0.5f).coerceIn(0.5f, 2.5f)).coerceAtMost(320f)
+      val curE = flywheelEnergy[p.id] ?: 0f
+      val hasActiveLoad = p.id in loadedFlywheelIds
+      val nextE =
+        if (upstream > 0.5f) {
+          val target = (upstream * 1.4f).coerceAtMost(sizeCap)
+          when {
+            curE < target -> (curE + 62f * dt).coerceAtMost(target)
+            curE > target -> (curE - 0.8f * dt).coerceAtLeast(target)
+            else -> curE
           }
-        flywheelEnergy[p.id] = nextE
-        if (nextE > 1f) {
-          supply[p.id] = max(supply[p.id] ?: 0f, nextE * 0.72f)
-          activeSources.add(p.id)
+        } else {
+          // V2.85: Flywheel fades gradually (small by small) while spinning until consumed
+          val decayRate = 1.4f + if (hasActiveLoad) 2.4f else 0f
+          val cooled = (curE - decayRate * dt).coerceAtLeast(0f)
+          if (cooled <= 0.02f) 0f else cooled
         }
+      flywheelEnergy[p.id] = nextE
+      val prevAng = prevFlywheelAngles[p.id] ?: 0f
+      if (nextE > 0.02f) {
+        val spinOmega = (2.8f + nextE * 0.20f).coerceIn(1.5f, 32f)
+        flywheelAngles[p.id] = wrapAngleRad(prevAng + spinOmega * dt)
+        supply[p.id] = max(supply[p.id] ?: 0f, nextE * 0.72f)
+        activeSources.add(p.id)
+      } else {
+        flywheelAngles[p.id] = prevAng
       }
     }
 
@@ -414,6 +449,7 @@ object RigidBodySolver {
       torqueRatioByPart = torqueRatio,
       clutchEngagedByPart = clutchEngaged,
       flywheelEnergy = flywheelEnergy,
+      flywheelAnglesRad = flywheelAngles,
       activeSourceIds = activeSources,
     )
   }
@@ -553,6 +589,7 @@ object RigidBodySolver {
         activeKeybindGroupKeys = activeKeybindGroupKeys,
         prevHeat = state.partHeat,
         prevFlywheelEnergy = state.flywheelEnergy,
+        prevFlywheelAngles = state.flywheelAnglesRad,
         dt = totalDt,
       )
 
@@ -805,6 +842,9 @@ object RigidBodySolver {
         }
         val initialCasterFlip = HashMap<String, Float>()
         val bodyFlywheel = HashMap<String, Float>()
+        val bodyFlywheelAngles = HashMap<String, Float>()
+        val bodyPropAngles = HashMap<String, Float>()
+        val bodyPropVel = HashMap<String, Float>()
         val bodyRotSupply = HashMap<String, Float>()
 
         val initialHeat = HashMap<String, Float>(cluster.parts.size)
@@ -815,6 +855,12 @@ object RigidBodySolver {
             initialCasterFlip[part.id] = prev?.casterFlipDir?.get(part.id) ?: state.casterFlipDir[part.id] ?: 1f
           }
           rotNet.flywheelEnergy[part.id]?.let { bodyFlywheel[part.id] = it }
+          rotNet.flywheelAnglesRad[part.id]?.let { bodyFlywheelAngles[part.id] = sanitize(it) }
+          if (part.type == VehiclePartType.PROPELLER) {
+            bodyPropAngles[part.id] =
+              sanitize(prev?.propellerAnglesRad?.get(part.id) ?: state.propellerAnglesRad[part.id] ?: 0f)
+            bodyPropVel[part.id] = sanitize(prev?.propellerAngularVel?.get(part.id) ?: 0f)
+          }
           rotNet.supplyByPart[part.id]?.let { bodyRotSupply[part.id] = it }
         }
 
@@ -839,6 +885,8 @@ object RigidBodySolver {
           if (wheelCount > 0) ((wheelWidthSum / wheelCount).coerceAtLeast(0.6f) * 0.5f) else 0.5f
 
         if (prev != null && prevExact != null) {
+          val pVx = sanitize(prev.vx)
+          val pVy = sanitize(prev.vy)
           MutableBody(
             cluster = cluster,
             comX = sanitize(prev.comX),
@@ -847,8 +895,10 @@ object RigidBodySolver {
                 prev.comY,
                 (if (layer == GroundsLayer.SEA) GroundsTerrain.SEA_SURFACE_Y else GroundsTerrain.terrainHeightAt(prev.comX)) + props.comLocalY,
               ),
-            vx = sanitize(prev.vx),
-            vy = sanitize(prev.vy),
+            vx = pVx,
+            vy = pVy,
+            prevVx = pVx,
+            prevVy = pVy,
             angleRad = sanitize(prev.angleRad),
             angularVelocity = sanitize(prev.angularVelocity),
             wheelAngleRad = sanitize(prev.wheelAngleRad),
@@ -860,6 +910,9 @@ object RigidBodySolver {
             prismaticVelocities = initialPrismaticVel,
             casterFlipDir = initialCasterFlip,
             flywheelEnergy = bodyFlywheel,
+            flywheelAnglesRad = bodyFlywheelAngles,
+            propellerAnglesRad = bodyPropAngles,
+            propellerAngularVel = bodyPropVel,
             rotationalSupplyByPart = bodyRotSupply,
             partHeat = initialHeat,
             hasWheels = wheelCount > 0,
@@ -877,12 +930,16 @@ object RigidBodySolver {
           val rx = dLocalX * cosP - dLocalY * sinP
           val ry = dLocalX * sinP + dLocalY * cosP
           val pOmega = sanitize(prev.angularVelocity)
+          val sVx = sanitize(prev.vx) - pOmega * ry
+          val sVy = sanitize(prev.vy) + pOmega * rx
           MutableBody(
             cluster = cluster,
             comX = sanitize(prev.comX) + rx,
             comY = sanitize(prev.comY) + ry,
-            vx = sanitize(prev.vx) - pOmega * ry,
-            vy = sanitize(prev.vy) + pOmega * rx,
+            vx = sVx,
+            vy = sVy,
+            prevVx = sVx,
+            prevVy = sVy,
             angleRad = sanitize(prev.angleRad),
             angularVelocity = pOmega,
             wheelAngleRad = sanitize(prev.wheelAngleRad),
@@ -894,6 +951,9 @@ object RigidBodySolver {
             prismaticVelocities = initialPrismaticVel,
             casterFlipDir = initialCasterFlip,
             flywheelEnergy = bodyFlywheel,
+            flywheelAnglesRad = bodyFlywheelAngles,
+            propellerAnglesRad = bodyPropAngles,
+            propellerAngularVel = bodyPropVel,
             rotationalSupplyByPart = bodyRotSupply,
             partHeat = initialHeat,
             hasWheels = wheelCount > 0,
@@ -915,12 +975,16 @@ object RigidBodySolver {
             if (idx == 0 && state.bodies.isEmpty() && abs(state.vehicleY) > 0.001f)
               state.vehicleY + props.comLocalY
             else groundY + heightAboveBase
+          val initVx = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.vx) else 0f
+          val initVy = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.vy) else 0f
           MutableBody(
             cluster = cluster,
             comX = initComX,
             comY = initComY,
-            vx = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.vx) else 0f,
-            vy = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.vy) else 0f,
+            vx = initVx,
+            vy = initVy,
+            prevVx = initVx,
+            prevVy = initVy,
             angleRad = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.angleRad) else 0f,
             angularVelocity = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.angularVelocity) else 0f,
             wheelAngleRad = if (idx == 0 && state.bodies.isEmpty()) sanitize(state.wheelAngleRad) else 0f,
@@ -932,6 +996,9 @@ object RigidBodySolver {
             prismaticVelocities = initialPrismaticVel,
             casterFlipDir = initialCasterFlip,
             flywheelEnergy = bodyFlywheel,
+            flywheelAnglesRad = bodyFlywheelAngles,
+            propellerAnglesRad = bodyPropAngles,
+            propellerAngularVel = bodyPropVel,
             rotationalSupplyByPart = bodyRotSupply,
             partHeat = initialHeat,
             hasWheels = wheelCount > 0,
@@ -1026,6 +1093,31 @@ object RigidBodySolver {
     for (i in bodies.indices) {
       val b = bodies[i]
       refreshWorldShapes(b, i)
+      // V2.85: Update Propeller spin kinematics (extends/retracts blade simulation in UI)
+      if (b.hasPropeller) {
+        for (part in b.cluster.parts) {
+          if (part.type != VehiclePartType.PROPELLER) continue
+          val cmd = propellerCommands[part.id]
+          val rotSupply = rotNet.supplyByPart[part.id] ?: 0f
+          val prevOmega = b.propellerAngularVel[part.id] ?: 0f
+          val nextOmega =
+            when {
+              cmd != null && abs(cmd) > 0.01f -> {
+                val dir = if (cmd >= 0f) 1f else -1f
+                val targetOmega = dir * (12f + abs(cmd) * 0.14f).coerceIn(12f, 38f)
+                prevOmega + (targetOmega - prevOmega) * (6.5f * totalDt).coerceIn(0f, 1f)
+              }
+              rotSupply > 0.5f -> {
+                val targetOmega = (rotSupply * 0.14f).coerceIn(3f, 15f)
+                prevOmega + (targetOmega - prevOmega) * (4.0f * totalDt).coerceIn(0f, 1f)
+              }
+              else -> prevOmega * (1f - 2.6f * totalDt).coerceIn(0f, 1f)
+            }.let { if (abs(it) < 0.03f) 0f else it }
+          val prevAng = b.propellerAnglesRad[part.id] ?: 0f
+          b.propellerAngularVel[part.id] = nextOmega
+          b.propellerAnglesRad[part.id] = wrapAngleRad(prevAng + nextOmega * totalDt)
+        }
+      }
     }
 
     // Emit calm-ocean splash/wake ripples & Ionex blue trail / underwater steam & evenly spaced bubble VFX
@@ -1204,6 +1296,9 @@ object RigidBodySolver {
           prismaticVelocities = if (body.prismaticVelocities.isEmpty()) emptyMap() else body.prismaticVelocities.toMap(),
           casterFlipDir = if (body.casterFlipDir.isEmpty()) emptyMap() else body.casterFlipDir.toMap(),
           flywheelEnergy = if (body.flywheelEnergy.isEmpty()) emptyMap() else body.flywheelEnergy.toMap(),
+          flywheelAnglesRad = if (body.flywheelAnglesRad.isEmpty()) emptyMap() else body.flywheelAnglesRad.toMap(),
+          propellerAnglesRad = if (body.propellerAnglesRad.isEmpty()) emptyMap() else body.propellerAnglesRad.toMap(),
+          propellerAngularVel = if (body.propellerAngularVel.isEmpty()) emptyMap() else body.propellerAngularVel.toMap(),
           rotationalSupplyByPart = if (body.rotationalSupplyByPart.isEmpty()) emptyMap() else body.rotationalSupplyByPart.toMap(),
           partBodyAnglesRad = partAngles,
           partHeat = body.partHeat.toMap(),
@@ -1215,6 +1310,10 @@ object RigidBodySolver {
         )
       }
 
+    val allPropellerAngles = LinkedHashMap<String, Float>()
+    for (bState in nextBodyStates) {
+      allPropellerAngles.putAll(bState.propellerAnglesRad)
+    }
     val primary = nextBodyStates.first()
     val primaryProps = primaryCluster.massProps
     val vehicleBottomY = primary.comY - primaryProps.comLocalY
@@ -1259,6 +1358,8 @@ object RigidBodySolver {
       prismaticOffsets = allPrismaticOffsets,
       casterFlipDir = allCasterFlips,
       flywheelEnergy = rotNet.flywheelEnergy,
+      flywheelAnglesRad = rotNet.flywheelAnglesRad,
+      propellerAnglesRad = allPropellerAngles,
       rotationalSupplyByPart = rotNet.supplyByPart,
       brakeActiveByPart = brakeActiveByPart,
       clutchEngagedByPart = rotNet.clutchEngagedByPart,
@@ -1424,17 +1525,23 @@ object RigidBodySolver {
     }
   }
 
-  /** Free-will linear slide dynamics along horizontal/rotated axis for Prismatic Joint top assemblies. */
+  /** Free-will linear slide dynamics along horizontal/rotated axis using real acceleration (d'Alembert) & own size bounds. */
   private fun stepDynamicPrismaticSubstep(
     body: MutableBody,
     dt: Float,
   ) {
-    if (body.cluster.prismaticGroups.isEmpty()) return
+    if (body.cluster.prismaticGroups.isEmpty()) {
+      body.prevVx = body.vx
+      body.prevVy = body.vy
+      return
+    }
     val cosB = cos(body.angleRad)
     val sinB = sin(body.angleRad)
+    val ax = ((body.vx - body.prevVx) / dt).coerceIn(-55f, 55f)
+    val ay = ((body.vy - body.prevVy) / dt).coerceIn(-55f, 55f)
     for (meta in body.cluster.prismaticGroups) {
       if (meta.controlledPartIds.isEmpty()) continue
-      val prevOff = body.prismaticOffsets[meta.jointPartId] ?: 0f
+      val prevOff = (body.prismaticOffsets[meta.jointPartId] ?: 0f).coerceIn(-meta.maxStroke, meta.maxStroke)
       var vel = body.prismaticVelocities[meta.jointPartId] ?: 0f
 
       val localSlideX = meta.slideAxisGridX
@@ -1442,9 +1549,9 @@ object RigidBodySolver {
       val worldSlideX = localSlideX * cosB - localSlideY * sinB
       val worldSlideY = localSlideX * sinB + localSlideY * cosB
 
-      // Gravity along slide track + mild inertial kick from vehicle motion
-      val linAccel = GroundsTerrain.GRAVITY * worldSlideY - (body.vx * worldSlideX + body.vy * worldSlideY) * 0.55f
-      vel = (vel + linAccel * dt) * (1f - 1.15f * dt).coerceIn(0f, 1f)
+      // Gravity component along tilted slide track + inertial lag against body linear acceleration
+      val linAccel = GroundsTerrain.GRAVITY * worldSlideY - (ax * worldSlideX + ay * worldSlideY) * 0.85f
+      vel = (vel + linAccel * dt) * (1f - 0.55f * dt).coerceIn(0f, 1f)
       var nextOff = prevOff + vel * dt
       if (nextOff > meta.maxStroke) {
         nextOff = meta.maxStroke
@@ -1456,6 +1563,8 @@ object RigidBodySolver {
       body.prismaticOffsets[meta.jointPartId] = nextOff
       body.prismaticVelocities[meta.jointPartId] = vel
     }
+    body.prevVx = body.vx
+    body.prevVy = body.vy
   }
 
   private fun measureServoInternalPenetration(

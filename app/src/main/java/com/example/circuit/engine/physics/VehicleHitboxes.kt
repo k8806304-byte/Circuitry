@@ -487,12 +487,15 @@ object VehicleHitboxes {
         val prisMetas =
           group.filter { it.type == VehiclePartType.PRISMATIC_JOINT }.map { joint ->
             val m = extractJointMeta(joint, gIds, autoAdj)
+            val slideX = -m.topDirGridY
+            val slideY = m.topDirGridX
+            val ownTrackSize = (abs(slideX) * joint.width + abs(slideY) * joint.height).coerceAtLeast(0.5f)
             PrismaticGroupMeta(
               jointPartId = joint.id,
               controlledPartIds = m.controlledPartIds,
-              slideAxisGridX = -m.topDirGridY,
-              slideAxisGridY = m.topDirGridX,
-              maxStroke = max(joint.width, 1.2f) * 1.35f,
+              slideAxisGridX = slideX,
+              slideAxisGridY = slideY,
+              maxStroke = ownTrackSize * 0.5f,
             )
           }
         resultClusters.add(
@@ -537,12 +540,15 @@ object VehicleHitboxes {
         val prisMetas =
           groupParts.filter { it.type == VehiclePartType.PRISMATIC_JOINT }.map { joint ->
             val m = extractJointMeta(joint, compIds, weldAdj)
+            val slideX = -m.topDirGridY
+            val slideY = m.topDirGridX
+            val ownTrackSize = (abs(slideX) * joint.width + abs(slideY) * joint.height).coerceAtLeast(0.5f)
             PrismaticGroupMeta(
               jointPartId = joint.id,
               controlledPartIds = m.controlledPartIds,
-              slideAxisGridX = -m.topDirGridY,
-              slideAxisGridY = m.topDirGridX,
-              maxStroke = max(joint.width, 1.2f) * 1.35f,
+              slideAxisGridX = slideX,
+              slideAxisGridY = slideY,
+              maxStroke = ownTrackSize * 0.5f,
             )
           }
 

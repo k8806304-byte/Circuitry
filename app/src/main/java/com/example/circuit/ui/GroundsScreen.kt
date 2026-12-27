@@ -70,6 +70,7 @@ import com.example.circuit.model.PulleyConnection
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.VehicleControlMode
 import com.example.circuit.model.VehiclePart
+import com.example.circuit.model.VehiclePartType
 import com.example.circuit.model.VehicleWeld
 import com.example.circuit.model.buildKeybindGroups
 import com.example.circuit.model.defaultKeybindPlacement
@@ -489,6 +490,13 @@ fun GroundsScreen(
                   x = comScreen.x + (part.gridX - body.comGridX) * pxPerUnit,
                   y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit,
                 )
+              val prisRatio =
+                if (part.type == VehiclePartType.PRISMATIC_JOINT) {
+                  val maxS = cluster?.prismaticGroups?.find { it.jointPartId == partId }?.maxStroke ?: 0.5f
+                  (body.prismaticOffsets[partId] ?: 0f) / maxS.coerceAtLeast(0.1f)
+                } else {
+                  0f
+                }
               drawVehiclePartVisual(
                 part = part,
                 topLeft = tl,
@@ -504,6 +512,9 @@ fun GroundsScreen(
                 clutchEngaged = groundsState.clutchEngagedByPart[partId] ?: part.clutchEngaged,
                 rotationalSupply = body.rotationalSupplyByPart[partId] ?: 0f,
                 showAutoLayer2Backing = true,
+                flywheelAngleRad = body.flywheelAnglesRad[partId] ?: 0f,
+                propellerAngleRad = body.propellerAnglesRad[partId] ?: 0f,
+                prismaticOffsetRatio = prisRatio,
               )
               if (isHuedOut) {
                 drawRect(
@@ -530,6 +541,13 @@ fun GroundsScreen(
                         x = comScreen.x + (part.gridX - body.comGridX) * pxPerUnit,
                         y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit,
                       )
+                    val prisRatio =
+                      if (part.type == VehiclePartType.PRISMATIC_JOINT) {
+                        val maxS = cluster.prismaticGroups.find { it.jointPartId == cid }?.maxStroke ?: 0.5f
+                        (body.prismaticOffsets[cid] ?: 0f) / maxS.coerceAtLeast(0.1f)
+                      } else {
+                        0f
+                      }
                     drawVehiclePartVisual(
                       part = part,
                       topLeft = tl,
@@ -545,6 +563,9 @@ fun GroundsScreen(
                       clutchEngaged = groundsState.clutchEngagedByPart[cid] ?: part.clutchEngaged,
                       rotationalSupply = body.rotationalSupplyByPart[cid] ?: 0f,
                       showAutoLayer2Backing = true,
+                      flywheelAngleRad = body.flywheelAnglesRad[cid] ?: 0f,
+                      propellerAngleRad = body.propellerAnglesRad[cid] ?: 0f,
+                      prismaticOffsetRatio = prisRatio,
                     )
                     if (isHuedOut) {
                       drawRect(
@@ -578,6 +599,13 @@ fun GroundsScreen(
                       x = comScreen.x + (part.gridX - body.comGridX + (pMeta?.slideAxisGridX ?: 0f) * pOff) * pxPerUnit,
                       y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit + (pMeta?.slideAxisGridY ?: 0f) * pOff * pxPerUnit,
                     )
+                  val prisRatio =
+                    if (part.type == VehiclePartType.PRISMATIC_JOINT) {
+                      val maxS = cluster?.prismaticGroups?.find { it.jointPartId == cid }?.maxStroke ?: 0.5f
+                      (body.prismaticOffsets[cid] ?: 0f) / maxS.coerceAtLeast(0.1f)
+                    } else {
+                      0f
+                    }
                   drawVehiclePartVisual(
                     part = part,
                     topLeft = tl,
@@ -593,6 +621,9 @@ fun GroundsScreen(
                     clutchEngaged = groundsState.clutchEngagedByPart[cid] ?: part.clutchEngaged,
                     rotationalSupply = body.rotationalSupplyByPart[cid] ?: 0f,
                     showAutoLayer2Backing = true,
+                    flywheelAngleRad = body.flywheelAnglesRad[cid] ?: 0f,
+                    propellerAngleRad = body.propellerAnglesRad[cid] ?: 0f,
+                    prismaticOffsetRatio = prisRatio,
                   )
                   if (isHuedOut) {
                     drawRect(
@@ -627,6 +658,13 @@ fun GroundsScreen(
                         x = comScreen.x + (part.gridX - body.comGridX + (pMeta?.slideAxisGridX ?: 0f) * pOff) * pxPerUnit,
                         y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit + (pMeta?.slideAxisGridY ?: 0f) * pOff * pxPerUnit,
                       )
+                    val prisRatio =
+                      if (part.type == VehiclePartType.PRISMATIC_JOINT) {
+                        val maxS = cluster.prismaticGroups.find { it.jointPartId == cid }?.maxStroke ?: 0.5f
+                        (body.prismaticOffsets[cid] ?: 0f) / maxS.coerceAtLeast(0.1f)
+                      } else {
+                        0f
+                      }
                     drawVehiclePartVisual(
                       part = part,
                       topLeft = tl,
@@ -642,6 +680,9 @@ fun GroundsScreen(
                       clutchEngaged = groundsState.clutchEngagedByPart[cid] ?: part.clutchEngaged,
                       rotationalSupply = body.rotationalSupplyByPart[cid] ?: 0f,
                       showAutoLayer2Backing = true,
+                      flywheelAngleRad = body.flywheelAnglesRad[cid] ?: 0f,
+                      propellerAngleRad = body.propellerAnglesRad[cid] ?: 0f,
+                      prismaticOffsetRatio = prisRatio,
                     )
                     if (isHuedOut) {
                       drawRect(

@@ -1025,7 +1025,7 @@ class CircuitSimulatorTest {
     val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
 
-    assertEquals("2.8", decoded.appVersion)
+    assertEquals("2.85", decoded.appVersion)
     val decTouch = decoded.components.first { it.id == "t1" }
     val decSplit = decoded.components.first { it.id == "v1" }
     val decMem = decoded.components.first { it.id == "m1" }
@@ -1413,7 +1413,7 @@ class CircuitSimulatorTest {
         "V1.8 Color & 8MEM",
       )
     val dec = CircuitSaveCodec.decode(json).getOrThrow()
-    assertEquals("2.8", dec.appVersion)
+    assertEquals("2.85", dec.appVersion)
     assertEquals("#A855F7", dec.components.first { it.id == "rgb1" }.config.rgbSourceHex)
     assertEquals(22, dec.components.first { it.id == "hex1" }.config.hexEncoderG)
     assertEquals("#22D3EE", dec.components.first { it.id == "lamp1" }.config.lampDefaultHex)
@@ -1456,7 +1456,7 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals("2.8", report.appVersion)
+      assertEquals("2.85", report.appVersion)
       assertEquals(63, ComponentType.entries.size)
       val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 252 = 267
       assertEquals(ComponentType.entries.size * expectedPerComponent, expectedCombos)
@@ -1486,7 +1486,7 @@ class CircuitSimulatorTest {
 
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V2.8 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V2.85 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("CATEGORY: COLOR"))
       assertTrue(logText.contains("CATEGORY: UI"))
@@ -1674,9 +1674,10 @@ class CircuitSimulatorTest {
   @Test
   fun `v2_0 update logs expose present and historical versions and open on build mode`() {
     val versions = com.example.circuit.data.UpdateLogsRepository.versions
-    assertTrue(versions.any { it.isPresent && it.version.contains("2.8") && it.title == "Mechanical, Rotation & Hardmode" })
+    assertTrue(versions.any { it.isPresent && it.version.contains("2.85") && it.title == "Realistic Models & Prismatic Fix" })
+    assertTrue(versions.any { !it.isPresent && it.version == "2.8" })
     assertTrue(versions.any { !it.isPresent && it.version.contains("2.1") })
-    assertTrue(versions.count { !it.isPresent } >= 8)
+    assertTrue(versions.count { !it.isPresent } >= 9)
 
     val initialState = com.example.circuit.viewmodel.CircuitUiState()
     assertEquals(com.example.circuit.model.AppMode.BUILD, initialState.appMode)
@@ -2466,7 +2467,7 @@ class CircuitSimulatorTest {
     assertEquals(SignalValue.NumberVal(77.5), steppedSui.first { it.id == "sui1" }.runtime.inputs["value"])
     val enc = CircuitSaveCodec.encode(SavedCircuitSnapshot(appVersion = CircuitSaveCodec.CURRENT_APP_VERSION, components = steppedSui, wires = emptyList()))
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("2.8", dec.appVersion)
+    assertEquals("2.85", dec.appVersion)
     assertEquals("#10B981", dec.components.first { it.id == "sui1" }.config.screenUiDefaultHex)
     assertEquals(false, dec.components.first { it.id == "btn_hold" }.config.uiPlacerHoldable)
   }
@@ -2575,7 +2576,7 @@ class CircuitSimulatorTest {
         ),
       )
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("2.8", dec.appVersion)
+    assertEquals("2.85", dec.appVersion)
     assertEquals(95f, dec.vehicleParts.first { it.id == "rdr" }.radarVisionDegrees, 0.01f)
     assertEquals(42f, dec.vehicleParts.first { it.id == "hsr" }.radarVisionDegrees, 0.01f)
   }
@@ -2712,7 +2713,7 @@ class CircuitSimulatorTest {
         ),
       )
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("2.8", dec.appVersion)
+    assertEquals("2.85", dec.appVersion)
     val decodedRot = dec.vehicleParts.first { it.id == "rot1" }
     assertEquals(1, decodedRot.buildLayer)
     assertEquals(30f, decodedRot.rotationAngleDeg ?: -1f, 0.01f)
@@ -3094,7 +3095,7 @@ class CircuitSimulatorTest {
         "Performance Update Rover",
       )
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
-    assertEquals("2.8", decoded.appVersion)
+    assertEquals("2.85", decoded.appVersion)
     val decIon = decoded.vehicleParts.first { it.id == "ionA" }
     assertEquals(120f, decIon.ionexThrustPreset, 0.01f)
     assertEquals(50f, decIon.ionexPowerPreset, 0.01f)
@@ -3265,7 +3266,7 @@ class CircuitSimulatorTest {
         "V2.8 Mechanical",
       )
     val dec28 = CircuitSaveCodec.decode(enc28).getOrThrow()
-    assertEquals("2.8", dec28.appVersion)
+    assertEquals("2.85", dec28.appVersion)
     assertEquals(com.example.circuit.model.VehicleControlMode.PRE_HARDMODE, dec28.controlMode)
     assertEquals(3, dec28.vehiclePulleys.size)
     assertEquals(110f, dec28.vehicleParts.first { it.id == "brk1" }.brakeForce, 0.01f)
@@ -3276,5 +3277,227 @@ class CircuitSimulatorTest {
     assertEquals("Z", dec28.vehicleParts.first { it.id == "trk1" }.trackReverseKeybind)
     assertTrue(dec28.vehicleParts.any { it.type == com.example.circuit.model.VehiclePartType.REVOLUTE_JOINT })
     assertTrue(dec28.vehicleParts.any { it.type == com.example.circuit.model.VehiclePartType.PRISMATIC_JOINT })
+  }
+
+  @Test
+  fun v2_85_models_flywheel_persistence_propeller_spin_and_prismatic_size() {
+    assertEquals("2.85", CircuitSaveCodec.CURRENT_APP_VERSION)
+    assertEquals("2.85", SavedCircuitSnapshot(components = emptyList(), wires = emptyList()).appVersion)
+
+    // 1. Prismatic Joint strictly uses its own size (no 1.35x overshoot, matches width/height by orientation)
+    for (w in listOf(0.5f, 1f, 3f, 4f)) {
+      val pj =
+        com.example.circuit.model.VehiclePart(
+          id = "pj_h_$w",
+          type = com.example.circuit.model.VehiclePartType.PRISMATIC_JOINT,
+          gridX = 0f,
+          gridY = 0f,
+          width = w,
+          height = 1f,
+          rotationSteps = 0,
+        )
+      val child =
+        com.example.circuit.model.VehiclePart(
+          id = "pc_h_$w",
+          type = com.example.circuit.model.VehiclePartType.BLOCK_1X1,
+          gridX = 0f,
+          gridY = -1f,
+        )
+      val clusters =
+        com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(
+          parts = listOf(pj, child),
+          welds = listOf(com.example.circuit.model.VehicleWeld(partAId = pj.id, partBId = child.id)),
+        )
+      val meta = clusters.flatMap { it.prismaticGroups }.first { it.jointPartId == pj.id }
+      assertEquals("Horizontal prismatic maxStroke must equal width*0.5", w * 0.5f, meta.maxStroke, 1e-4f)
+    }
+    for (h in listOf(1f, 3f)) {
+      val pjV =
+        com.example.circuit.model.VehiclePart(
+          id = "pj_v_$h",
+          type = com.example.circuit.model.VehiclePartType.PRISMATIC_JOINT,
+          gridX = 0f,
+          gridY = 0f,
+          width = 1f,
+          height = h,
+          rotationSteps = 1,
+        )
+      val childV =
+        com.example.circuit.model.VehiclePart(
+          id = "pc_v_$h",
+          type = com.example.circuit.model.VehiclePartType.BLOCK_1X1,
+          gridX = 1f,
+          gridY = 0f,
+        )
+      val clusters =
+        com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(
+          parts = listOf(pjV, childV),
+          welds = listOf(com.example.circuit.model.VehicleWeld(partAId = pjV.id, partBId = childV.id)),
+        )
+      val meta = clusters.flatMap { it.prismaticGroups }.first { it.jointPartId == pjV.id }
+      assertEquals("Vertical prismatic maxStroke must equal height*0.5", h * 0.5f, meta.maxStroke, 1e-4f)
+    }
+
+    // Constant horizontal cruise speed must NOT falsely pin the slider against an end stop
+    val cruisePris =
+      com.example.circuit.model.VehiclePart(
+        id = "c_pj",
+        type = com.example.circuit.model.VehiclePartType.PRISMATIC_JOINT,
+        gridX = 0f,
+        gridY = 0f,
+        width = 3f,
+        height = 1f,
+        rotationSteps = 0,
+      )
+    val cruiseChild =
+      com.example.circuit.model.VehiclePart(
+        id = "c_pc",
+        type = com.example.circuit.model.VehiclePartType.BLOCK_1X1,
+        gridX = 0f,
+        gridY = -1f,
+      )
+    val cruiseWelds = listOf(com.example.circuit.model.VehicleWeld(partAId = "c_pj", partBId = "c_pc"))
+    val cruiseClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(cruisePris, cruiseChild), cruiseWelds)
+    var cruiseState =
+      com.example.circuit.model.GroundsPhysicsState(
+        vehicleX = 0f,
+        vehicleY = 10f,
+        vx = 18f,
+        bodies =
+          cruiseClusters.map { cl ->
+            com.example.circuit.model.RigidBodyState(
+              bodyId = cl.bodyId,
+              partIds = cl.parts.map { it.id },
+              comX = 0f,
+              comY = 10f,
+              vx = 18f,
+              comGridX = cl.massProps.comGridX,
+              comGridY = cl.massProps.comGridY,
+            )
+          },
+      )
+    repeat(3) {
+      cruiseState =
+        com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+          state = cruiseState,
+          parts = listOf(cruisePris, cruiseChild),
+          connections = emptyList(),
+          components = emptyList(),
+          dtSec = 0.02f,
+          cachedClusters = cruiseClusters,
+          welds = cruiseWelds,
+        )
+    }
+    val cruiseOff = kotlin.math.abs(cruiseState.prismaticOffsets["c_pj"] ?: 0f)
+    assertTrue("Steady horizontal cruise should keep slider near center (offset=$cruiseOff)", cruiseOff < 0.08f)
+
+    // 2. Flywheel spins on rotational input and fades gradually (small by small) until consumed
+    val chassis = com.example.circuit.model.VehiclePart(id = "ch85", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = -1f, width = 6f, height = 1f)
+    val motor = com.example.circuit.model.VehiclePart(id = "mot85", type = com.example.circuit.model.VehiclePartType.ELECTRICAL_MOTOR, gridX = 0f, gridY = -2f, motorForce = 120f)
+    val fly = com.example.circuit.model.VehiclePart(id = "fly85", type = com.example.circuit.model.VehiclePartType.FLYWHEEL, gridX = 2f, gridY = -2f, width = 2f, height = 2f)
+    val wh = com.example.circuit.model.VehiclePart(id = "wh85", type = com.example.circuit.model.VehiclePartType.WHEEL_2X2, gridX = 4f, gridY = 0f)
+    val cst = com.example.circuit.model.VehiclePart(id = "cst85", type = com.example.circuit.model.VehiclePartType.CASTER, gridX = 0f, gridY = 0f)
+    val flyParts = listOf(chassis, motor, fly, wh, cst)
+    val flyPulleys =
+      listOf(
+        com.example.circuit.model.PulleyConnection(id = "p1", fromPartId = "mot85", toPartId = "fly85"),
+        com.example.circuit.model.PulleyConnection(id = "p2", fromPartId = "fly85", toPartId = "wh85"),
+      )
+    val flyGroups = com.example.circuit.model.buildKeybindGroups(flyParts, com.example.circuit.model.VehicleControlMode.PRE_HARDMODE)
+    val motorKey = flyGroups.first { it.role == com.example.circuit.model.KeybindActionRole.MOTOR_RUN }.groupKey
+    var flyState = com.example.circuit.model.GroundsPhysicsState()
+    repeat(20) {
+      flyState =
+        com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+          state = flyState,
+          parts = flyParts,
+          connections = emptyList(),
+          components = emptyList(),
+          dtSec = 0.05f,
+          pulleyConnections = flyPulleys,
+          controlMode = com.example.circuit.model.VehicleControlMode.PRE_HARDMODE,
+          activeKeybindGroupKeys = setOf(motorKey),
+        )
+    }
+    val chargedEnergy = flyState.flywheelEnergy["fly85"] ?: 0f
+    val chargedAngle = flyState.flywheelAnglesRad["fly85"] ?: 0f
+    assertTrue("Flywheel must charge kinetic energy when driven ($chargedEnergy)", chargedEnergy > 30f)
+    assertTrue("Flywheel must spin smoothly while receiving rotation ($chargedAngle)", kotlin.math.abs(chargedAngle) > 0.1f)
+
+    // Cut motor input: flywheel continues spinning & fades small by small for 1 second
+    var coastAngleDelta = 0f
+    var prevCoastAngle = chargedAngle
+    repeat(20) {
+      flyState =
+        com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+          state = flyState,
+          parts = flyParts,
+          connections = emptyList(),
+          components = emptyList(),
+          dtSec = 0.05f,
+          pulleyConnections = flyPulleys,
+          controlMode = com.example.circuit.model.VehicleControlMode.PRE_HARDMODE,
+          activeKeybindGroupKeys = emptySet(),
+        )
+      val curA = flyState.flywheelAnglesRad["fly85"] ?: prevCoastAngle
+      var d = curA - prevCoastAngle
+      if (d < -kotlin.math.PI.toFloat()) d += (2.0 * kotlin.math.PI).toFloat()
+      coastAngleDelta += kotlin.math.abs(d)
+      prevCoastAngle = curA
+    }
+    val after1sEnergy = flyState.flywheelEnergy["fly85"] ?: 0f
+    assertTrue("Flywheel must keep spinning after motor cutoff (delta=$coastAngleDelta)", coastAngleDelta > 1.0f)
+    assertTrue("Flywheel must fade slowly small-by-small ($after1sEnergy / $chargedEnergy)", after1sEnergy in (chargedEnergy * 0.72f)..(chargedEnergy * 0.99f))
+    assertTrue("Flywheel continues supplying downstream rotational force while decaying", (flyState.rotationalSupplyByPart["wh85"] ?: 0f) > 5f)
+
+    // Run until fully consumed (note: stepVehicle clamps each step dtSec to 0.05f max)
+    repeat(500) {
+      flyState =
+        com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+          state = flyState,
+          parts = flyParts,
+          connections = emptyList(),
+          components = emptyList(),
+          dtSec = 0.05f,
+          pulleyConnections = flyPulleys,
+          controlMode = com.example.circuit.model.VehicleControlMode.PRE_HARDMODE,
+          activeKeybindGroupKeys = emptySet(),
+        )
+    }
+    assertEquals("Flywheel energy eventually drains to zero when consumed", 0f, flyState.flywheelEnergy["fly85"] ?: -1f, 0.01f)
+
+    // 3. Propeller spin angle advances under power and coasts smoothly when released
+    val prop = com.example.circuit.model.VehiclePart(id = "prp85", type = com.example.circuit.model.VehiclePartType.PROPELLER, gridX = 0f, gridY = 0f, propellerThrustPreset = 80f, propellerPowerPreset = 100f)
+    val propKey = com.example.circuit.model.buildKeybindGroups(listOf(prop), com.example.circuit.model.VehicleControlMode.EASY).first { it.role == com.example.circuit.model.KeybindActionRole.PROPELLER_A }.groupKey
+    var propState = com.example.circuit.model.GroundsPhysicsState(vehicleY = 5f)
+    repeat(10) {
+      propState =
+        com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+          state = propState,
+          parts = listOf(prop),
+          connections = emptyList(),
+          components = emptyList(),
+          dtSec = 0.04f,
+          controlMode = com.example.circuit.model.VehicleControlMode.EASY,
+          activeKeybindGroupKeys = setOf(propKey),
+        )
+    }
+    val peakPropVel = propState.bodies.first().propellerAngularVel["prp85"] ?: 0f
+    assertTrue("Driven propeller must spin fast ($peakPropVel)", peakPropVel > 8f)
+    assertTrue("Driven propeller must advance propellerAnglesRad", kotlin.math.abs(propState.propellerAnglesRad["prp85"] ?: 0f) > 0.1f)
+    repeat(12) {
+      propState =
+        com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+          state = propState,
+          parts = listOf(prop),
+          connections = emptyList(),
+          components = emptyList(),
+          dtSec = 0.04f,
+          controlMode = com.example.circuit.model.VehicleControlMode.EASY,
+          activeKeybindGroupKeys = emptySet(),
+        )
+    }
+    val coastPropVel = propState.bodies.first().propellerAngularVel["prp85"] ?: -1f
+    assertTrue("Idle propeller smoothly coasts down ($coastPropVel < $peakPropVel)", coastPropVel >= 0f && coastPropVel < peakPropVel)
   }
 }

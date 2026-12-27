@@ -77,6 +77,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -152,6 +153,7 @@ import com.example.ui.theme.VehicleWheelRim
 import com.example.ui.theme.VehicleWheelTire
 import com.example.ui.theme.VehicleWheelTread
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -1105,6 +1107,9 @@ fun DrawScope.drawVehiclePartVisual(
   clutchEngaged: Boolean = true,
   rotationalSupply: Float = 0f,
   showAutoLayer2Backing: Boolean = false,
+  flywheelAngleRad: Float = 0f,
+  propellerAngleRad: Float = 0f,
+  prismaticOffsetRatio: Float = 0f,
 ) {
   val strokeColor = (if (isSelected) AccentCyan else VehicleBlockStroke).copy(alpha = alphaMultiplier)
   val strokeWidth = if (isSelected) 2.6f else 1.5f
@@ -1154,6 +1159,18 @@ fun DrawScope.drawVehiclePartVisual(
         val r = minOf(partSize.width, partSize.height) * 0.44f
         val bc = Offset(topLeft.x + partSize.width * 0.5f + backOffset, topLeft.y + partSize.height * 0.5f + backOffset)
         drawCircle(color = AutoLayer2BackingFill.copy(alpha = 0.68f * alphaMultiplier), radius = r, center = bc)
+      }
+      VehiclePartType.TRACKS -> {
+        val cornerR = minOf(partSize.width, partSize.height) * 0.46f
+        drawRoundRect(
+          color = AutoLayer2BackingFill.copy(alpha = 0.72f * alphaMultiplier),
+          topLeft = backTopLeft,
+          size = partSize,
+          cornerRadius = CornerRadius(cornerR),
+        )
+      }
+      VehiclePartType.PROPELLER -> {
+        // Propeller is NOT a square block; omit square background plate
       }
       else -> {
         drawRoundRect(
@@ -1643,21 +1660,41 @@ fun DrawScope.drawVehiclePartVisual(
       val cx = topLeft.x + partSize.width * 0.5f
       val cy = topLeft.y + partSize.height * 0.5f
       val isVertSlide = rot == 1 || rot == 3
-      val span = (if (isVertSlide) partSize.height else partSize.width) * 0.32f
+      val railHalfSpan = (if (isVertSlide) partSize.height else partSize.width) * 0.43f
+      val slidePx = prismaticOffsetRatio.coerceIn(-1f, 1f) * (railHalfSpan * 0.72f)
+      val tickHalf = minOf(partSize.width, partSize.height) * 0.14f
       if (isVertSlide) {
-        drawLine(PrismaticTrackCyan.copy(alpha = fillAlpha), Offset(cx, cy - span), Offset(cx, cy + span), strokeWidth = 2.6f)
+        drawLine(
+          PrismaticTrackCyan.copy(alpha = 0.75f * fillAlpha),
+          Offset(cx, cy - railHalfSpan),
+          Offset(cx, cy + railHalfSpan),
+          strokeWidth = 2.6f,
+          cap = StrokeCap.Round,
+        )
+        drawLine(PrismaticTrackCyan.copy(alpha = fillAlpha), Offset(cx - tickHalf, cy - railHalfSpan), Offset(cx + tickHalf, cy - railHalfSpan), strokeWidth = 2f)
+        drawLine(PrismaticTrackCyan.copy(alpha = fillAlpha), Offset(cx - tickHalf, cy + railHalfSpan), Offset(cx + tickHalf, cy + railHalfSpan), strokeWidth = 2f)
+        val carY = cy + slidePx
         drawRoundRect(
           color = PrismaticTrackCyan.copy(alpha = fillAlpha),
-          topLeft = Offset(cx - partSize.width * 0.18f, cy - partSize.height * 0.12f),
-          size = Size(partSize.width * 0.36f, partSize.height * 0.24f),
+          topLeft = Offset(cx - partSize.width * 0.22f, carY - minOf(partSize.width, partSize.height) * 0.16f),
+          size = Size(partSize.width * 0.44f, minOf(partSize.width, partSize.height) * 0.32f),
           cornerRadius = CornerRadius(3f),
         )
       } else {
-        drawLine(PrismaticTrackCyan.copy(alpha = fillAlpha), Offset(cx - span, cy), Offset(cx + span, cy), strokeWidth = 2.6f)
+        drawLine(
+          PrismaticTrackCyan.copy(alpha = 0.75f * fillAlpha),
+          Offset(cx - railHalfSpan, cy),
+          Offset(cx + railHalfSpan, cy),
+          strokeWidth = 2.6f,
+          cap = StrokeCap.Round,
+        )
+        drawLine(PrismaticTrackCyan.copy(alpha = fillAlpha), Offset(cx - railHalfSpan, cy - tickHalf), Offset(cx - railHalfSpan, cy + tickHalf), strokeWidth = 2f)
+        drawLine(PrismaticTrackCyan.copy(alpha = fillAlpha), Offset(cx + railHalfSpan, cy - tickHalf), Offset(cx + railHalfSpan, cy + tickHalf), strokeWidth = 2f)
+        val carX = cx + slidePx
         drawRoundRect(
           color = PrismaticTrackCyan.copy(alpha = fillAlpha),
-          topLeft = Offset(cx - partSize.width * 0.12f, cy - partSize.height * 0.18f),
-          size = Size(partSize.width * 0.24f, partSize.height * 0.36f),
+          topLeft = Offset(carX - minOf(partSize.width, partSize.height) * 0.16f, cy - partSize.height * 0.22f),
+          size = Size(minOf(partSize.width, partSize.height) * 0.32f, partSize.height * 0.44f),
           cornerRadius = CornerRadius(3f),
         )
       }
@@ -1702,14 +1739,21 @@ fun DrawScope.drawVehiclePartVisual(
     VehiclePartType.TRACKS -> {
       val fillAlpha = alphaMultiplier
       val heatNorm = ((partHeat - 2f) / 110f).coerceIn(0f, 1f)
-      val beltColor = if (heatNorm > 0f) lerp(TrackSteelDark, NodeBoolOrange, heatNorm * 0.42f) else TrackSteelDark
+      val beltColor = if (heatNorm > 0f) lerp(VehicleWheelTire, NodeBoolOrange, heatNorm * 0.38f) else VehicleWheelTire
       val beltStroke =
         when {
           isSelected -> AccentCyan
           heatNorm > 0f -> lerp(NodeBoolOrange, ErrorRed, heatNorm)
           else -> TrackLinkHighlight
         }
-      val cornerR = minOf(partSize.width, partSize.height) * 0.46f
+      val minDim = minOf(partSize.width, partSize.height)
+      val maxDim = maxOf(partSize.width, partSize.height)
+      val horizontal = partSize.width >= partSize.height
+      val cornerR = minDim * 0.44f
+      val cx = topLeft.x + partSize.width * 0.5f
+      val cy = topLeft.y + partSize.height * 0.5f
+
+      // Outer continuous crawler belt
       drawRoundRect(
         color = beltColor.copy(alpha = fillAlpha),
         topLeft = topLeft,
@@ -1721,21 +1765,116 @@ fun DrawScope.drawVehiclePartVisual(
         topLeft = topLeft,
         size = partSize,
         cornerRadius = CornerRadius(cornerR),
-        style = Stroke(width = if (isSelected) 2.8f else 2.2f),
+        style = Stroke(width = if (isSelected) 2.8f else 2.4f),
       )
-      // 3 distinct roadwheel rollers matching VehicleHitboxes (-halfSpan, 0, +halfSpan)
-      val rollerR = minOf(partSize.width, partSize.height) * 0.34f
-      val horizontal = partSize.width >= partSize.height
-      val cy = topLeft.y + partSize.height * 0.5f
-      val cx = topLeft.x + partSize.width * 0.5f
-      val halfSpan = (maxOf(partSize.width, partSize.height) * 0.5f - rollerR * 1.25f).coerceAtLeast(2f)
-      for (idx in -1..1) {
-        val rc =
-          if (horizontal) Offset(cx + idx * halfSpan, cy)
-          else Offset(cx, cy + idx * halfSpan)
-        drawCircle(color = VehicleWheelTire.copy(alpha = fillAlpha), radius = rollerR, center = rc)
-        drawCircle(color = TrackLinkHighlight.copy(alpha = fillAlpha), radius = rollerR, center = rc, style = Stroke(1.6f))
-        drawCircle(color = VehicleWheelRim.copy(alpha = fillAlpha), radius = rollerR * 0.34f, center = rc)
+
+      // Recessed dark steel bogie frame inside the belt
+      val frameInset = (minDim * 0.14f).coerceAtLeast(3f)
+      drawRoundRect(
+        color = TrackSteelDark.copy(alpha = 0.94f * fillAlpha),
+        topLeft = Offset(topLeft.x + frameInset, topLeft.y + frameInset),
+        size = Size((partSize.width - frameInset * 2f).coerceAtLeast(4f), (partSize.height - frameInset * 2f).coerceAtLeast(4f)),
+        cornerRadius = CornerRadius((cornerR - frameInset).coerceAtLeast(2f)),
+      )
+
+      // Animated tread link cleats moving along the belt with wheelAngleRad
+      val phase = ((wheelAngleRad / (2f * PI.toFloat())) % 1f + 1f) % 1f
+      val cleatCount = 6
+      val runSpan = (maxDim - cornerR * 1.6f).coerceAtLeast(4f)
+      for (i in 0 until cleatCount) {
+        val frac = (i.toFloat() / cleatCount + phase) % 1f
+        val offsetAlong = (frac - 0.5f) * runSpan
+        if (horizontal) {
+          val tx = cx + offsetAlong
+          drawLine(
+            color = TrackLinkHighlight.copy(alpha = 0.72f * fillAlpha),
+            start = Offset(tx, topLeft.y + 1.2f),
+            end = Offset(tx, topLeft.y + frameInset * 0.85f),
+            strokeWidth = 2f,
+            cap = StrokeCap.Round,
+          )
+          val bx = cx - offsetAlong
+          drawLine(
+            color = TrackLinkHighlight.copy(alpha = 0.72f * fillAlpha),
+            start = Offset(bx, topLeft.y + partSize.height - 1.2f),
+            end = Offset(bx, topLeft.y + partSize.height - frameInset * 0.85f),
+            strokeWidth = 2f,
+            cap = StrokeCap.Round,
+          )
+        } else {
+          val ty = cy + offsetAlong
+          drawLine(
+            color = TrackLinkHighlight.copy(alpha = 0.72f * fillAlpha),
+            start = Offset(topLeft.x + 1.2f, ty),
+            end = Offset(topLeft.x + frameInset * 0.85f, ty),
+            strokeWidth = 2f,
+            cap = StrokeCap.Round,
+          )
+          val by = cy - offsetAlong
+          drawLine(
+            color = TrackLinkHighlight.copy(alpha = 0.72f * fillAlpha),
+            start = Offset(topLeft.x + partSize.width - 1.2f, by),
+            end = Offset(topLeft.x + partSize.width - frameInset * 0.85f, by),
+            strokeWidth = 2f,
+            cap = StrokeCap.Round,
+          )
+        }
+      }
+
+      // Central structural rail bar connecting the wheels
+      val endWheelR = minDim * 0.25f
+      val endSpan = (maxDim * 0.5f - endWheelR * 1.45f).coerceAtLeast(3f)
+      if (horizontal) {
+        drawLine(
+          color = CasterForkSteel.copy(alpha = 0.55f * fillAlpha),
+          start = Offset(cx - endSpan, cy),
+          end = Offset(cx + endSpan, cy),
+          strokeWidth = (minDim * 0.10f).coerceAtLeast(2.2f),
+        )
+      } else {
+        drawLine(
+          color = CasterForkSteel.copy(alpha = 0.55f * fillAlpha),
+          start = Offset(cx, cy - endSpan),
+          end = Offset(cx, cy + endSpan),
+          strokeWidth = (minDim * 0.10f).coerceAtLeast(2.2f),
+        )
+      }
+
+      // Smaller sprocket / idler wheels at BOTH ends + larger road wheel(s) in the middle
+      val midWheelR = minDim * 0.30f
+      val drawTrackWheel: (Offset, Float, Boolean) -> Unit = { wc, r, isSprocket ->
+        drawCircle(color = VehicleWheelFender.copy(alpha = fillAlpha), radius = r, center = wc)
+        drawCircle(color = CasterForkSteel.copy(alpha = fillAlpha), radius = r, center = wc, style = Stroke(width = if (isSprocket) 1.5f else 1.8f))
+        val spokeCount = if (isSprocket) 3 else 4
+        for (s in 0 until spokeCount) {
+          val a = wheelAngleRad + (s * 2f * PI.toFloat() / spokeCount)
+          drawLine(
+            color = PropellerBladeSilver.copy(alpha = 0.65f * fillAlpha),
+            start = wc,
+            end = Offset(wc.x + cos(a) * r * 0.72f, wc.y + sin(a) * r * 0.72f),
+            strokeWidth = 1.4f,
+          )
+        }
+        drawCircle(color = VehicleWheelRim.copy(alpha = fillAlpha), radius = r * 0.34f, center = wc)
+      }
+
+      // Both end smaller wheels
+      val leftEnd = if (horizontal) Offset(cx - endSpan, cy) else Offset(cx, cy - endSpan)
+      val rightEnd = if (horizontal) Offset(cx + endSpan, cy) else Offset(cx, cy + endSpan)
+      drawTrackWheel(leftEnd, endWheelR, true)
+      drawTrackWheel(rightEnd, endWheelR, true)
+
+      // Inner road wheels between the small end wheels
+      val innerSpan = (endSpan - endWheelR - midWheelR * 0.8f).coerceAtLeast(0f)
+      val midCount = if (innerSpan > midWheelR * 1.4f) 2 else 1
+      if (midCount == 1) {
+        drawTrackWheel(Offset(cx, cy), midWheelR, false)
+      } else {
+        val mOff = innerSpan * 0.48f
+        val m1 = if (horizontal) Offset(cx - mOff, cy) else Offset(cx, cy - mOff)
+        val m2 = if (horizontal) Offset(cx + mOff, cy) else Offset(cx, cy + mOff)
+        drawTrackWheel(m1, midWheelR, false)
+        drawTrackWheel(m2, midWheelR, false)
       }
     }
 
@@ -1775,37 +1914,107 @@ fun DrawScope.drawVehiclePartVisual(
 
     VehiclePartType.PROPELLER -> {
       val fillAlpha = alphaMultiplier
-      drawRoundRect(
-        color = VehicleBlockFill.copy(alpha = fillAlpha),
-        topLeft = Offset(topLeft.x + partSize.width * 0.12f, topLeft.y + partSize.height * 0.12f),
-        size = Size(partSize.width * 0.76f, partSize.height * 0.76f),
-        cornerRadius = CornerRadius(5f),
-      )
-      drawRoundRect(
-        color = (if (isSelected) AccentCyan else PropellerBladeSilver).copy(alpha = fillAlpha),
-        topLeft = Offset(topLeft.x + partSize.width * 0.12f, topLeft.y + partSize.height * 0.12f),
-        size = Size(partSize.width * 0.76f, partSize.height * 0.76f),
-        cornerRadius = CornerRadius(5f),
-        style = Stroke(width = strokeWidth + 0.3f),
-      )
+      val minDim = minOf(partSize.width, partSize.height)
+      val accentStroke = (if (isSelected) AccentCyan else CasterForkSteel).copy(alpha = fillAlpha)
       val cx = topLeft.x + partSize.width * 0.5f
       val cy = topLeft.y + partSize.height * 0.5f
-      // Twin spinning blades along perpendicular to thrust direction
-      val bladeSpan = (0.38f + 0.08f * kotlin.math.abs(cos(wheelAngleRad.toDouble())).toFloat())
-      when (rot) {
-        0, 2 -> {
-          val tipY = if (rot == 0) topLeft.y + 2f else topLeft.y + partSize.height - 2f
-          drawLine(PropellerBladeSilver.copy(alpha = fillAlpha), Offset(cx - partSize.width * bladeSpan, tipY), Offset(cx + partSize.width * bladeSpan, tipY), strokeWidth = 4f)
+      // Direction vector from base toward thrust face (0=up, 1=right, 2=down, 3=left)
+      val (dirX, dirY) =
+        when (rot) {
+          0 -> 0f to -1f
+          1 -> 1f to 0f
+          2 -> 0f to 1f
+          else -> -1f to 0f
         }
-        else -> {
-          val tipX = if (rot == 1) topLeft.x + partSize.width - 2f else topLeft.x + 2f
-          drawLine(PropellerBladeSilver.copy(alpha = fillAlpha), Offset(tipX, cy - partSize.height * bladeSpan), Offset(tipX, cy + partSize.height * bladeSpan), strokeWidth = 4f)
-        }
+      val perpX = -dirY
+      val perpY = dirX
+      val alongSpan = abs(dirX) * partSize.width + abs(dirY) * partSize.height
+      val crossSpan = abs(perpX) * partSize.width + abs(perpY) * partSize.height
+
+      // 1. Base mounting cap flush on the base edge (not a square box)
+      val baseCenter = Offset(cx - dirX * (alongSpan * 0.40f), cy - dirY * (alongSpan * 0.40f))
+      val baseHalfW = crossSpan * 0.28f
+      val baseThick = (alongSpan * 0.16f).coerceAtLeast(4f)
+      drawLine(
+        color = VehicleWheelFender.copy(alpha = fillAlpha),
+        start = Offset(baseCenter.x - perpX * baseHalfW, baseCenter.y - perpY * baseHalfW),
+        end = Offset(baseCenter.x + perpX * baseHalfW, baseCenter.y + perpY * baseHalfW),
+        strokeWidth = baseThick,
+        cap = StrokeCap.Round,
+      )
+      drawLine(
+        color = accentStroke,
+        start = Offset(baseCenter.x - perpX * (baseHalfW * 0.92f), baseCenter.y - perpY * (baseHalfW * 0.92f)),
+        end = Offset(baseCenter.x + perpX * (baseHalfW * 0.92f), baseCenter.y + perpY * (baseHalfW * 0.92f)),
+        strokeWidth = 1.6f,
+        cap = StrokeCap.Round,
+      )
+
+      // 2. Central pillar extending from base cap to the blade hub
+      val hubCenter = Offset(cx + dirX * (alongSpan * 0.14f), cy + dirY * (alongSpan * 0.14f))
+      val pillarThick = (minDim * 0.16f).coerceAtLeast(3.6f)
+      drawLine(
+        color = CasterForkSteel.copy(alpha = fillAlpha),
+        start = baseCenter,
+        end = hubCenter,
+        strokeWidth = pillarThick,
+        cap = StrokeCap.Round,
+      )
+      drawLine(
+        color = accentStroke,
+        start = baseCenter,
+        end = hubCenter,
+        strokeWidth = pillarThick * 0.45f,
+        cap = StrokeCap.Round,
+      )
+
+      // 3. Rotating blades at the pillar that extend & retract smoothly via |cos(propellerAngleRad)|
+      val extendFactor = (0.14f + 0.86f * abs(cos(propellerAngleRad.toDouble())).toFloat()).coerceIn(0.14f, 1f)
+      val bladeHalfSpan = crossSpan * 0.46f * extendFactor
+      val bladeWidth = (minDim * 0.13f).coerceAtLeast(3.2f)
+      val bladeTipA = Offset(hubCenter.x - perpX * bladeHalfSpan, hubCenter.y - perpY * bladeHalfSpan)
+      val bladeTipB = Offset(hubCenter.x + perpX * bladeHalfSpan, hubCenter.y + perpY * bladeHalfSpan)
+      drawLine(
+        color = TrackSteelDark.copy(alpha = 0.65f * fillAlpha),
+        start = bladeTipA,
+        end = bladeTipB,
+        strokeWidth = bladeWidth + 1.8f,
+        cap = StrokeCap.Round,
+      )
+      drawLine(
+        color = PropellerBladeSilver.copy(alpha = fillAlpha),
+        start = bladeTipA,
+        end = bladeTipB,
+        strokeWidth = bladeWidth,
+        cap = StrokeCap.Round,
+      )
+      // Subtle cyan tip highlights when actively extending/spinning
+      if (bladeHalfSpan > 4f) {
+        val tipMark = (bladeHalfSpan * 0.78f)
+        drawLine(
+          color = (if (rotationalSupply > 0.1f || isSelected) AccentCyan else PropellerBladeSilver).copy(alpha = 0.85f * fillAlpha),
+          start = Offset(hubCenter.x - perpX * tipMark, hubCenter.y - perpY * tipMark),
+          end = bladeTipA,
+          strokeWidth = bladeWidth * 0.65f,
+          cap = StrokeCap.Round,
+        )
+        drawLine(
+          color = (if (rotationalSupply > 0.1f || isSelected) AccentCyan else PropellerBladeSilver).copy(alpha = 0.85f * fillAlpha),
+          start = Offset(hubCenter.x + perpX * tipMark, hubCenter.y + perpY * tipMark),
+          end = bladeTipB,
+          strokeWidth = bladeWidth * 0.65f,
+          cap = StrokeCap.Round,
+        )
       }
+
+      // 4. Center spinner cap drawn ON TOP after the blades
+      val capR = (minDim * 0.15f).coerceAtLeast(3.5f)
+      drawCircle(color = VehicleWheelFender.copy(alpha = fillAlpha), radius = capR, center = hubCenter)
+      drawCircle(color = accentStroke, radius = capR, center = hubCenter, style = Stroke(width = 1.8f))
       drawCircle(
-        color = (if (rotationalSupply > 0.1f) AccentCyan else PropellerBladeSilver).copy(alpha = fillAlpha),
-        radius = minOf(partSize.width, partSize.height) * 0.16f,
-        center = Offset(cx, cy),
+        color = (if (rotationalSupply > 0.1f || isSelected) AccentCyan else PropellerBladeSilver).copy(alpha = fillAlpha),
+        radius = capR * 0.45f,
+        center = hubCenter,
       )
     }
 
@@ -1907,26 +2116,45 @@ fun DrawScope.drawVehiclePartVisual(
 
     VehiclePartType.FLYWHEEL -> {
       val fillAlpha = alphaMultiplier
-      val radius = minOf(partSize.width, partSize.height) * 0.45f
+      val outerR = minOf(partSize.width, partSize.height) * 0.47f
       val center = Offset(topLeft.x + partSize.width * 0.5f, topLeft.y + partSize.height * 0.5f)
-      drawCircle(color = TrackSteelDark.copy(alpha = fillAlpha), radius = radius, center = center)
+      val rimThick = (outerR * 0.28f).coerceAtLeast(3.5f)
+      // Recessed all-steel machined disc web (zero black rubber)
+      drawCircle(color = VehicleBlockFill.copy(alpha = fillAlpha), radius = outerR, center = center)
+      drawCircle(color = VehicleWheelFender.copy(alpha = fillAlpha), radius = outerR * 0.68f, center = center)
+      // Thick heavy steel flywheel outer rim
       drawCircle(
-        color = (if (isSelected) AccentCyan else FlywheelBrassGold).copy(alpha = fillAlpha),
-        radius = radius,
+        color = CasterForkSteel.copy(alpha = fillAlpha),
+        radius = outerR - rimThick * 0.5f,
         center = center,
-        style = Stroke(width = if (isSelected) 3.2f else 4f),
+        style = Stroke(width = rimThick),
       )
-      // Rotating weighted spokes
-      for (i in 0 until 3) {
-        val spokeAng = wheelAngleRad + (i * PI * 2.0 / 3.0).toFloat()
+      drawCircle(
+        color = (if (isSelected) AccentCyan else PropellerBladeSilver).copy(alpha = fillAlpha),
+        radius = outerR,
+        center = center,
+        style = Stroke(width = if (isSelected) 2.8f else 1.8f),
+      )
+      // 4 machined steel spokes & rim balance lugs rotating strictly at flywheelAngleRad
+      for (i in 0 until 4) {
+        val spokeAng = flywheelAngleRad + (i * PI * 0.5).toFloat()
+        val endPt = Offset(center.x + cos(spokeAng) * (outerR * 0.80f), center.y + sin(spokeAng) * (outerR * 0.80f))
         drawLine(
-          color = FlywheelBrassGold.copy(alpha = 0.8f * fillAlpha),
+          color = PropellerBladeSilver.copy(alpha = 0.88f * fillAlpha),
           start = center,
-          end = Offset(center.x + cos(spokeAng) * radius * 0.85f, center.y + sin(spokeAng) * radius * 0.85f),
-          strokeWidth = 3f,
+          end = endPt,
+          strokeWidth = (outerR * 0.16f).coerceAtLeast(2.4f),
+          cap = StrokeCap.Round,
+        )
+        drawCircle(
+          color = CasterForkSteel.copy(alpha = fillAlpha),
+          radius = (outerR * 0.085f).coerceAtLeast(1.8f),
+          center = endPt,
         )
       }
-      drawCircle(color = FlywheelBrassGold.copy(alpha = fillAlpha), radius = radius * 0.26f, center = center)
+      // Solid steel center axle & inner collar
+      drawCircle(color = CasterForkSteel.copy(alpha = fillAlpha), radius = outerR * 0.28f, center = center)
+      drawCircle(color = PropellerBladeSilver.copy(alpha = fillAlpha), radius = outerR * 0.15f, center = center)
     }
   }
   }

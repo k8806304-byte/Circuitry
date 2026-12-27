@@ -11,9 +11,21 @@ object UpdateLogsRepository {
   val versions: List<UpdateLogVersion> =
     listOf(
       UpdateLogVersion(
+        version = "2.85",
+        title = "Realistic Models & Prismatic Fix",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Tracks model overhaul: continuous crawler belt with animated cleats, inner road wheels, and smaller sprocket/idler wheels at each end.",
+            "Propeller model overhaul: open mechanical mount (not a square block) with a base cap, central pillar, spinning blades that extend and retract dynamically with rotation, and a top center spinner cap.",
+            "All-steel Flywheel overhaul: thick machined steel inertia wheel (no black rubber) that spins when fed rotational input and fades gradually (small by small) while spinning until consumed.",
+            "Prismatic Joint bug fix: linear slider track bounds and inertial slide physics now strictly match the joint's own size.",
+          ),
+      ),
+      UpdateLogVersion(
         version = "2.8",
         title = "Mechanical, Rotation & Hardmode",
-        isPresent = true,
+        isPresent = false,
         highlights =
           listOf(
             "Added Rotation category & Pulley Connect tool in Build: wire Output / Relay / Input rotational drive belts between Electrical Motor, Combustion Engine, Clutch, Flywheel, and Movement parts.",
