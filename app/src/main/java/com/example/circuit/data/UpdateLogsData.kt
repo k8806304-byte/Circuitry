@@ -11,9 +11,25 @@ object UpdateLogsRepository {
   val versions: List<UpdateLogVersion> =
     listOf(
       UpdateLogVersion(
+        version = "2.9",
+        title = "Pressure, Depth, Durability & Armament",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Model & category updates: Flywheel now has a solid square block backing; Rotation moved under Movement as a subcategory visible only in Pre-Hardmode / Hardmode; Armament category unlocked.",
+            "Fixes & removals: Fixed Heavy Tracks ground roller contact so Tracks drive smoothly; removed Brakes completely.",
+            "New Pipe connection tool in Build: connect Air/Gas/Pressure parts (Air Pump, Air Bag, Air Tank, Valve, Pneumatic Piston, Pressure Meter) while automatically rejecting incompatible parts.",
+            "Full X & Y follow camera in Grounds tracks vehicles everywhere including deep ocean trenches and high altitudes.",
+            "Dynamic Pressure, Depth & Durability: deep sea gets pitch dark with crushing hydrostatic pressure; every part has configurable Durability and breaks/pops on excessive impacts, blasts, or pressure.",
+            "New configs: Toggle checkboxes on Clutch, Electrical Motor, Pneumatic Piston, and Valve; Controllable checkbox on every keybinded part (hides keybinds when disabled).",
+            "New parts: Pneumatic Piston, Air Pump (Pre-Hardmode/Hardmode), Air Bag (50 air/scale, pops), Air Tank (500 air/scale, pops), Valve (auto in/out), Spring Loaded (1->2 block fling), TNT (Force/Range/Power, explodes on force/pressure), and Pressure Meter sensor.",
+            "Enclosed vehicle detection: airtight cavities display subtle interior marks in Grounds and accumulate pressure based on volume and wall durability.",
+          ),
+      ),
+      UpdateLogVersion(
         version = "2.85",
         title = "Realistic Models & Prismatic Fix",
-        isPresent = true,
+        isPresent = false,
         highlights =
           listOf(
             "Tracks model overhaul: continuous crawler belt with animated cleats, inner road wheels, and smaller sprocket/idler wheels at each end.",

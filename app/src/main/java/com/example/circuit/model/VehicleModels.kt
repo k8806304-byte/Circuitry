@@ -8,7 +8,7 @@ enum class VehicleCategory(val displayName: String) {
   MOVEMENT("Movement"),
   SENSORS("Sensors"),
   CONTROL("Control"),
-  ROTATION("Rotation"),
+  ARMAMENT("Armament"),
 }
 
 enum class VehicleControlMode(
@@ -55,6 +55,15 @@ enum class RotationPortRole {
   INPUT,
 }
 
+enum class GasPortRole {
+  NONE,
+  SOURCE,
+  STORAGE,
+  VALVE,
+  CONSUMER,
+  SENSOR,
+}
+
 enum class GroundsLayer(val number: Int, val displayName: String, val subtitle: String) {
   INGROUNDS(1, "Ingrounds", "Baseplate & rolling terrain"),
   SEA(2, "Sea", "Ocean waves & buoyancy physics"),
@@ -80,9 +89,12 @@ enum class VehiclePartType(
   val maxSize: Float,
   val baseDensity: Float = 1.0f,
   val buoyancyFactor: Float = 1.0f,
+  val defaultDurability: Float = 100f,
   val hasWheelConfig: Boolean = false,
   val defaultRotationSteps: Int = 0,
   val rotationRole: RotationPortRole = RotationPortRole.NONE,
+  val gasRole: GasPortRole = GasPortRole.NONE,
+  val isKeybindable: Boolean = false,
   val connectionPorts: List<ContentConnectionPortSpec> = emptyList(),
 ) {
   BLOCK_1X1(
@@ -96,6 +108,7 @@ enum class VehiclePartType(
     maxSize = 8f,
     baseDensity = 1.4f,
     buoyancyFactor = 1.25f,
+    defaultDurability = 150f,
   ),
   WEDGE_1X1(
     displayName = "1x1 Wedge",
@@ -108,6 +121,7 @@ enum class VehiclePartType(
     maxSize = 8f,
     baseDensity = 0.75f,
     buoyancyFactor = 1.45f,
+    defaultDurability = 110f,
   ),
   REVOLUTE_JOINT(
     displayName = "Revolute Joint",
@@ -120,6 +134,7 @@ enum class VehiclePartType(
     maxSize = 3f,
     baseDensity = 1.0f,
     buoyancyFactor = 1.0f,
+    defaultDurability = 120f,
   ),
   PRISMATIC_JOINT(
     displayName = "Prismatic Joint",
@@ -132,6 +147,7 @@ enum class VehiclePartType(
     maxSize = 4f,
     baseDensity = 1.05f,
     buoyancyFactor = 1.0f,
+    defaultDurability = 125f,
   ),
   WHEEL_2X2(
     displayName = "2x2 Wheel",
@@ -144,8 +160,10 @@ enum class VehiclePartType(
     maxSize = 5f,
     baseDensity = 1.1f,
     buoyancyFactor = 0.85f,
+    defaultDurability = 130f,
     hasWheelConfig = true,
     rotationRole = RotationPortRole.INPUT,
+    isKeybindable = true,
     connectionPorts =
       listOf(
         ContentConnectionPortSpec(
@@ -175,6 +193,7 @@ enum class VehiclePartType(
     maxSize = 3f,
     baseDensity = 0.8f,
     buoyancyFactor = 0.9f,
+    defaultDurability = 95f,
     rotationRole = RotationPortRole.NONE,
   ),
   TRACKS(
@@ -188,8 +207,10 @@ enum class VehiclePartType(
     maxSize = 6f,
     baseDensity = 1.45f,
     buoyancyFactor = 0.75f,
+    defaultDurability = 210f,
     hasWheelConfig = true,
     rotationRole = RotationPortRole.INPUT,
+    isKeybindable = true,
     connectionPorts =
       listOf(
         ContentConnectionPortSpec(
@@ -208,29 +229,6 @@ enum class VehiclePartType(
         ),
       ),
   ),
-  BRAKES(
-    displayName = "Brakes",
-    shortLabel = "BRK",
-    category = VehicleCategory.MOVEMENT,
-    defaultWidth = 1f,
-    defaultHeight = 1f,
-    uniformScale = false,
-    minSize = 0.5f,
-    maxSize = 3f,
-    baseDensity = 1.1f,
-    buoyancyFactor = 0.9f,
-    rotationRole = RotationPortRole.NONE,
-    connectionPorts =
-      listOf(
-        ContentConnectionPortSpec(
-          id = "activate",
-          label = "Brake",
-          signalType = SignalType.BOOL,
-          direction = NodeDirection.INPUT,
-          description = "Clamps nearby wheel edge to slow down",
-        ),
-      ),
-  ),
   ANGLE_SENSOR(
     displayName = "Angle Sensor",
     shortLabel = "ANG",
@@ -241,6 +239,7 @@ enum class VehiclePartType(
     minSize = 1f,
     maxSize = 3f,
     baseDensity = 0.6f,
+    defaultDurability = 55f,
     connectionPorts =
       listOf(
         ContentConnectionPortSpec(
@@ -269,6 +268,7 @@ enum class VehiclePartType(
     minSize = 1f,
     maxSize = 4f,
     baseDensity = 0.85f,
+    defaultDurability = 75f,
     connectionPorts =
       listOf(
         ContentConnectionPortSpec(
@@ -290,6 +290,7 @@ enum class VehiclePartType(
     minSize = 1f,
     maxSize = 3f,
     baseDensity = 0.7f,
+    defaultDurability = 50f,
     connectionPorts =
       listOf(
         ContentConnectionPortSpec(
@@ -311,6 +312,7 @@ enum class VehiclePartType(
     minSize = 1f,
     maxSize = 3f,
     baseDensity = 0.75f,
+    defaultDurability = 50f,
     connectionPorts =
       listOf(
         ContentConnectionPortSpec(
@@ -319,6 +321,29 @@ enum class VehiclePartType(
           signalType = SignalType.VECTOR2,
           direction = NodeDirection.OUTPUT,
           description = "Nearest heated block/vehicle position (X, Y) in hidden vision cone",
+        ),
+      ),
+  ),
+  PRESSURE_METER(
+    displayName = "Pressure Meter",
+    shortLabel = "PSU",
+    category = VehicleCategory.SENSORS,
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 3f,
+    baseDensity = 0.65f,
+    defaultDurability = 65f,
+    gasRole = GasPortRole.SENSOR,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "pressure_psu",
+          label = "Pressure",
+          signalType = SignalType.NUMBER,
+          direction = NodeDirection.OUTPUT,
+          description = "Live PSU reading from assigned tank, bag, or enclosed space",
         ),
       ),
   ),
@@ -333,6 +358,7 @@ enum class VehiclePartType(
     maxSize = 3f,
     baseDensity = 1.25f,
     buoyancyFactor = 0.95f,
+    defaultDurability = 110f,
     connectionPorts =
       listOf(
         ContentConnectionPortSpec(
@@ -356,7 +382,9 @@ enum class VehiclePartType(
     maxSize = 4f,
     baseDensity = 0.9f,
     buoyancyFactor = 0.9f,
+    defaultDurability = 95f,
     rotationRole = RotationPortRole.INPUT,
+    isKeybindable = true,
     connectionPorts =
       listOf(
         ContentConnectionPortSpec(
@@ -387,8 +415,10 @@ enum class VehiclePartType(
     maxSize = 4f,
     baseDensity = 0.85f,
     buoyancyFactor = 0.95f,
+    defaultDurability = 80f,
     defaultRotationSteps = 1,
     rotationRole = RotationPortRole.INPUT,
+    isKeybindable = true,
     connectionPorts =
       listOf(
         ContentConnectionPortSpec(
@@ -407,6 +437,129 @@ enum class VehiclePartType(
         ),
       ),
   ),
+  SPRING_LOADED(
+    displayName = "Spring Loaded",
+    shortLabel = "SPR",
+    category = VehicleCategory.MOVEMENT,
+    subcategory = "Propulsion",
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 4f,
+    baseDensity = 1.0f,
+    buoyancyFactor = 1.0f,
+    defaultDurability = 115f,
+    isKeybindable = true,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "unload",
+          label = "Unload",
+          signalType = SignalType.BOOL,
+          direction = NodeDirection.INPUT,
+          description = "Extends to 2 blocks and flings nearby contents",
+        ),
+      ),
+  ),
+  PNEUMATIC_PISTON(
+    displayName = "Pneumatic Piston",
+    shortLabel = "PST",
+    category = VehicleCategory.MOVEMENT,
+    subcategory = "Pressure",
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 4f,
+    baseDensity = 1.25f,
+    buoyancyFactor = 0.95f,
+    defaultDurability = 135f,
+    gasRole = GasPortRole.CONSUMER,
+    isKeybindable = true,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "push",
+          label = "Push",
+          signalType = SignalType.BOOL,
+          direction = NodeDirection.INPUT,
+          description = "Pushes welded content up to designated height",
+        ),
+      ),
+  ),
+  AIR_PUMP(
+    displayName = "Air Pump",
+    shortLabel = "PMP",
+    category = VehicleCategory.MOVEMENT,
+    subcategory = "Pressure",
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 3f,
+    baseDensity = 1.2f,
+    buoyancyFactor = 0.9f,
+    defaultDurability = 120f,
+    rotationRole = RotationPortRole.INPUT,
+    gasRole = GasPortRole.SOURCE,
+  ),
+  AIR_BAG(
+    displayName = "Air Bag",
+    shortLabel = "BAG",
+    category = VehicleCategory.MOVEMENT,
+    subcategory = "Pressure",
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 4f,
+    baseDensity = 0.35f,
+    buoyancyFactor = 2.6f,
+    defaultDurability = 32f,
+    gasRole = GasPortRole.STORAGE,
+  ),
+  AIR_TANK(
+    displayName = "Air Tank",
+    shortLabel = "TNK",
+    category = VehicleCategory.MOVEMENT,
+    subcategory = "Pressure",
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 4f,
+    baseDensity = 1.45f,
+    buoyancyFactor = 1.15f,
+    defaultDurability = 185f,
+    gasRole = GasPortRole.STORAGE,
+  ),
+  VALVE(
+    displayName = "Valve",
+    shortLabel = "VLV",
+    category = VehicleCategory.MOVEMENT,
+    subcategory = "Pressure",
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 3f,
+    baseDensity = 1.0f,
+    buoyancyFactor = 0.95f,
+    defaultDurability = 115f,
+    gasRole = GasPortRole.VALVE,
+    isKeybindable = true,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "open",
+          label = "Valve",
+          signalType = SignalType.BOOL,
+          direction = NodeDirection.INPUT,
+          description = "Opens or closes air flow between pipe input & output",
+        ),
+      ),
+  ),
   SEPARATOR(
     displayName = "Seperator",
     shortLabel = "SEP",
@@ -418,6 +571,8 @@ enum class VehiclePartType(
     maxSize = 4f,
     baseDensity = 1.0f,
     buoyancyFactor = 1.0f,
+    defaultDurability = 90f,
+    isKeybindable = true,
     connectionPorts =
       listOf(
         ContentConnectionPortSpec(
@@ -441,11 +596,13 @@ enum class VehiclePartType(
     maxSize = 4f,
     baseDensity = 0.85f,
     buoyancyFactor = 1.05f,
+    defaultDurability = 130f,
   ),
   ELECTRICAL_MOTOR(
     displayName = "Electrical Motor",
     shortLabel = "MTR",
-    category = VehicleCategory.ROTATION,
+    category = VehicleCategory.MOVEMENT,
+    subcategory = "Rotation",
     defaultWidth = 1f,
     defaultHeight = 1f,
     uniformScale = false,
@@ -453,7 +610,9 @@ enum class VehiclePartType(
     maxSize = 4f,
     baseDensity = 1.35f,
     buoyancyFactor = 0.85f,
+    defaultDurability = 125f,
     rotationRole = RotationPortRole.OUTPUT,
+    isKeybindable = true,
     connectionPorts =
       listOf(
         ContentConnectionPortSpec(
@@ -468,7 +627,8 @@ enum class VehiclePartType(
   COMBUSTION_ENGINE(
     displayName = "Combustion Engine",
     shortLabel = "ENG",
-    category = VehicleCategory.ROTATION,
+    category = VehicleCategory.MOVEMENT,
+    subcategory = "Rotation",
     defaultWidth = 1f,
     defaultHeight = 1f,
     uniformScale = false,
@@ -476,12 +636,14 @@ enum class VehiclePartType(
     maxSize = 4f,
     baseDensity = 1.65f,
     buoyancyFactor = 0.8f,
+    defaultDurability = 155f,
     rotationRole = RotationPortRole.OUTPUT,
   ),
   CLUTCH(
     displayName = "Clutch",
     shortLabel = "CLT",
-    category = VehicleCategory.ROTATION,
+    category = VehicleCategory.MOVEMENT,
+    subcategory = "Rotation",
     defaultWidth = 1f,
     defaultHeight = 1f,
     uniformScale = false,
@@ -489,7 +651,9 @@ enum class VehiclePartType(
     maxSize = 3f,
     baseDensity = 1.1f,
     buoyancyFactor = 0.9f,
+    defaultDurability = 120f,
     rotationRole = RotationPortRole.RELAY,
+    isKeybindable = true,
     connectionPorts =
       listOf(
         ContentConnectionPortSpec(
@@ -504,7 +668,8 @@ enum class VehiclePartType(
   FLYWHEEL(
     displayName = "Flywheel",
     shortLabel = "FLY",
-    category = VehicleCategory.ROTATION,
+    category = VehicleCategory.MOVEMENT,
+    subcategory = "Rotation",
     defaultWidth = 2f,
     defaultHeight = 2f,
     uniformScale = true,
@@ -512,7 +677,22 @@ enum class VehiclePartType(
     maxSize = 5f,
     baseDensity = 1.8f,
     buoyancyFactor = 0.75f,
+    defaultDurability = 220f,
     rotationRole = RotationPortRole.RELAY,
+  ),
+  TNT(
+    displayName = "TNT",
+    shortLabel = "TNT",
+    category = VehicleCategory.ARMAMENT,
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 4f,
+    baseDensity = 0.95f,
+    buoyancyFactor = 0.9f,
+    defaultDurability = 24f,
+    isKeybindable = false,
   ),
 }
 
@@ -545,17 +725,29 @@ data class VehiclePart(
   val wheelForwardKeybind: String = "D", // Preloaded forward keybind
   val trackReverseKeybind: String = "A", // Preloaded Tracks reverse keybind
   val trackForwardKeybind: String = "D", // Preloaded Tracks forward keybind
-  val brakeForce: Float = 85f, // Braking clamp force (N)
-  val brakeMeltingPoint: Float = 110f, // Threshold temperature for Brakes
-  val brakeKeybind: String = "BRAKE", // Preloaded Brakes keybind
   val propellerThrustPreset: Float = 90f, // Preloaded Propeller thrust
   val propellerPowerPreset: Float = 100f, // Preloaded Propeller power %
   val propellerKeybindA: String = "A", // Propeller directional key A
   val propellerKeybindB: String = "B", // Propeller directional key B
   val motorForce: Float = 60f, // Constant rotational force of Electrical Motor
   val motorKeybind: String = "RUN", // Preloaded Electrical Motor keybind
+  val motorToggle: Boolean = false, // Toggle mode for Electrical Motor
   val clutchEngaged: Boolean = true, // Default engaged state of Clutch
   val clutchKeybind: String = "CLUTCH", // Preloaded Clutch toggle/hold keybind
+  val clutchToggle: Boolean = false, // Toggle mode for Clutch
+  val isControllable: Boolean = true, // V2.9 controllable checkbox for keybinded parts
+  val durability: Float = type.defaultDurability, // V2.9 max/initial durability
+  val pistonTargetHeight: Float = 2f, // Pneumatic Piston push height (blocks)
+  val pistonKeybind: String = "PUSH", // Preloaded Pneumatic Piston keybind
+  val pistonToggle: Boolean = false, // Toggle mode for Pneumatic Piston
+  val valveKeybind: String = "VALVE", // Preloaded Valve keybind
+  val valveToggle: Boolean = false, // Toggle mode for Valve
+  val valveOpen: Boolean = false, // Default open state of Valve
+  val springKeybind: String = "UNLOAD", // Preloaded Spring Loaded keybind
+  val tntForce: Float = 180f, // TNT fling force impulse
+  val tntRange: Float = 6f, // TNT blast radius (world units)
+  val tntPower: Float = 120f, // TNT durability damage
+  val pressureMeterTargetId: String = "", // Target Air Tank, Air Bag, or ENCLOSED_# id
 ) {
   val effectiveRotationDeg: Float
     get() = rotationAngleDeg ?: (rotationSteps * 90f)
@@ -581,6 +773,19 @@ data class VehiclePart(
 
   val pulleyRadius: Float
     get() = minOf(width, height).coerceAtLeast(0.5f) * 0.5f
+
+  val airCapacity: Float
+    get() {
+      val scaleArea = (width * height).coerceAtLeast(0.25f)
+      return when (type) {
+        VehiclePartType.AIR_BAG -> 50f * scaleArea
+        VehiclePartType.AIR_TANK -> 500f * scaleArea
+        else -> 0f
+      }
+    }
+
+  val hasKeybindSupport: Boolean
+    get() = type.isKeybindable && type != VehiclePartType.TNT
 
   fun containsPoint(worldX: Float, worldY: Float, padding: Float = 0.12f): Boolean =
     worldX >= gridX - padding &&
@@ -647,6 +852,7 @@ enum class VehicleTelemetrySource(
   SENSOR_WEIGHT("weight", "Weight (N)", "Weight", SignalType.NUMBER),
   RADAR_TARGET("radar_target", "Radar Target (X, Y)", "Tgt Vec2", SignalType.VECTOR2),
   HEAT_TARGET("heat_target", "Heat Target (X, Y)", "Heat Vec2", SignalType.VECTOR2),
+  PRESSURE_PSU("pressure_psu", "Pressure (PSU)", "PSU", SignalType.NUMBER),
 }
 
 data class VehicleConnection(
@@ -666,6 +872,7 @@ enum class BuildToolMode {
   MOVE,
   WELD,
   CONNECT,
+  PIPE,
 }
 
 data class VehicleWeld(
@@ -733,6 +940,84 @@ fun validatePulleyConnection(
   }
 }
 
+data class PipeConnection(
+  val id: String = UUID.randomUUID().toString(),
+  val fromPartId: String,
+  val toPartId: String,
+) {
+  fun connects(a: String, b: String): Boolean =
+    (fromPartId == a && toPartId == b) || (fromPartId == b && toPartId == a)
+
+  fun references(partId: String): Boolean = fromPartId == partId || toPartId == partId
+}
+
+sealed interface PipePairResult {
+  data class Valid(val fromPartId: String, val toPartId: String) : PipePairResult
+  data class RemoveExisting(val existingId: String) : PipePairResult
+  data class Invalid(val reason: String) : PipePairResult
+}
+
+fun validatePipeConnection(
+  a: VehiclePart,
+  b: VehiclePart,
+  existing: List<PipeConnection>,
+): PipePairResult {
+  if (a.id == b.id) {
+    return PipePairResult.Invalid("Cannot pipe a part to itself")
+  }
+  val existingMatch = existing.find { it.connects(a.id, b.id) }
+  if (existingMatch != null) {
+    return PipePairResult.RemoveExisting(existingMatch.id)
+  }
+  val roleA = a.type.gasRole
+  val roleB = b.type.gasRole
+  if (roleA == GasPortRole.NONE) {
+    return PipePairResult.Invalid("${a.type.displayName} does not accept Pressure/Gas")
+  }
+  if (roleB == GasPortRole.NONE) {
+    return PipePairResult.Invalid("${b.type.displayName} does not accept Pressure/Gas")
+  }
+  return when {
+    roleA == GasPortRole.SOURCE && roleB != GasPortRole.SOURCE ->
+      PipePairResult.Valid(fromPartId = a.id, toPartId = b.id)
+    roleB == GasPortRole.SOURCE && roleA != GasPortRole.SOURCE ->
+      PipePairResult.Valid(fromPartId = b.id, toPartId = a.id)
+    roleA == GasPortRole.STORAGE && roleB == GasPortRole.CONSUMER ->
+      PipePairResult.Valid(fromPartId = a.id, toPartId = b.id)
+    roleB == GasPortRole.STORAGE && roleA == GasPortRole.CONSUMER ->
+      PipePairResult.Valid(fromPartId = b.id, toPartId = a.id)
+    roleA == GasPortRole.STORAGE && roleB == GasPortRole.VALVE ->
+      PipePairResult.Valid(fromPartId = a.id, toPartId = b.id)
+    roleB == GasPortRole.STORAGE && roleA == GasPortRole.VALVE ->
+      PipePairResult.Valid(fromPartId = b.id, toPartId = a.id)
+    roleA == GasPortRole.VALVE && roleB == GasPortRole.CONSUMER ->
+      PipePairResult.Valid(fromPartId = a.id, toPartId = b.id)
+    roleB == GasPortRole.VALVE && roleA == GasPortRole.CONSUMER ->
+      PipePairResult.Valid(fromPartId = b.id, toPartId = a.id)
+    else -> PipePairResult.Valid(fromPartId = a.id, toPartId = b.id)
+  }
+}
+
+data class EnclosedSpaceInfo(
+  val id: String,
+  val tag: String,
+  val cellCoords: List<Pair<Int, Int>>,
+  val volume: Float,
+  val airStored: Float = 0f,
+  val pressurePsu: Float = 0f,
+  val maxSafePsu: Float = 80f,
+  val enclosingPartIds: Set<String> = emptySet(),
+)
+
+data class TntBlastEvent(
+  val x: Float,
+  val y: Float,
+  val range: Float,
+  val force: Float,
+  val power: Float,
+  val birthTimeSec: Float,
+)
+
 data class ServoGroupState(
   val servoPartId: String,
   val controlledPartIds: Set<String> = emptySet(),
@@ -753,6 +1038,10 @@ enum class GroundsParticleKind {
   ION_TRAIL,
   STEAM,
   BUBBLE,
+  EXPLOSION,
+  DEBRIS,
+  SPRING_BURST,
+  AIR_POP,
 }
 
 data class GroundsVfxParticle(
@@ -815,6 +1104,19 @@ data class RigidBodyState(
   val submergedRatio: Float = 0f,
   val suspensionCompressions: Map<String, Float> = emptyMap(),
   val partWorldCenters: Map<String, Pair<Float, Float>> = emptyMap(),
+  val partDurability: Map<String, Float> = emptyMap(),
+  val brokenPartIds: Set<String> = emptySet(),
+  val partAirStored: Map<String, Float> = emptyMap(),
+  val partPressurePsu: Map<String, Float> = emptyMap(),
+  val pistonExtensions: Map<String, Float> = emptyMap(),
+  val springUnloadedIds: Set<String> = emptySet(),
+  val springExtensions: Map<String, Float> = emptyMap(),
+  val explodedTntIds: Set<String> = emptySet(),
+  val valveOpenByPart: Map<String, Boolean> = emptyMap(),
+  val enclosedSpaces: List<EnclosedSpaceInfo> = emptyList(),
+  val depthMeters: Float = 0f,
+  val ambientWaterPressurePsu: Float = 0f,
+  val lightFactor: Float = 1f,
 )
 
 data class GroundsPhysicsState(
@@ -861,7 +1163,6 @@ data class GroundsPhysicsState(
   val flywheelAnglesRad: Map<String, Float> = emptyMap(),
   val propellerAnglesRad: Map<String, Float> = emptyMap(),
   val rotationalSupplyByPart: Map<String, Float> = emptyMap(),
-  val brakeActiveByPart: Map<String, Boolean> = emptyMap(),
   val clutchEngagedByPart: Map<String, Boolean> = emptyMap(),
   val activeIonexThrust: Map<String, Float> = emptyMap(),
   val triggeredSeparatorIds: Set<String> = emptySet(),
@@ -869,6 +1170,21 @@ data class GroundsPhysicsState(
   val seaRipples: List<SeaRipple> = emptyList(),
   val vfxParticles: List<GroundsVfxParticle> = emptyList(),
   val lastBubbleEmitTime: Map<String, Float> = emptyMap(),
+  val partDurability: Map<String, Float> = emptyMap(),
+  val brokenPartIds: Set<String> = emptySet(),
+  val partAirStored: Map<String, Float> = emptyMap(),
+  val partPressurePsu: Map<String, Float> = emptyMap(),
+  val pistonExtensions: Map<String, Float> = emptyMap(),
+  val springUnloadedIds: Set<String> = emptySet(),
+  val springExtensions: Map<String, Float> = emptyMap(),
+  val explodedTntIds: Set<String> = emptySet(),
+  val valveOpenByPart: Map<String, Boolean> = emptyMap(),
+  val valveDirectionMap: Map<String, Pair<String?, String?>> = emptyMap(),
+  val enclosedSpaces: List<EnclosedSpaceInfo> = emptyList(),
+  val depthMeters: Float = 0f,
+  val ambientWaterPressurePsu: Float = 0f,
+  val lightFactor: Float = 1f,
+  val blastEvents: List<TntBlastEvent> = emptyList(),
   val bodies: List<RigidBodyState> = emptyList(),
 )
 
@@ -882,9 +1198,11 @@ enum class KeybindActionRole {
   PROPELLER_A,
   PROPELLER_B,
   SEPARATOR_TRIGGER,
-  BRAKE_HOLD,
   MOTOR_RUN,
   CLUTCH_TOGGLE,
+  PISTON_PUSH,
+  VALVE_TOGGLE,
+  SPRING_UNLOAD,
 }
 
 /** Persisted normalized position and dp size for a grouped keybind HUD button. */
@@ -924,9 +1242,11 @@ fun makeKeybindGroupKey(partType: VehiclePartType, rawKey: String): String {
     when (partType) {
       VehiclePartType.IONEX -> "THRUST"
       VehiclePartType.SEPARATOR -> "SEPARATE"
-      VehiclePartType.BRAKES -> "BRAKE"
       VehiclePartType.ELECTRICAL_MOTOR -> "RUN"
       VehiclePartType.CLUTCH -> "CLUTCH"
+      VehiclePartType.PNEUMATIC_PISTON -> "PUSH"
+      VehiclePartType.VALVE -> "VALVE"
+      VehiclePartType.SPRING_LOADED -> "UNLOAD"
       else -> "KEY"
     }
   }
@@ -960,9 +1280,11 @@ fun buildKeybindGroups(
         KeybindActionRole.PROPELLER_B -> "B"
         KeybindActionRole.IONEX_THRUST -> "THRUST"
         KeybindActionRole.SEPARATOR_TRIGGER -> "SEPARATE"
-        KeybindActionRole.BRAKE_HOLD -> "BRAKE"
         KeybindActionRole.MOTOR_RUN -> "RUN"
         KeybindActionRole.CLUTCH_TOGGLE -> "CLUTCH"
+        KeybindActionRole.PISTON_PUSH -> "PUSH"
+        KeybindActionRole.VALVE_TOGGLE -> "VALVE"
+        KeybindActionRole.SPRING_UNLOAD -> "UNLOAD"
       }
     }
     val groupKey = makeKeybindGroupKey(part.type, label)
@@ -981,6 +1303,7 @@ fun buildKeybindGroups(
   }
 
   for (part in parts) {
+    if (!part.isControllable) continue
     when (part.type) {
       VehiclePartType.WHEEL_2X2 -> {
         addPart(part, part.wheelReverseKeybind, KeybindActionRole.WHEEL_REVERSE)
@@ -1000,14 +1323,20 @@ fun buildKeybindGroups(
       VehiclePartType.SEPARATOR -> {
         addPart(part, part.separatorKeybind, KeybindActionRole.SEPARATOR_TRIGGER)
       }
-      VehiclePartType.BRAKES -> {
-        addPart(part, part.brakeKeybind, KeybindActionRole.BRAKE_HOLD)
-      }
       VehiclePartType.ELECTRICAL_MOTOR -> {
         addPart(part, part.motorKeybind, KeybindActionRole.MOTOR_RUN)
       }
       VehiclePartType.CLUTCH -> {
         addPart(part, part.clutchKeybind, KeybindActionRole.CLUTCH_TOGGLE)
+      }
+      VehiclePartType.PNEUMATIC_PISTON -> {
+        addPart(part, part.pistonKeybind, KeybindActionRole.PISTON_PUSH)
+      }
+      VehiclePartType.VALVE -> {
+        addPart(part, part.valveKeybind, KeybindActionRole.VALVE_TOGGLE)
+      }
+      VehiclePartType.SPRING_LOADED -> {
+        addPart(part, part.springKeybind, KeybindActionRole.SPRING_UNLOAD)
       }
       else -> Unit
     }
@@ -1059,14 +1388,6 @@ fun defaultKeybindPlacement(group: KeybindGroup, indexInRole: Int = 0): KeybindP
         widthDp = 96f,
         heightDp = 56f,
       )
-    KeybindActionRole.BRAKE_HOLD ->
-      KeybindPlacement(
-        groupKey = group.groupKey,
-        normX = (0.40f + indexInRole * 0.12f).coerceIn(0.08f, 0.92f),
-        normY = 0.80f,
-        widthDp = 84f,
-        heightDp = 58f,
-      )
     KeybindActionRole.MOTOR_RUN ->
       KeybindPlacement(
         groupKey = group.groupKey,
@@ -1081,6 +1402,30 @@ fun defaultKeybindPlacement(group: KeybindGroup, indexInRole: Int = 0): KeybindP
         normX = (0.56f - indexInRole * 0.12f).coerceIn(0.08f, 0.92f),
         normY = 0.78f,
         widthDp = 84f,
+        heightDp = 56f,
+      )
+    KeybindActionRole.PISTON_PUSH ->
+      KeybindPlacement(
+        groupKey = group.groupKey,
+        normX = (0.86f - indexInRole * 0.12f).coerceIn(0.08f, 0.92f),
+        normY = 0.36f,
+        widthDp = 84f,
+        heightDp = 56f,
+      )
+    KeybindActionRole.VALVE_TOGGLE ->
+      KeybindPlacement(
+        groupKey = group.groupKey,
+        normX = (0.42f + indexInRole * 0.12f).coerceIn(0.08f, 0.92f),
+        normY = 0.80f,
+        widthDp = 84f,
+        heightDp = 56f,
+      )
+    KeybindActionRole.SPRING_UNLOAD ->
+      KeybindPlacement(
+        groupKey = group.groupKey,
+        normX = (0.72f - indexInRole * 0.12f).coerceIn(0.08f, 0.92f),
+        normY = 0.50f,
+        widthDp = 92f,
         heightDp = 56f,
       )
   }

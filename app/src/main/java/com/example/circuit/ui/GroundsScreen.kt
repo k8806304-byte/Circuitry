@@ -66,6 +66,7 @@ import com.example.circuit.model.GroundsPhysicsState
 import com.example.circuit.model.KeybindActionRole
 import com.example.circuit.model.KeybindGroup
 import com.example.circuit.model.KeybindPlacement
+import com.example.circuit.model.PipeConnection
 import com.example.circuit.model.PulleyConnection
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.VehicleControlMode
@@ -82,9 +83,9 @@ import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.BorderSubtle
-import com.example.ui.theme.BrakeCaliperRed
 import com.example.ui.theme.BubbleOutlineCyan
 import com.example.ui.theme.ClutchViolet
+import com.example.ui.theme.EnclosedInteriorTint
 import com.example.ui.theme.GridMajor
 import com.example.ui.theme.GridMinor
 import com.example.ui.theme.GroundsBaseplate
@@ -107,22 +108,29 @@ import com.example.ui.theme.ModeAccentGrounds
 import com.example.ui.theme.ModeAccentSea
 import com.example.ui.theme.MotorElectricBlue
 import com.example.ui.theme.NodeBoolOrange
+import com.example.ui.theme.PipeHighlight
+import com.example.ui.theme.PipeTeal
+import com.example.ui.theme.PneumaticPistonRod
 import com.example.ui.theme.PropellerBladeSilver
 import com.example.ui.theme.ScaleHandleBlue
 import com.example.ui.theme.ScaleHandleRed
+import com.example.ui.theme.SeaAbyssBlack
 import com.example.ui.theme.SeaFloorDeep
 import com.example.ui.theme.SeaFloorLight
 import com.example.ui.theme.SeaSurfaceBright
 import com.example.ui.theme.SeaWaterDeep
 import com.example.ui.theme.SeaWaterTop
 import com.example.ui.theme.SeparatorAccentAmber
+import com.example.ui.theme.SpringLoadedGold
 import com.example.ui.theme.SteamVaporWhite
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfacePanel
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.TntCrimson
 import com.example.ui.theme.TrackLinkHighlight
+import com.example.ui.theme.ValveAmber
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -137,6 +145,7 @@ fun GroundsScreen(
   vehicleParts: List<VehiclePart>,
   vehicleWelds: List<VehicleWeld> = emptyList(),
   vehiclePulleys: List<PulleyConnection> = emptyList(),
+  vehiclePipes: List<PipeConnection> = emptyList(),
   components: List<CircuitComponent>,
   placingComponent: CircuitComponent?,
   easyModeEnabled: Boolean = false,
@@ -251,9 +260,12 @@ fun GroundsScreen(
       drawRect(brush = skyBrush, size = size)
 
       val camX = groundsState.vehicleX
-      val baselineY = if (isSea) size.height * 0.56f else size.height * 0.68f
+      // V2.9: Follow camera tracks both X and Y everywhere (sky, hills, deep ocean abyss)
+      val camY = groundsState.vehicleY + groundsState.comLocalY
+      val anchorY = size.height * 0.56f
+      val baselineY = anchorY
       fun worldToScreenX(wx: Float): Float = size.width * 0.5f + (wx - camX) * pxPerUnit
-      fun worldToScreenY(wy: Float): Float = baselineY - wy * pxPerUnit
+      fun worldToScreenY(wy: Float): Float = anchorY - (wy - camY) * pxPerUnit
       fun worldToScreen(wx: Float, wy: Float): Offset = Offset(worldToScreenX(wx), worldToScreenY(wy))
 
       val visibleHalfUnits = (size.width * 0.5f) / pxPerUnit + 4f
@@ -483,6 +495,7 @@ fun GroundsScreen(
             }
             // Draw base body parts (not controlled by Servo / Revolute / Prismatic joints)
             for (partId in body.partIds) {
+              if (partId in groundsState.brokenPartIds) continue
               if (partId in controlledToServo || partId in controlledToRevolute || partId in controlledToPrismatic) continue
               val part = partsById[partId] ?: continue
               val tl =
@@ -497,6 +510,16 @@ fun GroundsScreen(
                 } else {
                   0f
                 }
+              val pRatio =
+                when (part.type) {
+                  VehiclePartType.AIR_BAG, VehiclePartType.AIR_TANK ->
+                    ((groundsState.partAirStored[partId] ?: 0f) / part.airCapacity.coerceAtLeast(1f)).coerceIn(0f, 1.4f)
+                  VehiclePartType.PRESSURE_METER ->
+                    ((groundsState.partPressurePsu[partId] ?: 0f) / 100f).coerceIn(0f, 1f)
+                  else -> 0f
+                }
+              val dRatio =
+                ((groundsState.partDurability[partId] ?: part.durability) / part.durability.coerceAtLeast(1f)).coerceIn(0f, 1f)
               drawVehiclePartVisual(
                 part = part,
                 topLeft = tl,
@@ -508,13 +531,17 @@ fun GroundsScreen(
                 alphaMultiplier = vehicleAlpha,
                 suspensionCompression = groundsState.suspensionCompressions[partId] ?: 0f,
                 casterFlipDir = body.casterFlipDir[partId] ?: 1f,
-                brakeActive = groundsState.brakeActiveByPart[partId] == true,
                 clutchEngaged = groundsState.clutchEngagedByPart[partId] ?: part.clutchEngaged,
                 rotationalSupply = body.rotationalSupplyByPart[partId] ?: 0f,
                 showAutoLayer2Backing = true,
                 flywheelAngleRad = body.flywheelAnglesRad[partId] ?: 0f,
                 propellerAngleRad = body.propellerAnglesRad[partId] ?: 0f,
                 prismaticOffsetRatio = prisRatio,
+                pistonExtension = groundsState.pistonExtensions[partId] ?: 0f,
+                springExtension = groundsState.springExtensions[partId] ?: 0f,
+                valveOpen = groundsState.valveOpenByPart[partId] ?: part.valveOpen,
+                pressureRatio = pRatio,
+                durabilityRatio = dRatio,
               )
               if (isHuedOut) {
                 drawRect(
@@ -534,6 +561,7 @@ fun GroundsScreen(
                   translate(left = dxPx, top = dyPx)
                 }) {
                   for (cid in pMeta.controlledPartIds) {
+                    if (cid in groundsState.brokenPartIds) continue
                     if (cid in controlledToServo || cid in controlledToRevolute) continue
                     val part = partsById[cid] ?: continue
                     val tl =
@@ -548,6 +576,16 @@ fun GroundsScreen(
                       } else {
                         0f
                       }
+                    val pRatio =
+                      when (part.type) {
+                        VehiclePartType.AIR_BAG, VehiclePartType.AIR_TANK ->
+                          ((groundsState.partAirStored[cid] ?: 0f) / part.airCapacity.coerceAtLeast(1f)).coerceIn(0f, 1.4f)
+                        VehiclePartType.PRESSURE_METER ->
+                          ((groundsState.partPressurePsu[cid] ?: 0f) / 100f).coerceIn(0f, 1f)
+                        else -> 0f
+                      }
+                    val dRatio =
+                      ((groundsState.partDurability[cid] ?: part.durability) / part.durability.coerceAtLeast(1f)).coerceIn(0f, 1f)
                     drawVehiclePartVisual(
                       part = part,
                       topLeft = tl,
@@ -559,13 +597,17 @@ fun GroundsScreen(
                       alphaMultiplier = vehicleAlpha,
                       suspensionCompression = groundsState.suspensionCompressions[cid] ?: 0f,
                       casterFlipDir = body.casterFlipDir[cid] ?: 1f,
-                      brakeActive = groundsState.brakeActiveByPart[cid] == true,
                       clutchEngaged = groundsState.clutchEngagedByPart[cid] ?: part.clutchEngaged,
                       rotationalSupply = body.rotationalSupplyByPart[cid] ?: 0f,
                       showAutoLayer2Backing = true,
                       flywheelAngleRad = body.flywheelAnglesRad[cid] ?: 0f,
                       propellerAngleRad = body.propellerAnglesRad[cid] ?: 0f,
                       prismaticOffsetRatio = prisRatio,
+                      pistonExtension = groundsState.pistonExtensions[cid] ?: 0f,
+                      springExtension = groundsState.springExtensions[cid] ?: 0f,
+                      valveOpen = groundsState.valveOpenByPart[cid] ?: part.valveOpen,
+                      pressureRatio = pRatio,
+                      durabilityRatio = dRatio,
                     )
                     if (isHuedOut) {
                       drawRect(
@@ -591,6 +633,7 @@ fun GroundsScreen(
                 rotate(degrees = servoDeg, pivot = pivotScreen)
               }) {
                 for (cid in sState.controlledPartIds) {
+                  if (cid in groundsState.brokenPartIds) continue
                   val part = partsById[cid] ?: continue
                   val pMeta = controlledToPrismatic[cid]
                   val pOff = if (pMeta != null) body.prismaticOffsets[pMeta.jointPartId] ?: 0f else 0f
@@ -606,6 +649,16 @@ fun GroundsScreen(
                     } else {
                       0f
                     }
+                  val pRatio =
+                    when (part.type) {
+                      VehiclePartType.AIR_BAG, VehiclePartType.AIR_TANK ->
+                        ((groundsState.partAirStored[cid] ?: 0f) / part.airCapacity.coerceAtLeast(1f)).coerceIn(0f, 1.4f)
+                      VehiclePartType.PRESSURE_METER ->
+                        ((groundsState.partPressurePsu[cid] ?: 0f) / 100f).coerceIn(0f, 1f)
+                      else -> 0f
+                    }
+                  val dRatio =
+                    ((groundsState.partDurability[cid] ?: part.durability) / part.durability.coerceAtLeast(1f)).coerceIn(0f, 1f)
                   drawVehiclePartVisual(
                     part = part,
                     topLeft = tl,
@@ -617,13 +670,17 @@ fun GroundsScreen(
                     alphaMultiplier = vehicleAlpha,
                     suspensionCompression = groundsState.suspensionCompressions[cid] ?: 0f,
                     casterFlipDir = body.casterFlipDir[cid] ?: 1f,
-                    brakeActive = groundsState.brakeActiveByPart[cid] == true,
                     clutchEngaged = groundsState.clutchEngagedByPart[cid] ?: part.clutchEngaged,
                     rotationalSupply = body.rotationalSupplyByPart[cid] ?: 0f,
                     showAutoLayer2Backing = true,
                     flywheelAngleRad = body.flywheelAnglesRad[cid] ?: 0f,
                     propellerAngleRad = body.propellerAnglesRad[cid] ?: 0f,
                     prismaticOffsetRatio = prisRatio,
+                    pistonExtension = groundsState.pistonExtensions[cid] ?: 0f,
+                    springExtension = groundsState.springExtensions[cid] ?: 0f,
+                    valveOpen = groundsState.valveOpenByPart[cid] ?: part.valveOpen,
+                    pressureRatio = pRatio,
+                    durabilityRatio = dRatio,
                   )
                   if (isHuedOut) {
                     drawRect(
@@ -649,6 +706,7 @@ fun GroundsScreen(
                   rotate(degrees = revDeg, pivot = pivotScreen)
                 }) {
                   for (cid in rMeta.controlledPartIds) {
+                    if (cid in groundsState.brokenPartIds) continue
                     if (cid in controlledToServo) continue
                     val part = partsById[cid] ?: continue
                     val pMeta = controlledToPrismatic[cid]
@@ -665,6 +723,16 @@ fun GroundsScreen(
                       } else {
                         0f
                       }
+                    val pRatio =
+                      when (part.type) {
+                        VehiclePartType.AIR_BAG, VehiclePartType.AIR_TANK ->
+                          ((groundsState.partAirStored[cid] ?: 0f) / part.airCapacity.coerceAtLeast(1f)).coerceIn(0f, 1.4f)
+                        VehiclePartType.PRESSURE_METER ->
+                          ((groundsState.partPressurePsu[cid] ?: 0f) / 100f).coerceIn(0f, 1f)
+                        else -> 0f
+                      }
+                    val dRatio =
+                      ((groundsState.partDurability[cid] ?: part.durability) / part.durability.coerceAtLeast(1f)).coerceIn(0f, 1f)
                     drawVehiclePartVisual(
                       part = part,
                       topLeft = tl,
@@ -676,13 +744,17 @@ fun GroundsScreen(
                       alphaMultiplier = vehicleAlpha,
                       suspensionCompression = groundsState.suspensionCompressions[cid] ?: 0f,
                       casterFlipDir = body.casterFlipDir[cid] ?: 1f,
-                      brakeActive = groundsState.brakeActiveByPart[cid] == true,
                       clutchEngaged = groundsState.clutchEngagedByPart[cid] ?: part.clutchEngaged,
                       rotationalSupply = body.rotationalSupplyByPart[cid] ?: 0f,
                       showAutoLayer2Backing = true,
                       flywheelAngleRad = body.flywheelAnglesRad[cid] ?: 0f,
                       propellerAngleRad = body.propellerAnglesRad[cid] ?: 0f,
                       prismaticOffsetRatio = prisRatio,
+                      pistonExtension = groundsState.pistonExtensions[cid] ?: 0f,
+                      springExtension = groundsState.springExtensions[cid] ?: 0f,
+                      valveOpen = groundsState.valveOpenByPart[cid] ?: part.valveOpen,
+                      pressureRatio = pRatio,
+                      durabilityRatio = dRatio,
                     )
                     if (isHuedOut) {
                       drawRect(
@@ -713,6 +785,66 @@ fun GroundsScreen(
               radiusB = partB.pulleyRadius * pxPerUnit * 0.65f,
               alphaMultiplier = vehicleAlpha,
             )
+          }
+        }
+        // V2.9: Render pressure Pipes between world-transformed part centers
+        if (vehiclePipes.isNotEmpty() && groundsState.partWorldCenters.isNotEmpty()) {
+          for (pipe in vehiclePipes) {
+            val wcA = groundsState.partWorldCenters[pipe.fromPartId] ?: continue
+            val wcB = groundsState.partWorldCenters[pipe.toPartId] ?: continue
+            if (pipe.fromPartId in groundsState.brokenPartIds || pipe.toPartId in groundsState.brokenPartIds) continue
+            val sA = worldToScreen(wcA.first, wcA.second)
+            val sB = worldToScreen(wcB.first, wcB.second)
+            drawLine(
+              color = PipeTeal.copy(alpha = 0.88f * vehicleAlpha),
+              start = sA,
+              end = sB,
+              strokeWidth = 6.5f,
+              cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            )
+            drawLine(
+              color = PipeHighlight.copy(alpha = 0.65f * vehicleAlpha),
+              start = sA,
+              end = sB,
+              strokeWidth = 2.2f,
+              cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            )
+          }
+        }
+        // V2.9: Subtle airtight detection marks for enclosed vehicle interiors
+        if (groundsState.enclosedSpaces.isNotEmpty()) {
+          val primaryBody = groundsState.bodies.firstOrNull()
+          if (primaryBody != null) {
+            val comScreen = worldToScreen(primaryBody.comX, primaryBody.comY)
+            val angleDeg = (-primaryBody.angleRad * 180.0 / PI).toFloat()
+            withTransform({
+              rotate(degrees = angleDeg, pivot = comScreen)
+            }) {
+              for (space in groundsState.enclosedSpaces) {
+                val pRatio = (space.pressurePsu / space.maxSafePsu.coerceAtLeast(1f)).coerceIn(0f, 1.5f)
+                val fillTint =
+                  if (pRatio > 0.8f) TntCrimson.copy(alpha = 0.16f)
+                  else EnclosedInteriorTint.copy(alpha = 0.12f)
+                for ((gx, gy) in space.cellCoords) {
+                  val tl =
+                    Offset(
+                      x = comScreen.x + (gx - primaryBody.comGridX) * pxPerUnit,
+                      y = comScreen.y - (primaryBody.comGridY - gy) * pxPerUnit,
+                    )
+                  drawRect(
+                    color = fillTint,
+                    topLeft = tl,
+                    size = Size(pxPerUnit, pxPerUnit),
+                  )
+                  drawRect(
+                    color = EnclosedInteriorTint.copy(alpha = 0.35f),
+                    topLeft = tl,
+                    size = Size(pxPerUnit, pxPerUnit),
+                    style = Stroke(width = 1.2f),
+                  )
+                }
+              }
+            }
           }
         }
       } else if (vehicleParts.isNotEmpty()) {
@@ -797,6 +929,39 @@ fun GroundsScreen(
               )
             }
           }
+          GroundsParticleKind.EXPLOSION -> {
+            drawCircle(
+              color = TntCrimson.copy(alpha = lifeFrac * 0.72f),
+              radius = rPx * 1.15f,
+              center = sp,
+            )
+            drawCircle(
+              color = SpringLoadedGold.copy(alpha = lifeFrac * 0.85f),
+              radius = rPx * 0.58f,
+              center = sp,
+            )
+          }
+          GroundsParticleKind.DEBRIS -> {
+            drawRect(
+              color = TextSecondary.copy(alpha = lifeFrac * 0.9f),
+              topLeft = Offset(sp.x - rPx * 0.5f, sp.y - rPx * 0.5f),
+              size = Size(rPx, rPx),
+            )
+          }
+          GroundsParticleKind.SPRING_BURST -> {
+            drawCircle(
+              color = SpringLoadedGold.copy(alpha = lifeFrac * 0.85f),
+              radius = rPx,
+              center = sp,
+            )
+          }
+          GroundsParticleKind.AIR_POP -> {
+            drawCircle(
+              color = SteamVaporWhite.copy(alpha = lifeFrac * 0.52f),
+              radius = rPx,
+              center = sp,
+            )
+          }
         }
       }
 
@@ -846,6 +1011,15 @@ fun GroundsScreen(
           seaWaveFillPath.close()
           drawPath(path = seaWaveFillPath, brush = seaWaterBrush)
           drawPath(path = seaWaveTopPath, color = SeaSurfaceBright, style = Stroke(width = 3.8f))
+        }
+        // V2.9: Ocean depth & sunlight attenuation darkness overlay (fades to abyss pitch-dark)
+        val darkness = (1f - groundsState.lightFactor).coerceIn(0f, 0.92f)
+        if (darkness > 0.02f) {
+          drawRect(
+            color = SeaAbyssBlack.copy(alpha = darkness),
+            topLeft = Offset.Zero,
+            size = size,
+          )
         }
       }
     }
@@ -903,11 +1077,18 @@ fun GroundsScreen(
             if (groundsState.maxHeat >= 2f) " • ${formatNumberClean(groundsState.maxHeat.toDouble() + 20.0)}°C"
             else ""
           val buoySuffix =
-            if (isSea) " • BUOY:${formatNumberClean(groundsState.buoyancyForce.toDouble())}N"
-            else ""
+            if (isSea) {
+              val depthTxt = formatNumberClean(groundsState.depthMeters.toDouble())
+              val psuTxt = formatNumberClean(groundsState.ambientWaterPressurePsu.toDouble())
+              " • ${depthTxt}m • ${psuTxt} PSU • BUOY:${formatNumberClean(groundsState.buoyancyForce.toDouble())}N"
+            } else {
+              ""
+            }
+          val encSuffix =
+            if (groundsState.enclosedSpaces.isNotEmpty()) " • ENC:${groundsState.enclosedSpaces.size}" else ""
           val forceMag = kotlin.math.hypot(groundsState.netForceX, groundsState.netForceY)
           Text(
-            text = "SPD:${formatNumberClean(groundsState.speed.toDouble())} • P:${formatNumberClean(groundsState.momentumMag.toDouble())} • F:${formatNumberClean(forceMag.toDouble())}N$buoySuffix$heatSuffix$bodyCountSuffix",
+            text = "SPD:${formatNumberClean(groundsState.speed.toDouble())} • P:${formatNumberClean(groundsState.momentumMag.toDouble())} • F:${formatNumberClean(forceMag.toDouble())}N$buoySuffix$encSuffix$heatSuffix$bodyCountSuffix",
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
             fontFamily = JetBrainsMonoFontFamily,
             color = if (groundsState.maxHeat >= 40f) NodeBoolOrange else TextPrimary,
@@ -1206,7 +1387,7 @@ fun GroundsScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
           ) {
             Text(
-              text = "Add controllable parts (Wheel, Tracks, Ionex, Propeller, Separator, Brakes, Motor, Clutch) in Build to preload keybinds.",
+              text = "Add controllable parts (Wheel, Tracks, Ionex, Propeller, Separator, Motor, Clutch, Piston, Valve, Spring) in Build to preload keybinds.",
               style = MaterialTheme.typography.labelMedium,
               color = TextSecondary,
             )
@@ -1857,9 +2038,11 @@ private fun keybindAccentColor(role: KeybindActionRole): Color =
     KeybindActionRole.PROPELLER_B,
     -> PropellerBladeSilver
     KeybindActionRole.SEPARATOR_TRIGGER -> SeparatorAccentAmber
-    KeybindActionRole.BRAKE_HOLD -> BrakeCaliperRed
     KeybindActionRole.MOTOR_RUN -> MotorElectricBlue
     KeybindActionRole.CLUTCH_TOGGLE -> ClutchViolet
+    KeybindActionRole.PISTON_PUSH -> PneumaticPistonRod
+    KeybindActionRole.VALVE_TOGGLE -> ValveAmber
+    KeybindActionRole.SPRING_UNLOAD -> SpringLoadedGold
   }
 
 private fun keybindRoleSubLabel(role: KeybindActionRole): String =
@@ -1870,7 +2053,9 @@ private fun keybindRoleSubLabel(role: KeybindActionRole): String =
     KeybindActionRole.PROPELLER_A -> "SPIN A"
     KeybindActionRole.PROPELLER_B -> "SPIN B"
     KeybindActionRole.SEPARATOR_TRIGGER -> "SPLIT"
-    KeybindActionRole.BRAKE_HOLD -> "BRAKE"
     KeybindActionRole.MOTOR_RUN -> "RUN"
     KeybindActionRole.CLUTCH_TOGGLE -> "TGL"
+    KeybindActionRole.PISTON_PUSH -> "PUSH"
+    KeybindActionRole.VALVE_TOGGLE -> "VALVE"
+    KeybindActionRole.SPRING_UNLOAD -> "UNLOAD"
   }

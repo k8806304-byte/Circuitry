@@ -143,6 +143,10 @@ object GroundsPhysicsEngine {
           SignalValue.Unconnected
         }
       }
+      VehicleTelemetrySource.PRESSURE_PSU -> {
+        val psu = state.partPressurePsu[conn.fromVehiclePartId] ?: state.ambientWaterPressurePsu
+        SignalValue.NumberVal(roundMax3Decimals(psu.toDouble()))
+      }
     }
   }
 
@@ -162,6 +166,7 @@ object GroundsPhysicsEngine {
     activeKeybindGroupKeys: Set<String> = emptySet(),
     pulleyConnections: List<com.example.circuit.model.PulleyConnection> = emptyList(),
     controlMode: com.example.circuit.model.VehicleControlMode = com.example.circuit.model.VehicleControlMode.STANDARD,
+    pipeConnections: List<com.example.circuit.model.PipeConnection> = emptyList(),
   ): GroundsPhysicsState {
     if (parts.isEmpty()) return GroundsPhysicsState(layer = layer, seaTimeSec = simTimeSec + dtSec)
     val effectiveMode =
@@ -170,8 +175,14 @@ object GroundsPhysicsEngine {
       } else {
         controlMode
       }
+    val activeParts = parts.filter { it.id !in state.brokenPartIds }
+    if (activeParts.isEmpty()) return state.copy(layer = layer, seaTimeSec = simTimeSec + dtSec)
     val clusters =
-      cachedClusters ?: VehicleHitboxes.clusterParts(parts, welds, state.triggeredSeparatorIds)
+      if (state.brokenPartIds.isEmpty() && cachedClusters != null) {
+        cachedClusters
+      } else {
+        VehicleHitboxes.clusterParts(activeParts, welds, state.triggeredSeparatorIds)
+      }
     return RigidBodySolver.step(
       state = state,
       clusters = clusters,
@@ -186,6 +197,7 @@ object GroundsPhysicsEngine {
       activeKeybindGroupKeys = activeKeybindGroupKeys,
       pulleyConnections = pulleyConnections,
       controlMode = effectiveMode,
+      pipeConnections = pipeConnections,
     )
   }
 }

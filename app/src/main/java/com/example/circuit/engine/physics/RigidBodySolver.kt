@@ -1,15 +1,18 @@
 package com.example.circuit.engine.physics
 
 import com.example.circuit.model.CircuitComponent
+import com.example.circuit.model.EnclosedSpaceInfo
 import com.example.circuit.model.GroundsLayer
 import com.example.circuit.model.GroundsParticleKind
 import com.example.circuit.model.GroundsPhysicsState
 import com.example.circuit.model.GroundsVfxParticle
+import com.example.circuit.model.PipeConnection
 import com.example.circuit.model.PulleyConnection
 import com.example.circuit.model.RigidBodyState
 import com.example.circuit.model.RotationPortRole
 import com.example.circuit.model.SeaRipple
 import com.example.circuit.model.ServoGroupState
+import com.example.circuit.model.TntBlastEvent
 import com.example.circuit.model.VehicleConnection
 import com.example.circuit.model.VehicleConnectionDirection
 import com.example.circuit.model.VehicleControlMode
@@ -325,12 +328,13 @@ object RigidBodySolver {
         VehiclePartType.ELECTRICAL_MOTOR -> {
           val wireSig = resolvePartBoolSignal(p, "run", connections, componentsById)
           val keyActive =
-            controlMode.keybindsEnabled &&
+            p.isControllable &&
+              controlMode.keybindsEnabled &&
               makeKeybindGroupKey(p.type, p.motorKeybind) in activeKeybindGroupKeys
           val isRunning =
             when {
               wireSig != null -> wireSig
-              controlMode.keybindsEnabled -> keyActive
+              p.isControllable && controlMode.keybindsEnabled -> keyActive
               else -> true
             }
           if (isRunning) {
@@ -348,7 +352,9 @@ object RigidBodySolver {
         VehiclePartType.CLUTCH -> {
           val wireSig = resolvePartBoolSignal(p, "engage", connections, componentsById)
           val keyActive =
-            checkKeybinds && makeKeybindGroupKey(p.type, p.clutchKeybind) in activeKeybindGroupKeys
+            p.isControllable &&
+              checkKeybinds &&
+              makeKeybindGroupKey(p.type, p.clutchKeybind) in activeKeybindGroupKeys
           clutchEngaged[p.id] =
             when {
               wireSig != null -> wireSig
@@ -520,6 +526,7 @@ object RigidBodySolver {
     activeKeybindGroupKeys: Set<String> = emptySet(),
     pulleyConnections: List<PulleyConnection> = emptyList(),
     controlMode: VehicleControlMode = VehicleControlMode.STANDARD,
+    pipeConnections: List<PipeConnection> = emptyList(),
   ): GroundsPhysicsState {
     if (clusters.isEmpty()) return GroundsPhysicsState(layer = layer, seaTimeSec = simTimeSec + dtSec)
     val effectiveMode =
@@ -554,9 +561,10 @@ object RigidBodySolver {
       allInputParts.filter { part ->
         part.type == VehiclePartType.SEPARATOR &&
           part.id !in state.triggeredSeparatorIds &&
+          part.id !in state.brokenPartIds &&
           (
             resolveSeparatorTriggered(part, connections, componentsById) ||
-              (checkKeybinds && makeKeybindGroupKey(part.type, part.separatorKeybind) in activeKeybindGroupKeys)
+              (part.isControllable && checkKeybinds && makeKeybindGroupKey(part.type, part.separatorKeybind) in activeKeybindGroupKeys)
           )
       }
     val nextTriggeredSeparators =
@@ -600,45 +608,78 @@ object RigidBodySolver {
       return (1f - 0.72f * over).coerceIn(0.28f, 1f)
     }
 
-    // Resolve active Brakes & detect nearby wheels/tracks/casters
-    val brakeActiveByPart = LinkedHashMap<String, Boolean>()
-    val wheelBrakingForce = HashMap<String, Float>()
-    val activeBrakeParts = mutableListOf<VehiclePart>()
+    // V2.9: Resolve Valve open state, Pneumatic Piston requests, Spring Loaded triggers, and Gas/Depth/Enclosed Spaces
+    val nextValveOpen = HashMap<String, Boolean>(state.valveOpenByPart)
+    val pistonRequestedIds = HashSet<String>()
+    val pistonAttachedWeights = HashMap<String, Float>()
+    val springRequestedIds = HashSet<String>()
+
     for (cluster in effectiveClusters) {
       for (part in cluster.parts) {
-        if (part.type != VehiclePartType.BRAKES) continue
-        val wireSig = resolvePartBoolSignal(part, "activate", connections, componentsById)
-        val keyActive =
-          checkKeybinds && makeKeybindGroupKey(part.type, part.brakeKeybind) in activeKeybindGroupKeys
-        val isBraking = keyActive || (wireSig == true)
-        brakeActiveByPart[part.id] = isBraking
-        if (!isBraking) continue
-
-        // Find nearby wheel / track / caster near the Brakes concave side
-        val meltMult = secretMeltScale(part.id, part.brakeMeltingPoint.coerceIn(30f, 300f))
-        val effectiveClamp = part.brakeForce.coerceIn(10f, 400f) * meltMult
-        var clampedAny = false
-        for (other in cluster.parts) {
-          if (other.id == part.id) continue
-          if (
-            other.type != VehiclePartType.WHEEL_2X2 &&
-              other.type != VehiclePartType.TRACKS &&
-              other.type != VehiclePartType.CASTER
-          ) {
-            continue
+        if (part.id in state.brokenPartIds) continue
+        when (part.type) {
+          VehiclePartType.VALVE -> {
+            val wireSig = resolvePartBoolSignal(part, "open", connections, componentsById)
+            val keyActive =
+              part.isControllable &&
+                checkKeybinds &&
+                makeKeybindGroupKey(part.type, part.valveKeybind) in activeKeybindGroupKeys
+            nextValveOpen[part.id] =
+              when {
+                wireSig != null -> wireSig
+                keyActive -> !part.valveOpen
+                else -> part.valveOpen
+              }
           }
-          val dist = hypot(other.centerX - part.centerX, other.centerY - part.centerY)
-          val reach = max(part.width, part.height) * 0.75f + max(other.width, other.height) * 0.65f + 0.55f
-          if (dist <= reach) {
-            wheelBrakingForce[other.id] = max(wheelBrakingForce[other.id] ?: 0f, effectiveClamp)
-            clampedAny = true
+          VehiclePartType.PNEUMATIC_PISTON -> {
+            val wireSig = resolvePartBoolSignal(part, "push", connections, componentsById)
+            val keyActive =
+              part.isControllable &&
+                checkKeybinds &&
+                makeKeybindGroupKey(part.type, part.pistonKeybind) in activeKeybindGroupKeys
+            if (keyActive || wireSig == true) {
+              pistonRequestedIds.add(part.id)
+              val topGroupWeight =
+                cluster.parts
+                  .filter { it.id != part.id && it.centerY <= part.centerY }
+                  .sumOf { (it.mass * 22f).toDouble() }
+                  .toFloat()
+              pistonAttachedWeights[part.id] = max(part.mass * 22f, topGroupWeight)
+            }
           }
-        }
-        if (clampedAny) {
-          activeBrakeParts.add(part)
+          VehiclePartType.SPRING_LOADED -> {
+            val wireSig = resolvePartBoolSignal(part, "unload", connections, componentsById)
+            val keyActive =
+              part.isControllable &&
+                checkKeybinds &&
+                makeKeybindGroupKey(part.type, part.springKeybind) in activeKeybindGroupKeys
+            if (keyActive || wireSig == true) {
+              springRequestedIds.add(part.id)
+            }
+          }
+          else -> Unit
         }
       }
     }
+
+    val primaryApproxY =
+      state.bodies.firstOrNull()?.comY ?: state.vehicleY
+    val gasRes =
+      PressureEnclosedSolver.stepGasAndDepth(
+        parts = allInputParts,
+        pipes = pipeConnections,
+        layer = layer,
+        controlMode = effectiveMode,
+        vehicleWorldY = primaryApproxY,
+        dtSec = totalDt,
+        currentAir = state.partAirStored,
+        brokenPartIds = state.brokenPartIds,
+        valveOpenByPart = nextValveOpen,
+        pistonRequestedIds = pistonRequestedIds,
+        pistonAttachedWeights = pistonAttachedWeights,
+        previousEnclosedSpaces = state.enclosedSpaces,
+        rotationalSupplyByPart = rotNet.supplyByPart,
+      )
 
     // Pre-resolve wheel, Tracks, Ionex, Propeller, and Servo commands once per tick
     val requiresRotation = effectiveMode.requiresRotationalForce
@@ -652,6 +693,7 @@ object RigidBodySolver {
 
     for (cluster in effectiveClusters) {
       for (part in cluster.parts) {
+        if (part.id in state.brokenPartIds) continue
         when (part.type) {
           VehiclePartType.WHEEL_2X2, VehiclePartType.TRACKS -> {
             val radius = (min(part.width, part.height).coerceIn(0.5f, 5f) * 0.5f)
@@ -668,12 +710,12 @@ object RigidBodySolver {
             val revKey = if (part.type == VehiclePartType.TRACKS) part.trackReverseKeybind else part.wheelReverseKeybind
             val fwdKey = if (part.type == VehiclePartType.TRACKS) part.trackForwardKeybind else part.wheelForwardKeybind
 
-            if (checkKeybinds) {
+            if (part.isControllable && checkKeybinds) {
               val revActive = makeKeybindGroupKey(part.type, revKey) in activeKeybindGroupKeys
               val fwdActive = makeKeybindGroupKey(part.type, fwdKey) in activeKeybindGroupKeys
               if (revActive || fwdActive) {
                 val dir = (if (fwdActive) 1f else 0f) + (if (revActive) -1f else 0f)
-                val baseFactor = if (part.type == VehiclePartType.TRACKS) 0.44f else 0.52f
+                val baseFactor = if (part.type == VehiclePartType.TRACKS) 0.46f else 0.52f
                 val linearTarget =
                   dir * part.wheelMaxSpeedPreset.coerceIn(5f, 140f) * baseFactor * sqrt(radius) * spdMult * meltMult
                 val torque = part.wheelTorquePreset.coerceIn(5f, 200f) * trqMult * meltMult
@@ -684,7 +726,7 @@ object RigidBodySolver {
             if (connections.isNotEmpty()) {
               val spd = resolveWheelSpeedSignal(part, connections, componentsById)
               if (spd != null) {
-                val baseFactor = if (part.type == VehiclePartType.TRACKS) 0.44f else 0.52f
+                val baseFactor = if (part.type == VehiclePartType.TRACKS) 0.46f else 0.52f
                 val linearTarget = spd.toFloat().coerceIn(-140f, 140f) * baseFactor * sqrt(radius) * spdMult * meltMult
                 val trqSig = resolveWheelTorqueSignal(part, connections, componentsById)
                 val torque =
@@ -697,7 +739,7 @@ object RigidBodySolver {
             val rotSupply = rotNet.supplyByPart[part.id] ?: 0f
             if (requiresRotation && rotSupply <= 0.5f) continue
             val rotScale = if (rotSupply > 0.5f) (rotSupply / 60f).coerceIn(0.55f, 2.0f) else 1f
-            if (checkKeybinds && makeKeybindGroupKey(part.type, part.ionexKeybind) in activeKeybindGroupKeys) {
+            if (part.isControllable && checkKeybinds && makeKeybindGroupKey(part.type, part.ionexKeybind) in activeKeybindGroupKeys) {
               val rawT = part.ionexThrustPreset.coerceIn(0f, 500f) * rotScale
               val pct = part.ionexPowerPreset.coerceIn(0f, 100f)
               ionexCommands[part.id] = rawT to pct
@@ -728,7 +770,7 @@ object RigidBodySolver {
               } else {
                 1f
               }
-            if (checkKeybinds) {
+            if (part.isControllable && checkKeybinds) {
               val aActive = makeKeybindGroupKey(part.type, part.propellerKeybindA) in activeKeybindGroupKeys
               val bActive = makeKeybindGroupKey(part.type, part.propellerKeybindB) in activeKeybindGroupKeys
               if (aActive || bActive) {
@@ -1025,12 +1067,20 @@ object RigidBodySolver {
           GroundsParticleKind.ION_TRAIL -> p.vx * (1f - 1.4f * totalDt).coerceIn(0f, 1f)
           GroundsParticleKind.STEAM -> p.vx * (1f - 0.8f * totalDt).coerceIn(0f, 1f)
           GroundsParticleKind.BUBBLE -> p.vx * (1f - 1.8f * totalDt).coerceIn(0f, 1f)
+          GroundsParticleKind.EXPLOSION -> p.vx * (1f - 2.4f * totalDt).coerceIn(0f, 1f)
+          GroundsParticleKind.DEBRIS -> p.vx * (1f - 0.45f * totalDt).coerceIn(0f, 1f)
+          GroundsParticleKind.SPRING_BURST -> p.vx * (1f - 2.0f * totalDt).coerceIn(0f, 1f)
+          GroundsParticleKind.AIR_POP -> p.vx * (1f - 2.2f * totalDt).coerceIn(0f, 1f)
         }
       val nextVy =
         when (p.kind) {
           GroundsParticleKind.ION_TRAIL -> p.vy * (1f - 1.4f * totalDt).coerceIn(0f, 1f)
           GroundsParticleKind.STEAM -> p.vy + 1.8f * totalDt
           GroundsParticleKind.BUBBLE -> min(p.vy + 3.2f * totalDt, 4.8f)
+          GroundsParticleKind.EXPLOSION -> p.vy + 1.2f * totalDt
+          GroundsParticleKind.DEBRIS -> p.vy + GroundsTerrain.GRAVITY * 0.65f * totalDt
+          GroundsParticleKind.SPRING_BURST -> p.vy * (1f - 2.0f * totalDt).coerceIn(0f, 1f)
+          GroundsParticleKind.AIR_POP -> p.vy + 2.4f * totalDt
         }
       val nextY = p.y + nextVy * totalDt
       if (p.kind == GroundsParticleKind.BUBBLE && layer == GroundsLayer.SEA) {
@@ -1042,6 +1092,10 @@ object RigidBodySolver {
           GroundsParticleKind.ION_TRAIL -> (p.radius * (1f - 0.65f * totalDt)).coerceAtLeast(0.06f)
           GroundsParticleKind.STEAM -> p.radius + 0.55f * totalDt
           GroundsParticleKind.BUBBLE -> p.radius
+          GroundsParticleKind.EXPLOSION -> p.radius + 4.8f * totalDt
+          GroundsParticleKind.DEBRIS -> (p.radius * (1f - 0.25f * totalDt)).coerceAtLeast(0.08f)
+          GroundsParticleKind.SPRING_BURST -> (p.radius * (1f - 0.7f * totalDt)).coerceAtLeast(0.08f)
+          GroundsParticleKind.AIR_POP -> p.radius + 1.8f * totalDt
         }
       nextParticles.add(
         p.copy(
@@ -1076,7 +1130,7 @@ object RigidBodySolver {
           wheelCommands = wheelCommands,
           ionexCommands = ionexCommands,
           propellerCommands = propellerCommands,
-          wheelBrakingForce = wheelBrakingForce,
+          enclosedSpaces = gasRes.enclosedSpaces,
           dt = subDt,
           contacts = contacts,
           layer = layer,
@@ -1141,7 +1195,212 @@ object RigidBodySolver {
       nextParticles.subList(0, dropCount).clear()
     }
 
-    // Update Heat physics for all parts (Wheels, Tracks, Brakes, Motors, Engines)
+    // V2.9: Pneumatic Piston extension, Spring Loaded 1->2 block unload impulse & fling,
+    // Durability wear (impact + hydrostatic depth pressure), Overpressure pops, & TNT detonation
+    val nextPistonExtensions = HashMap<String, Float>(state.pistonExtensions)
+    val nextSpringUnloaded = HashSet<String>(state.springUnloadedIds)
+    val nextSpringExtensions = HashMap<String, Float>(state.springExtensions)
+    val nextDurability = HashMap<String, Float>(state.partDurability)
+    val nextBroken = HashSet<String>(state.brokenPartIds)
+    val nextExplodedTnt = HashSet<String>(state.explodedTntIds)
+    val nextBlastEvents =
+      state.blastEvents.filter { (nextTimeSec - it.birthTimeSec) < 1.25f }.toMutableList()
+
+    // Initialize durability for any newly seen parts
+    for (p in allInputParts) {
+      if (p.id !in nextDurability) nextDurability[p.id] = p.durability
+    }
+    // Overpressure pops from Air Bag / Air Tank
+    for (popId in gasRes.poppedPartIds) {
+      if (popId !in nextBroken) {
+        nextBroken.add(popId)
+        nextDurability[popId] = 0f
+        val pos =
+          bodies.firstNotNullOfOrNull { b -> b.worldShapes.find { it.part.id == popId }?.center }
+        if (pos != null) {
+          for (k in 0 until 6) {
+            val ang = (k / 6f) * TWO_PI
+            nextParticles.add(
+              GroundsVfxParticle(
+                kind = GroundsParticleKind.AIR_POP,
+                x = pos.x,
+                y = pos.y,
+                vx = cos(ang) * 4.5f,
+                vy = sin(ang) * 4.5f + 1.5f,
+                ageSec = 0f,
+                maxAgeSec = 0.55f,
+                radius = 0.35f,
+              ),
+            )
+          }
+        }
+      }
+    }
+
+    // Pneumatic Piston smooth extension (pushes welded parts to designated height)
+    for (body in bodies) {
+      for (ws in body.worldShapes) {
+        val part = ws.part
+        if (part.id in nextBroken) continue
+        if (part.type == VehiclePartType.PNEUMATIC_PISTON) {
+          val curExt = nextPistonExtensions[part.id] ?: 0f
+          val target =
+            if (part.id in pistonRequestedIds && gasRes.pistonHasAir[part.id] == true) {
+              part.pistonTargetHeight.coerceIn(0.5f, 6f)
+            } else {
+              0f
+            }
+          val speed = 6.5f * totalDt
+          val nextExt =
+            when {
+              curExt < target -> min(target, curExt + speed)
+              curExt > target -> max(target, curExt - speed)
+              else -> curExt
+            }
+          nextPistonExtensions[part.id] = round3(nextExt)
+        } else if (part.type == VehiclePartType.SPRING_LOADED) {
+          if (part.id in springRequestedIds && part.id !in nextSpringUnloaded) {
+            nextSpringUnloaded.add(part.id)
+            nextSpringExtensions[part.id] = 1f
+            // Arrow points in the part's rotated top direction (grid Y-down -> world Y-up)
+            val topGrid = VehicleHitboxes.partTopDirectionGridDeg(part.effectiveRotationDeg)
+            val cosE = cos(ws.effectiveAngleRad)
+            val sinE = sin(ws.effectiveAngleRad)
+            val dirX = topGrid.x * cosE - (-topGrid.y) * sinE
+            val dirY = topGrid.x * sinE + (-topGrid.y) * cosE
+            val flingImpulse = 26f
+            // Recoil on owning body and fling any other body in front of the spring arrow
+            body.vx -= dirX * (flingImpulse * 0.45f) * body.invMass
+            body.vy -= dirY * (flingImpulse * 0.45f) * body.invMass
+            for (other in bodies) {
+              if (other === body) continue
+              val dx = other.comX - ws.center.x
+              val dy = other.comY - ws.center.y
+              val dist = hypot(dx, dy)
+              if (dist < 4.5f) {
+                val dot = (dx * dirX + dy * dirY) / dist.coerceAtLeast(0.05f)
+                if (dot > -0.2f) {
+                  val mult = (1f - dist / 4.5f).coerceIn(0.3f, 1f)
+                  other.vx += dirX * flingImpulse * 1.4f * mult * other.invMass
+                  other.vy += dirY * flingImpulse * 1.4f * mult * other.invMass
+                }
+              }
+            }
+            for (k in 0 until 5) {
+              nextParticles.add(
+                GroundsVfxParticle(
+                  kind = GroundsParticleKind.SPRING_BURST,
+                  x = ws.center.x + dirX * 0.8f,
+                  y = ws.center.y + dirY * 0.8f,
+                  vx = dirX * (5f + k * 1.2f) + (k - 2) * 0.9f,
+                  vy = dirY * (5f + k * 1.2f) + 0.6f,
+                  ageSec = 0f,
+                  maxAgeSec = 0.42f,
+                  radius = 0.24f,
+                ),
+              )
+            }
+          }
+        }
+      }
+    }
+
+    // Impact durability wear, hydrostatic crush damage, & TNT detonation check
+    val tntToDetonate = mutableListOf<Triple<VehiclePart, Vec2f, MutableBody>>()
+    for (body in bodies) {
+      val dv = hypot(body.vx - body.prevVx, body.vy - body.prevVy)
+      for (ws in body.worldShapes) {
+        val part = ws.part
+        if (part.id in nextBroken) continue
+        var dur = nextDurability[part.id] ?: part.durability
+        // High impact damage
+        if (dv > 14f) {
+          val dmg = (dv - 14f) * 1.15f
+          dur = (dur - dmg).coerceAtLeast(0f)
+        }
+        // Ocean hydrostatic pressure depth damage
+        if (layer == GroundsLayer.SEA) {
+          val partWaterPsu = GroundsTerrain.waterPressurePsuAt(ws.center.y)
+          if (partWaterPsu > part.durability * 1.35f) {
+            val excess = partWaterPsu - part.durability * 1.35f
+            dur = (dur - excess * 0.12f * totalDt).coerceAtLeast(0f)
+          }
+        }
+        nextDurability[part.id] = round3(dur)
+        if (part.type == VehiclePartType.TNT && part.id !in nextExplodedTnt) {
+          val partWaterPsu = if (layer == GroundsLayer.SEA) GroundsTerrain.waterPressurePsuAt(ws.center.y) else 0f
+          val pressureTrigger = partWaterPsu >= part.durability * 1.15f
+          val forceTrigger = dv >= 14f
+          if (forceTrigger || pressureTrigger || dur <= 0f) {
+            tntToDetonate.add(Triple(part, ws.center, body))
+          }
+        } else if (dur <= 0f) {
+          nextBroken.add(part.id)
+        }
+      }
+    }
+
+    // Execute TNT blasts (Force = fling, Range = radius, Power = durability damage)
+    for ((tnt, center, _) in tntToDetonate) {
+      if (tnt.id in nextExplodedTnt) continue
+      nextExplodedTnt.add(tnt.id)
+      nextBroken.add(tnt.id)
+      nextDurability[tnt.id] = 0f
+      val blastRange = tnt.tntRange.coerceIn(1f, 24f)
+      val blastForce = tnt.tntForce.coerceIn(10f, 800f)
+      val blastPower = tnt.tntPower.coerceIn(10f, 500f)
+      nextBlastEvents.add(
+        TntBlastEvent(
+          x = center.x,
+          y = center.y,
+          range = blastRange,
+          force = blastForce,
+          power = blastPower,
+          birthTimeSec = nextTimeSec,
+        ),
+      )
+      for (other in bodies) {
+        val dx = other.comX - center.x
+        val dy = other.comY - center.y
+        val dist = hypot(dx, dy)
+        if (dist <= blastRange) {
+          val falloff = (1f - dist / blastRange).coerceIn(0.15f, 1f)
+          val nx = if (dist > 0.05f) dx / dist else 0f
+          val ny = if (dist > 0.05f) dy / dist else 1f
+          val impulse = blastForce * 0.35f * falloff
+          other.vx += nx * impulse * other.invMass
+          other.vy += ny * impulse * other.invMass
+        }
+        for (ows in other.worldShapes) {
+          if (ows.part.id in nextBroken) continue
+          val pDist = hypot(ows.center.x - center.x, ows.center.y - center.y)
+          if (pDist <= blastRange) {
+            val falloff = (1f - pDist / blastRange).coerceIn(0.15f, 1f)
+            val newDur = ((nextDurability[ows.part.id] ?: ows.part.durability) - blastPower * falloff).coerceAtLeast(0f)
+            nextDurability[ows.part.id] = round3(newDur)
+            if (newDur <= 0f) nextBroken.add(ows.part.id)
+          }
+        }
+      }
+      for (k in 0 until 10) {
+        val ang = (k / 10f) * TWO_PI
+        val spd = 4f + (k % 3) * 3.2f
+        nextParticles.add(
+          GroundsVfxParticle(
+            kind = if (k % 2 == 0) GroundsParticleKind.EXPLOSION else GroundsParticleKind.DEBRIS,
+            x = center.x,
+            y = center.y,
+            vx = cos(ang) * spd,
+            vy = sin(ang) * spd + 2f,
+            ageSec = 0f,
+            maxAgeSec = if (k % 2 == 0) 0.65f else 1.0f,
+            radius = if (k % 2 == 0) 0.7f else 0.24f,
+          ),
+        )
+      }
+    }
+
+    // Update Heat physics for all parts (Wheels, Tracks, Motors, Engines)
     val allPartHeat = LinkedHashMap<String, Float>()
     val allPartWorldCenters = LinkedHashMap<String, Pair<Float, Float>>()
     var globalMaxHeat = 0f
@@ -1165,14 +1424,6 @@ object RigidBodySolver {
           if (part.id in body.groundedWheelIds) {
             val avgSlip = (body.wheelSlipAccum[part.id] ?: 0f) / SUBSTEPS
             h += (abs(avgSlip) * WHEEL_SLIP_HEAT_RATE + abs(body.vx) * 0.65f) * totalDt
-          }
-          val clampForce = wheelBrakingForce[part.id] ?: 0f
-          if (clampForce > 0f && abs(body.vx) > 0.5f) {
-            h += (clampForce * 0.14f + abs(body.vx) * 1.4f) * totalDt
-          }
-        } else if (part.type == VehiclePartType.BRAKES && brakeActiveByPart[part.id] == true) {
-          if (part in activeBrakeParts && abs(body.vx) > 0.4f) {
-            h += (part.brakeForce * 0.22f + abs(body.vx) * 2.1f) * totalDt
           }
         } else if (
           (part.type == VehiclePartType.ELECTRICAL_MOTOR || part.type == VehiclePartType.COMBUSTION_ENGINE) &&
@@ -1307,6 +1558,19 @@ object RigidBodySolver {
           submergedRatio = round3(body.submergedRatio),
           suspensionCompressions = if (body.suspensionCompressions.isEmpty()) emptyMap() else body.suspensionCompressions.toMap(),
           partWorldCenters = bodyWorldCenters,
+          partDurability = nextDurability,
+          brokenPartIds = nextBroken,
+          partAirStored = gasRes.partAirStored,
+          partPressurePsu = gasRes.partPressurePsu,
+          pistonExtensions = nextPistonExtensions,
+          springUnloadedIds = nextSpringUnloaded,
+          springExtensions = nextSpringExtensions,
+          explodedTntIds = nextExplodedTnt,
+          valveOpenByPart = nextValveOpen,
+          enclosedSpaces = gasRes.enclosedSpaces,
+          depthMeters = gasRes.depthMeters,
+          ambientWaterPressurePsu = gasRes.ambientWaterPressurePsu,
+          lightFactor = gasRes.lightFactor,
         )
       }
 
@@ -1361,7 +1625,6 @@ object RigidBodySolver {
       flywheelAnglesRad = rotNet.flywheelAnglesRad,
       propellerAnglesRad = allPropellerAngles,
       rotationalSupplyByPart = rotNet.supplyByPart,
-      brakeActiveByPart = brakeActiveByPart,
       clutchEngagedByPart = rotNet.clutchEngagedByPart,
       activeIonexThrust = activeIonexThrust,
       triggeredSeparatorIds = nextTriggeredSeparators,
@@ -1369,6 +1632,21 @@ object RigidBodySolver {
       seaRipples = activeRipples,
       vfxParticles = nextParticles,
       lastBubbleEmitTime = nextLastBubbleEmit,
+      partDurability = nextDurability,
+      brokenPartIds = nextBroken,
+      partAirStored = gasRes.partAirStored,
+      partPressurePsu = gasRes.partPressurePsu,
+      pistonExtensions = nextPistonExtensions,
+      springUnloadedIds = nextSpringUnloaded,
+      springExtensions = nextSpringExtensions,
+      explodedTntIds = nextExplodedTnt,
+      valveOpenByPart = nextValveOpen,
+      valveDirectionMap = gasRes.valveDirectionMap,
+      enclosedSpaces = gasRes.enclosedSpaces,
+      depthMeters = gasRes.depthMeters,
+      ambientWaterPressurePsu = gasRes.ambientWaterPressurePsu,
+      lightFactor = gasRes.lightFactor,
+      blastEvents = nextBlastEvents,
       bodies = nextBodyStates,
     )
   }
@@ -1787,7 +2065,7 @@ object RigidBodySolver {
     wheelCommands: Map<String, Pair<Float, Float>>,
     ionexCommands: Map<String, Pair<Float, Float>>,
     propellerCommands: Map<String, Float>,
-    wheelBrakingForce: Map<String, Float>,
+    enclosedSpaces: List<EnclosedSpaceInfo>,
     dt: Float,
     contacts: MutableList<ContactPoint>,
     layer: GroundsLayer,
@@ -1948,15 +2226,20 @@ object RigidBodySolver {
         body.casterFlipDir[ws.part.id] = if (bodyLocalVx > 0f) 1f else -1f
       }
 
-      val verts = ws.vertices
-      val vCount = verts.size
-      for (i in 0 until vCount) {
-        val v = verts[i]
-        addTerrainVertexContact(v, body, ws, contacts, layer)
-        val next = verts[(i + 1) % vCount]
-        if (hypot(next.x - v.x, next.y - v.y) > 1.25f) {
-          val mid = Vec2f((v.x + next.x) * 0.5f, (v.y + next.y) * 0.5f)
-          addTerrainVertexContact(mid, body, ws, contacts, layer)
+      // Skip static polygon bottom friction for Tracks so the flush driven rollers carry & propel the vehicle
+      val skipStaticVertices =
+        ws.part.type == VehiclePartType.TRACKS && ws.extraWheelCenters.isNotEmpty()
+      if (!skipStaticVertices) {
+        val verts = ws.vertices
+        val vCount = verts.size
+        for (i in 0 until vCount) {
+          val v = verts[i]
+          addTerrainVertexContact(v, body, ws, contacts, layer)
+          val next = verts[(i + 1) % vCount]
+          if (hypot(next.x - v.x, next.y - v.y) > 1.25f) {
+            val mid = Vec2f((v.x + next.x) * 0.5f, (v.y + next.y) * 0.5f)
+            addTerrainVertexContact(mid, body, ws, contacts, layer)
+          }
         }
       }
 
@@ -2126,20 +2409,15 @@ object RigidBodySolver {
           if (effMassT <= 1e-6f) continue
 
           val wheelCmd = if (c.isWheel && c.wheelPart != null) wheelCommands[c.wheelPart.id] else null
-          val brakeClamp = if (c.isWheel && c.wheelPart != null) wheelBrakingForce[c.wheelPart.id] else null
           val jt: Float =
-            if (brakeClamp != null && brakeClamp > 0f) {
-              val radius = max(c.wheelRadius, 0.35f)
-              val maxBrake = min(c.normalImpulseSum * 1.15f, (brakeClamp / radius) * dt * 2.1f)
-              (-vt / effMassT * 0.72f).coerceIn(-maxBrake, maxBrake)
-            } else if (wheelCmd != null) {
+            if (wheelCmd != null) {
               val (targetLinear, wheelTorque) = wheelCmd
               val radius = max(c.wheelRadius, 0.45f)
-              val gripCoef = if (c.wheelPart!!.type == VehiclePartType.TRACKS) 1.25f else 0.92f
+              val gripCoef = if (c.wheelPart!!.type == VehiclePartType.TRACKS) 1.32f else 0.92f
               val tractionLimit = c.normalImpulseSum * gripCoef
-              val motorLimit = (wheelTorque / radius) * dt * 1.85f
+              val motorLimit = (wheelTorque / radius) * dt * 1.95f
               val maxDrive = min(tractionLimit, motorLimit)
-              val desiredJt = (targetLinear - vt) / effMassT * 0.48f
+              val desiredJt = (targetLinear - vt) / effMassT * 0.50f
               if (iter == VELOCITY_ITERATIONS - 1) {
                 val slip = abs(targetLinear - vt)
                 body.wheelSlipAccum[c.wheelPart.id] = (body.wheelSlipAccum[c.wheelPart.id] ?: 0f) + slip
@@ -2149,6 +2427,7 @@ object RigidBodySolver {
               val coeff =
                 when {
                   c.wheelPart?.type == VehiclePartType.CASTER -> 0.03f
+                  c.wheelPart?.type == VehiclePartType.TRACKS -> 0.08f
                   c.isWheel -> 0.11f
                   else -> c.friction
                 }

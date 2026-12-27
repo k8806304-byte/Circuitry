@@ -596,8 +596,8 @@ object VehicleHitboxes {
             val topGrid = partTopDirectionGridDeg(part.effectiveRotationDeg)
             val axisGridX = -topGrid.y
             val axisGridY = topGrid.x
-            val rollerR = min(part.width, part.height) * 0.44f
-            val halfSpan = (max(part.width, part.height) * 0.5f - rollerR).coerceAtLeast(0.15f)
+            val rollerR = min(part.width, part.height) * 0.505f
+            val halfSpan = (max(part.width, part.height) * 0.5f - rollerR * 0.85f).coerceAtLeast(0.15f)
             listOf(-halfSpan, 0f, halfSpan).map { offset ->
               val gx = part.centerX + axisGridX * offset
               val gy = part.centerY + axisGridY * offset
@@ -619,7 +619,7 @@ object VehicleHitboxes {
               else -> 0f
             },
           extraWheelCentersLocal = extraRollers,
-          extraWheelRadius = if (isTracks) min(part.width, part.height) * 0.44f else 0f,
+          extraWheelRadius = if (isTracks) min(part.width, part.height) * 0.505f else 0f,
           restitution =
             when {
               isWheel || isCaster -> 0.14f

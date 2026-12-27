@@ -47,8 +47,10 @@ import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.Plumbing
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
@@ -95,28 +97,38 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.circuit.engine.physics.PressureEnclosedSolver
 import com.example.circuit.engine.physics.VehicleHitboxes
 import com.example.circuit.model.BuildToolMode
+import com.example.circuit.model.GasPortRole
+import com.example.circuit.model.PipeConnection
 import com.example.circuit.model.PulleyConnection
 import com.example.circuit.model.RotationPortRole
 import com.example.circuit.model.VehicleCategory
+import com.example.circuit.model.VehicleControlMode
 import com.example.circuit.model.VehiclePart
 import com.example.circuit.model.VehiclePartType
 import com.example.circuit.model.VehicleWeld
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.ActionRotateBlue
+import com.example.ui.theme.AirBagPlasticFill
+import com.example.ui.theme.AirBagPlasticStroke
+import com.example.ui.theme.AirPumpBlue
+import com.example.ui.theme.AirTankMetalFill
+import com.example.ui.theme.AirTankMetalStroke
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.AutoLayer2BackingFill
 import com.example.ui.theme.AutoLayer2BackingStroke
 import com.example.ui.theme.BorderActive
 import com.example.ui.theme.BorderSubtle
-import com.example.ui.theme.BrakeCaliperRed
-import com.example.ui.theme.BrakePadCopper
 import com.example.ui.theme.CasterForkSteel
 import com.example.ui.theme.ClutchViolet
 import com.example.ui.theme.CombustionRustOrange
+import com.example.ui.theme.DurabilityCriticalRed
+import com.example.ui.theme.DurabilityStressAmber
 import com.example.ui.theme.ErrorRed
+import com.example.ui.theme.FlywheelBackingSlate
 import com.example.ui.theme.FlywheelBrassGold
 import com.example.ui.theme.GridMajor
 import com.example.ui.theme.GridMinor
@@ -124,12 +136,19 @@ import com.example.ui.theme.IonTrailBlue
 import com.example.ui.theme.IonTrailCore
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.JointPivotTeal
+import com.example.ui.theme.ModeAccentArmament
 import com.example.ui.theme.ModeAccentBuild
+import com.example.ui.theme.ModeAccentPressure
 import com.example.ui.theme.ModeAccentRotation
 import com.example.ui.theme.MotorElectricBlue
 import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeVectorPurple
+import com.example.ui.theme.PipeHighlight
+import com.example.ui.theme.PipeTeal
+import com.example.ui.theme.PneumaticPistonRod
+import com.example.ui.theme.PneumaticPistonSlate
+import com.example.ui.theme.PressureMeterEmerald
 import com.example.ui.theme.PrismaticTrackCyan
 import com.example.ui.theme.PropellerBladeSilver
 import com.example.ui.theme.PulleyRopeAmber
@@ -137,14 +156,21 @@ import com.example.ui.theme.PulleyRopeShadow
 import com.example.ui.theme.ScaleHandleBlue
 import com.example.ui.theme.ScaleHandleRed
 import com.example.ui.theme.SeparatorAccentAmber
+import com.example.ui.theme.SpringLoadedGold
+import com.example.ui.theme.SpringLoadedLime
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfacePanel
 import com.example.ui.theme.SuspensionCoilMint
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.TntBandWhite
+import com.example.ui.theme.TntCrimson
 import com.example.ui.theme.TrackLinkHighlight
 import com.example.ui.theme.TrackSteelDark
+import com.example.ui.theme.ValveAmber
+import com.example.ui.theme.ValveClosedRed
+import com.example.ui.theme.ValveOpenGreen
 import com.example.ui.theme.VehicleBlockFill
 import com.example.ui.theme.VehicleBlockStroke
 import com.example.ui.theme.VehicleWedgeFill
@@ -176,9 +202,12 @@ fun VehicleBuildWorkspace(
   rotationStepDeg: Float = 90f,
   vehicleWelds: List<VehicleWeld>,
   vehiclePulleys: List<PulleyConnection> = emptyList(),
+  vehiclePipes: List<PipeConnection> = emptyList(),
+  controlMode: VehicleControlMode = VehicleControlMode.STANDARD,
   buildToolMode: BuildToolMode,
   pendingWeldPartId: String?,
   pendingConnectPartId: String? = null,
+  pendingPipePartId: String? = null,
   activeCategory: VehicleCategory,
   selectedPartType: VehiclePartType,
   cameraOffset: Offset,
@@ -192,6 +221,8 @@ fun VehicleBuildWorkspace(
   onWeldTogglePair: (String, String) -> Unit = { _, _ -> },
   onConnectTapPart: (String) -> Unit = {},
   onConnectTogglePair: (String, String) -> Unit = { _, _ -> },
+  onPipeTapPart: (String) -> Unit = {},
+  onPipeTogglePair: (String, String) -> Unit = { _, _ -> },
   onOpenConnectionsForPart: (String) -> Unit = {},
   onPlacePart: (VehiclePartType, Float, Float) -> Unit,
   onMovePart: (String, Float, Float) -> Unit,
@@ -215,16 +246,28 @@ fun VehicleBuildWorkspace(
   onUpdateWheelTorque: (Float) -> Unit = {},
   onUpdateWheelKeybinds: (String?, String?) -> Unit = { _, _ -> },
   onUpdateTrackKeybinds: (String?, String?) -> Unit = { _, _ -> },
-  onUpdateBrakeForce: (Float) -> Unit = {},
-  onUpdateBrakeMeltingPoint: (Float) -> Unit = {},
-  onUpdateBrakeKeybind: (String) -> Unit = {},
   onUpdatePropellerThrust: (Float) -> Unit = {},
   onUpdatePropellerPower: (Float) -> Unit = {},
   onUpdatePropellerKeybinds: (String?, String?) -> Unit = { _, _ -> },
   onUpdateMotorForce: (Float) -> Unit = {},
   onUpdateMotorKeybind: (String) -> Unit = {},
+  onUpdateMotorToggle: (Boolean) -> Unit = {},
   onUpdateClutchEngaged: (Boolean) -> Unit = {},
   onUpdateClutchKeybind: (String) -> Unit = {},
+  onUpdateClutchToggle: (Boolean) -> Unit = {},
+  onUpdateIsControllable: (Boolean) -> Unit = {},
+  onUpdateDurability: (Float) -> Unit = {},
+  onUpdatePistonHeight: (Float) -> Unit = {},
+  onUpdatePistonKeybind: (String) -> Unit = {},
+  onUpdatePistonToggle: (Boolean) -> Unit = {},
+  onUpdateValveKeybind: (String) -> Unit = {},
+  onUpdateValveToggle: (Boolean) -> Unit = {},
+  onUpdateValveOpen: (Boolean) -> Unit = {},
+  onUpdateSpringKeybind: (String) -> Unit = {},
+  onUpdateTntForce: (Float) -> Unit = {},
+  onUpdateTntRange: (Float) -> Unit = {},
+  onUpdateTntPower: (Float) -> Unit = {},
+  onUpdatePressureMeterTarget: (String) -> Unit = {},
   onPan: (Offset) -> Unit,
   onZoom: (Float) -> Unit,
   modifier: Modifier = Modifier,
@@ -258,9 +301,11 @@ fun VehicleBuildWorkspace(
       gridSnap = gridSnap,
       vehicleWelds = vehicleWelds,
       vehiclePulleys = vehiclePulleys,
+      vehiclePipes = vehiclePipes,
       buildToolMode = buildToolMode,
       pendingWeldPartId = pendingWeldPartId,
       pendingConnectPartId = pendingConnectPartId,
+      pendingPipePartId = pendingPipePartId,
       selectedPart = if (buildToolMode != BuildToolMode.MOVE) null else selectedPart,
       cameraOffset = cameraOffset,
       cellPx = cellPx,
@@ -274,11 +319,13 @@ fun VehicleBuildWorkspace(
         when (buildToolMode) {
           BuildToolMode.WELD -> if (partId != null) onWeldTapPart(partId)
           BuildToolMode.CONNECT -> if (partId != null) onConnectTapPart(partId)
+          BuildToolMode.PIPE -> if (partId != null) onPipeTapPart(partId)
           BuildToolMode.MOVE -> onSelectPart(partId)
         }
       },
       onWeldTogglePair = onWeldTogglePair,
       onConnectTogglePair = onConnectTogglePair,
+      onPipeTogglePair = onPipeTogglePair,
       onMovePart = onMovePart,
       onScaleHorizontally = onScaleHorizontally,
       onScaleVertically = onScaleVertically,
@@ -286,11 +333,12 @@ fun VehicleBuildWorkspace(
       onZoom = onZoom,
     )
 
-    // 1b. Left Vertical Ingrounds Tool Rail (Move / Weld / Connect)
+    // 1b. Left Vertical Ingrounds Tool Rail (Move / Weld / Connect / Pipe)
     VehicleBuildToolsRail(
       activeToolMode = buildToolMode,
       weldCount = vehicleWelds.size,
       pulleyCount = vehiclePulleys.size,
+      pipeCount = vehiclePipes.size,
       onSelectTool = onSelectBuildToolMode,
       modifier = Modifier.align(Alignment.CenterStart),
     )
@@ -356,9 +404,49 @@ fun VehicleBuildWorkspace(
           fontWeight = FontWeight.SemiBold,
         )
       }
+    } else if (buildToolMode == BuildToolMode.PIPE) {
+      Row(
+        modifier =
+          Modifier
+            .align(Alignment.TopCenter)
+            .statusBarsPadding()
+            .padding(top = 10.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(SurfacePanel.copy(alpha = 0.94f))
+            .border(1.dp, PipeTeal.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag("pipe_tool_hint_banner"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Plumbing,
+          contentDescription = null,
+          tint = PipeTeal,
+          modifier = Modifier.size(16.dp),
+        )
+        Text(
+          text =
+            if (pendingPipePartId == null) "Pipe: tap or drag gas port (Air Pump, Tank, Bag, Valve, Piston)"
+            else "Pipe: tap 2nd compatible gas port to link / unlink",
+          style = MaterialTheme.typography.labelMedium,
+          color = TextPrimary,
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
     }
 
     // 2. Top-Right Grid/Rotation Dropdown beside Configuration Panel
+    val pressureTargets =
+      remember(parts) {
+        val partTargets =
+          parts
+            .filter { it.type == VehiclePartType.AIR_TANK || it.type == VehiclePartType.AIR_BAG }
+            .map { it.id to "${it.type.shortLabel} #${it.tag}" }
+        val enclosedTargets =
+          PressureEnclosedSolver.detectEnclosedSpaces(parts).map { it.id to "ENC #${it.tag}" }
+        partTargets + enclosedTargets
+      }
     Row(
       modifier =
         Modifier
@@ -376,6 +464,7 @@ fun VehicleBuildWorkspace(
       )
       VehicleConfigCornerPanel(
         selectedPart = selectedPart,
+        pressureTargets = pressureTargets,
         onRotate = onRotateSelected,
         onOpenConnections = { selectedPart?.let { onOpenConnectionsForPart(it.id) } },
         onDelete = onDeleteSelected,
@@ -393,22 +482,35 @@ fun VehicleBuildWorkspace(
         onUpdateWheelTorque = onUpdateWheelTorque,
         onUpdateWheelKeybinds = onUpdateWheelKeybinds,
         onUpdateTrackKeybinds = onUpdateTrackKeybinds,
-        onUpdateBrakeForce = onUpdateBrakeForce,
-        onUpdateBrakeMeltingPoint = onUpdateBrakeMeltingPoint,
-        onUpdateBrakeKeybind = onUpdateBrakeKeybind,
         onUpdatePropellerThrust = onUpdatePropellerThrust,
         onUpdatePropellerPower = onUpdatePropellerPower,
         onUpdatePropellerKeybinds = onUpdatePropellerKeybinds,
         onUpdateMotorForce = onUpdateMotorForce,
         onUpdateMotorKeybind = onUpdateMotorKeybind,
+        onUpdateMotorToggle = onUpdateMotorToggle,
         onUpdateClutchEngaged = onUpdateClutchEngaged,
         onUpdateClutchKeybind = onUpdateClutchKeybind,
+        onUpdateClutchToggle = onUpdateClutchToggle,
+        onUpdateIsControllable = onUpdateIsControllable,
+        onUpdateDurability = onUpdateDurability,
+        onUpdatePistonHeight = onUpdatePistonHeight,
+        onUpdatePistonKeybind = onUpdatePistonKeybind,
+        onUpdatePistonToggle = onUpdatePistonToggle,
+        onUpdateValveKeybind = onUpdateValveKeybind,
+        onUpdateValveToggle = onUpdateValveToggle,
+        onUpdateValveOpen = onUpdateValveOpen,
+        onUpdateSpringKeybind = onUpdateSpringKeybind,
+        onUpdateTntForce = onUpdateTntForce,
+        onUpdateTntRange = onUpdateTntRange,
+        onUpdateTntPower = onUpdateTntPower,
+        onUpdatePressureMeterTarget = onUpdatePressureMeterTarget,
       )
     }
 
     // 3. Bottom Build Menu Dock (centered compact tray, reserving bottom-right for global utilities)
     VehicleBuildBottomDock(
       activeBuildLayer = activeBuildLayer,
+      controlMode = controlMode,
       activeCategory = activeCategory,
       selectedPartType = selectedPartType,
       onSelectCategory = onSelectCategory,
@@ -461,6 +563,7 @@ private fun VehicleBuildToolsRail(
   activeToolMode: BuildToolMode,
   weldCount: Int,
   pulleyCount: Int,
+  pipeCount: Int,
   onSelectTool: (BuildToolMode) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -502,6 +605,15 @@ private fun VehicleBuildToolsRail(
       testTag = "build_tool_connect",
       onClick = { onSelectTool(BuildToolMode.CONNECT) },
       icon = Icons.Rounded.Sync,
+    )
+    BuildToolRailButton(
+      selected = activeToolMode == BuildToolMode.PIPE,
+      accent = PipeTeal,
+      contentDescription = "Pipe Tool (Air / Pressure)",
+      badgeText = if (pipeCount > 0) pipeCount.toString() else null,
+      testTag = "build_tool_pipe",
+      onClick = { onSelectTool(BuildToolMode.PIPE) },
+      icon = Icons.Rounded.Plumbing,
     )
   }
 }
@@ -564,9 +676,11 @@ private fun VehicleBuildCanvas(
   parts: List<VehiclePart>,
   vehicleWelds: List<VehicleWeld>,
   vehiclePulleys: List<PulleyConnection> = emptyList(),
+  vehiclePipes: List<PipeConnection> = emptyList(),
   buildToolMode: BuildToolMode,
   pendingWeldPartId: String?,
   pendingConnectPartId: String? = null,
+  pendingPipePartId: String? = null,
   selectedPart: VehiclePart?,
   cameraOffset: Offset,
   cellPx: Float,
@@ -578,6 +692,7 @@ private fun VehicleBuildCanvas(
   onTapPart: (String?) -> Unit,
   onWeldTogglePair: (String, String) -> Unit,
   onConnectTogglePair: (String, String) -> Unit = { _, _ -> },
+  onPipeTogglePair: (String, String) -> Unit = { _, _ -> },
   onMovePart: (String, Float, Float) -> Unit,
   onScaleHorizontally: (Float, Boolean) -> Unit,
   onScaleVertically: (Float, Boolean) -> Unit,
@@ -593,6 +708,7 @@ private fun VehicleBuildCanvas(
   val latestOnTapPart by rememberUpdatedState(onTapPart)
   val latestOnWeldTogglePair by rememberUpdatedState(onWeldTogglePair)
   val latestOnConnectTogglePair by rememberUpdatedState(onConnectTogglePair)
+  val latestOnPipeTogglePair by rememberUpdatedState(onPipeTogglePair)
   val latestOnMovePart by rememberUpdatedState(onMovePart)
   val latestOnScaleH by rememberUpdatedState(onScaleHorizontally)
   val latestOnScaleV by rememberUpdatedState(onScaleVertically)
@@ -602,6 +718,8 @@ private fun VehicleBuildCanvas(
   var weldDragPointerPx by remember { mutableStateOf<Offset?>(null) }
   var connectDragFromPartId by remember { mutableStateOf<String?>(null) }
   var connectDragPointerPx by remember { mutableStateOf<Offset?>(null) }
+  var pipeDragFromPartId by remember { mutableStateOf<String?>(null) }
+  var pipeDragPointerPx by remember { mutableStateOf<Offset?>(null) }
   val handleSpacingPx = with(LocalDensity.current) { 20.dp.toPx() }
   val handleHitRadius = with(LocalDensity.current) { 34.dp.toPx() }
   val scratchPath = remember { Path() }
@@ -680,6 +798,12 @@ private fun VehicleBuildCanvas(
                       connectDragPointerPx = down.position
                     }
                   }
+                  BuildToolMode.PIPE -> {
+                    if (hit.type.gasRole != GasPortRole.NONE) {
+                      pipeDragFromPartId = hit.id
+                      pipeDragPointerPx = down.position
+                    }
+                  }
                 }
               }
             }
@@ -755,11 +879,14 @@ private fun VehicleBuildCanvas(
                     ActiveScaleHandle.NONE -> {
                       val wOriginId = weldDragFromPartId
                       val cOriginId = connectDragFromPartId
+                      val pOriginId = pipeDragFromPartId
                       val movingId = dragPartId
                       if (latestToolMode == BuildToolMode.WELD && wOriginId != null) {
                         weldDragPointerPx = primary.position
                       } else if (latestToolMode == BuildToolMode.CONNECT && cOriginId != null) {
                         connectDragPointerPx = primary.position
+                      } else if (latestToolMode == BuildToolMode.PIPE && pOriginId != null) {
+                        pipeDragPointerPx = primary.position
                       } else if (movingId != null) {
                         val dxGrid = (primary.position.x - down.position.x) / cPx
                         val dyGrid = (primary.position.y - down.position.y) / cPx
@@ -781,10 +908,14 @@ private fun VehicleBuildCanvas(
             val finalWeldPtr = weldDragPointerPx
             val finalConnectOrigin = connectDragFromPartId
             val finalConnectPtr = connectDragPointerPx
+            val finalPipeOrigin = pipeDragFromPartId
+            val finalPipePtr = pipeDragPointerPx
             weldDragFromPartId = null
             weldDragPointerPx = null
             connectDragFromPartId = null
             connectDragPointerPx = null
+            pipeDragFromPartId = null
+            pipeDragPointerPx = null
 
             if (movedPastSlop && !wasMultiTouch && latestToolMode == BuildToolMode.WELD && finalWeldOrigin != null && finalWeldPtr != null) {
               val wxEnd = (finalWeldPtr.x - ox0) / cPx0
@@ -806,6 +937,17 @@ private fun VehicleBuildCanvas(
               }
               if (target != null) {
                 latestOnConnectTogglePair(finalConnectOrigin, target.id)
+              }
+            } else if (movedPastSlop && !wasMultiTouch && latestToolMode == BuildToolMode.PIPE && finalPipeOrigin != null && finalPipePtr != null) {
+              val wxEnd = (finalPipePtr.x - ox0) / cPx0
+              val wyEnd = (finalPipePtr.y - oy0) / cPx0
+              val target = latestParts.lastOrNull {
+                it.buildLayer == 1 &&
+                  it.id != finalPipeOrigin &&
+                  it.containsPoint(wxEnd, wyEnd, padding = 0.35f)
+              }
+              if (target != null) {
+                latestOnPipeTogglePair(finalPipeOrigin, target.id)
               }
             } else if (!movedPastSlop && !wasMultiTouch) {
               val wx = (down.position.x - ox0) / cPx0
@@ -867,7 +1009,10 @@ private fun VehicleBuildCanvas(
     for (part in parts) {
       if (part.buildLayer != 1) continue
       val isSelected =
-        selectedPart?.id == part.id || pendingWeldPartId == part.id || pendingConnectPartId == part.id
+        selectedPart?.id == part.id ||
+          pendingWeldPartId == part.id ||
+          pendingConnectPartId == part.id ||
+          pendingPipePartId == part.id
       val topLeft = Offset(ox + part.gridX * cellPx, oy + part.gridY * cellPx)
       val partSize = Size(part.width * cellPx, part.height * cellPx)
       drawVehiclePartVisual(
@@ -987,6 +1132,66 @@ private fun VehicleBuildCanvas(
       }
     }
 
+    // V2.9: Draw Pipe connections between gas/air/pressure parts
+    for (pipe in vehiclePipes) {
+      val a = partsById[pipe.fromPartId] ?: continue
+      val b = partsById[pipe.toPartId] ?: continue
+      val pa = Offset(ox + a.centerX * cellPx, oy + a.centerY * cellPx)
+      val pb = Offset(ox + b.centerX * cellPx, oy + b.centerY * cellPx)
+      drawLine(
+        color = PipeTeal.copy(alpha = 0.9f),
+        start = pa,
+        end = pb,
+        strokeWidth = 6.5f,
+        cap = StrokeCap.Round,
+      )
+      drawLine(
+        color = PipeHighlight.copy(alpha = 0.7f),
+        start = pa,
+        end = pb,
+        strokeWidth = 2.2f,
+        cap = StrokeCap.Round,
+      )
+      drawCircle(color = AmoledBlack, radius = 6.5f, center = pa)
+      drawCircle(color = PipeTeal, radius = 4.4f, center = pa)
+      drawCircle(color = AmoledBlack, radius = 6.5f, center = pb)
+      drawCircle(color = PipeTeal, radius = 4.4f, center = pb)
+    }
+
+    // Pipe Tool Mode: draw port dots only on pressure/gas-capable parts
+    if (buildToolMode == BuildToolMode.PIPE) {
+      for (part in parts) {
+        if (part.buildLayer != 1 || part.type.gasRole == GasPortRole.NONE) continue
+        val pc = Offset(ox + part.centerX * cellPx, oy + part.centerY * cellPx)
+        val isOrigin = pendingPipePartId == part.id || pipeDragFromPartId == part.id
+        val portColor =
+          when {
+            isOrigin -> AccentCyan
+            part.type.gasRole == GasPortRole.SOURCE -> AirPumpBlue
+            part.type.gasRole == GasPortRole.STORAGE -> PipeTeal
+            part.type.gasRole == GasPortRole.VALVE -> ValveAmber
+            part.type.gasRole == GasPortRole.CONSUMER -> PneumaticPistonRod
+            else -> PressureMeterEmerald
+          }
+        drawCircle(color = AmoledBlack, radius = if (isOrigin) 13.5f else 10.5f, center = pc)
+        drawCircle(color = portColor, radius = if (isOrigin) 10.5f else 7.6f, center = pc)
+        drawCircle(color = Color.White.copy(alpha = 0.9f), radius = if (isOrigin) 10.5f else 7.6f, center = pc, style = Stroke(1.8f))
+      }
+      val dragOrigin = pipeDragFromPartId?.let { partsById[it] }
+      val dragPtr = pipeDragPointerPx
+      if (dragOrigin != null && dragPtr != null) {
+        val start = Offset(ox + dragOrigin.centerX * cellPx, oy + dragOrigin.centerY * cellPx)
+        drawLine(
+          color = PipeHighlight,
+          start = start,
+          end = dragPtr,
+          strokeWidth = 4.0f,
+          pathEffect = weldDashEffect,
+        )
+        drawCircle(color = PipeTeal, radius = 6.5f, center = dragPtr)
+      }
+    }
+
     // Draw tray drag-and-drop preview ghost snapped to Grid setting
     if (trayGhostType != null && trayGhostGrid != null) {
       val snap = gridSnap.coerceAtLeast(0.125f)
@@ -1103,13 +1308,17 @@ fun DrawScope.drawVehiclePartVisual(
   alphaMultiplier: Float = 1f,
   suspensionCompression: Float = 0f,
   casterFlipDir: Float = 1f,
-  brakeActive: Boolean = false,
   clutchEngaged: Boolean = true,
   rotationalSupply: Float = 0f,
   showAutoLayer2Backing: Boolean = false,
   flywheelAngleRad: Float = 0f,
   propellerAngleRad: Float = 0f,
   prismaticOffsetRatio: Float = 0f,
+  pistonExtension: Float = 0f,
+  springExtension: Float = 0f,
+  valveOpen: Boolean = part.valveOpen,
+  pressureRatio: Float = 0f,
+  durabilityRatio: Float = 1f,
 ) {
   val strokeColor = (if (isSelected) AccentCyan else VehicleBlockStroke).copy(alpha = alphaMultiplier)
   val strokeWidth = if (isSelected) 2.6f else 1.5f
@@ -1153,7 +1362,6 @@ fun DrawScope.drawVehiclePartVisual(
         )
       }
       VehiclePartType.WHEEL_2X2,
-      VehiclePartType.FLYWHEEL,
       VehiclePartType.CASTER,
       -> {
         val r = minOf(partSize.width, partSize.height) * 0.44f
@@ -1878,38 +2086,274 @@ fun DrawScope.drawVehiclePartVisual(
       }
     }
 
-    VehiclePartType.BRAKES -> {
+    VehiclePartType.PNEUMATIC_PISTON -> {
       val fillAlpha = alphaMultiplier
-      val heatNorm = ((partHeat - 2f) / 110f).coerceIn(0f, 1f)
-      val activeTint = if (brakeActive || heatNorm > 0.25f) BrakeCaliperRed else VehicleBlockFill
+      val ext = pistonExtension.coerceIn(0f, part.pistonTargetHeight.coerceAtLeast(1f))
+      val rodLenPx = (ext * scaleY).coerceAtLeast(0f)
+      // Base cylinder
       drawRoundRect(
-        color = activeTint.copy(alpha = (if (brakeActive) 0.45f else 0.92f) * fillAlpha),
-        topLeft = topLeft,
-        size = partSize,
-        cornerRadius = CornerRadius(5f),
+        color = PneumaticPistonSlate.copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x + partSize.width * 0.1f, topLeft.y + partSize.height * 0.25f),
+        size = Size(partSize.width * 0.8f, partSize.height * 0.72f),
+        cornerRadius = CornerRadius(4f),
       )
       drawRoundRect(
-        color = (if (isSelected) AccentCyan else BrakeCaliperRed).copy(alpha = fillAlpha),
+        color = (if (isSelected) AccentCyan else PipeTeal).copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x + partSize.width * 0.1f, topLeft.y + partSize.height * 0.25f),
+        size = Size(partSize.width * 0.8f, partSize.height * 0.72f),
+        cornerRadius = CornerRadius(4f),
+        style = Stroke(width = strokeWidth),
+      )
+      // Air hose inlet collar
+      drawCircle(
+        color = PipeTeal.copy(alpha = fillAlpha),
+        radius = minOf(partSize.width, partSize.height) * 0.14f,
+        center = Offset(topLeft.x + partSize.width * 0.5f, topLeft.y + partSize.height * 0.62f),
+      )
+      // Extending piston rod & head plate
+      drawRoundRect(
+        color = PneumaticPistonRod.copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x + partSize.width * 0.36f, topLeft.y - rodLenPx + partSize.height * 0.14f),
+        size = Size(partSize.width * 0.28f, rodLenPx + partSize.height * 0.22f),
+        cornerRadius = CornerRadius(2f),
+      )
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else CasterForkSteel).copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x + partSize.width * 0.04f, topLeft.y - rodLenPx),
+        size = Size(partSize.width * 0.92f, partSize.height * 0.22f),
+        cornerRadius = CornerRadius(3f),
+      )
+    }
+
+    VehiclePartType.AIR_PUMP -> {
+      val fillAlpha = alphaMultiplier
+      drawRoundRect(
+        color = AirPumpBlue.copy(alpha = 0.88f * fillAlpha),
         topLeft = topLeft,
         size = partSize,
-        cornerRadius = CornerRadius(5f),
+        cornerRadius = CornerRadius(6f),
+      )
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else PipeHighlight).copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(6f),
+        style = Stroke(width = strokeWidth),
+      )
+      val cx = topLeft.x + partSize.width * 0.5f
+      val cy = topLeft.y + partSize.height * 0.5f
+      val r = minOf(partSize.width, partSize.height) * 0.3f
+      drawCircle(color = AmoledBlack.copy(alpha = 0.55f * fillAlpha), radius = r, center = Offset(cx, cy))
+      for (i in 0 until 3) {
+        val a = flywheelAngleRad + i * (2f * PI.toFloat() / 3f)
+        drawLine(
+          color = PipeHighlight.copy(alpha = fillAlpha),
+          start = Offset(cx, cy),
+          end = Offset(cx + cos(a) * r * 0.85f, cy + sin(a) * r * 0.85f),
+          strokeWidth = 2.6f,
+          cap = StrokeCap.Round,
+        )
+      }
+      drawCircle(color = PipeTeal.copy(alpha = fillAlpha), radius = r * 0.26f, center = Offset(cx, cy))
+    }
+
+    VehiclePartType.AIR_BAG -> {
+      val fillAlpha = alphaMultiplier
+      val inflate = (pressureRatio.coerceIn(0f, 1.3f)) * 0.08f
+      val bagFill = if (pressureRatio > 0.85f) lerp(AirBagPlasticFill, DurabilityCriticalRed, ((pressureRatio - 0.85f) * 3f).coerceIn(0f, 1f)) else AirBagPlasticFill
+      val bagStroke = if (isSelected) AccentCyan else if (pressureRatio > 0.85f) DurabilityCriticalRed else AirBagPlasticStroke
+      drawRoundRect(
+        color = bagFill.copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x - partSize.width * inflate * 0.5f, topLeft.y - partSize.height * inflate * 0.5f),
+        size = Size(partSize.width * (1f + inflate), partSize.height * (1f + inflate)),
+        cornerRadius = CornerRadius(minOf(partSize.width, partSize.height) * 0.36f),
+      )
+      drawRoundRect(
+        color = bagStroke.copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x - partSize.width * inflate * 0.5f, topLeft.y - partSize.height * inflate * 0.5f),
+        size = Size(partSize.width * (1f + inflate), partSize.height * (1f + inflate)),
+        cornerRadius = CornerRadius(minOf(partSize.width, partSize.height) * 0.36f),
+        style = Stroke(width = strokeWidth + 0.3f),
+      )
+      // Fill gauge bar
+      val barH = (partSize.height * 0.56f) * pressureRatio.coerceIn(0f, 1f)
+      drawRoundRect(
+        color = PipeTeal.copy(alpha = 0.7f * fillAlpha),
+        topLeft = Offset(topLeft.x + partSize.width * 0.38f, topLeft.y + partSize.height * 0.78f - barH),
+        size = Size(partSize.width * 0.24f, barH.coerceAtLeast(2f)),
+        cornerRadius = CornerRadius(2f),
+      )
+    }
+
+    VehiclePartType.AIR_TANK -> {
+      val fillAlpha = alphaMultiplier
+      val tankStroke = if (isSelected) AccentCyan else if (pressureRatio > 0.85f) DurabilityCriticalRed else AirTankMetalStroke
+      drawRoundRect(
+        color = AirTankMetalFill.copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x + partSize.width * 0.06f, topLeft.y + partSize.height * 0.04f),
+        size = Size(partSize.width * 0.88f, partSize.height * 0.92f),
+        cornerRadius = CornerRadius(minOf(partSize.width, partSize.height) * 0.28f),
+      )
+      // Reinforcing metal ribs
+      val ribColor = AirTankMetalStroke.copy(alpha = 0.5f * fillAlpha)
+      drawLine(ribColor, Offset(topLeft.x + partSize.width * 0.08f, topLeft.y + partSize.height * 0.34f), Offset(topLeft.x + partSize.width * 0.92f, topLeft.y + partSize.height * 0.34f), 2.2f)
+      drawLine(ribColor, Offset(topLeft.x + partSize.width * 0.08f, topLeft.y + partSize.height * 0.66f), Offset(topLeft.x + partSize.width * 0.92f, topLeft.y + partSize.height * 0.66f), 2.2f)
+      // Pressure bar on center
+      val barH = (partSize.height * 0.64f) * pressureRatio.coerceIn(0f, 1f)
+      val barColor = if (pressureRatio > 0.85f) DurabilityCriticalRed else PipeHighlight
+      drawRoundRect(
+        color = barColor.copy(alpha = 0.8f * fillAlpha),
+        topLeft = Offset(topLeft.x + partSize.width * 0.42f, topLeft.y + partSize.height * 0.82f - barH),
+        size = Size(partSize.width * 0.16f, barH.coerceAtLeast(2f)),
+        cornerRadius = CornerRadius(2f),
+      )
+      drawRoundRect(
+        color = tankStroke.copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x + partSize.width * 0.06f, topLeft.y + partSize.height * 0.04f),
+        size = Size(partSize.width * 0.88f, partSize.height * 0.92f),
+        cornerRadius = CornerRadius(minOf(partSize.width, partSize.height) * 0.28f),
         style = Stroke(width = strokeWidth + 0.4f),
       )
-      // Concave C-caliper jaw and copper friction pads clamping inward when brakeActive
-      val padInset = if (brakeActive) 0.14f else 0.06f
-      val padColor = (if (brakeActive) ErrorRed else BrakePadCopper).copy(alpha = fillAlpha)
+    }
+
+    VehiclePartType.VALVE -> {
+      val fillAlpha = alphaMultiplier
+      val bodyColor = (if (valveOpen) ValveOpenGreen else ValveClosedRed).copy(alpha = fillAlpha)
       drawRoundRect(
-        color = padColor,
-        topLeft = Offset(topLeft.x + partSize.width * (0.18f + padInset), topLeft.y + partSize.height * 0.15f),
-        size = Size(partSize.width * 0.18f, partSize.height * 0.7f),
+        color = VehicleBlockFill.copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+      )
+      // Horizontal pipe channel
+      drawRect(
+        color = PipeTeal.copy(alpha = 0.72f * fillAlpha),
+        topLeft = Offset(topLeft.x, topLeft.y + partSize.height * 0.36f),
+        size = Size(partSize.width, partSize.height * 0.28f),
+      )
+      // Center valve wheel indicator
+      val cx = topLeft.x + partSize.width * 0.5f
+      val cy = topLeft.y + partSize.height * 0.5f
+      val r = minOf(partSize.width, partSize.height) * 0.30f
+      drawCircle(color = AmoledBlack.copy(alpha = 0.75f * fillAlpha), radius = r, center = Offset(cx, cy))
+      drawCircle(color = bodyColor, radius = r * 0.76f, center = Offset(cx, cy), style = Stroke(width = 3.2f))
+      if (valveOpen) {
+        drawLine(bodyColor, Offset(cx - r * 0.75f, cy), Offset(cx + r * 0.75f, cy), 3f, cap = StrokeCap.Round)
+      } else {
+        drawLine(bodyColor, Offset(cx, cy - r * 0.75f), Offset(cx, cy + r * 0.75f), 3f, cap = StrokeCap.Round)
+      }
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else ValveAmber).copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+        style = Stroke(width = strokeWidth),
+      )
+    }
+
+    VehiclePartType.SPRING_LOADED -> {
+      val fillAlpha = alphaMultiplier
+      val ext = springExtension.coerceIn(0f, 1f)
+      val extPx = ext * partSize.height
+      // Base plate
+      drawRoundRect(
+        color = VehicleBlockFill.copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x + partSize.width * 0.08f, topLeft.y + partSize.height * 0.72f),
+        size = Size(partSize.width * 0.84f, partSize.height * 0.26f),
         cornerRadius = CornerRadius(3f),
       )
-      drawRoundRect(
-        color = padColor,
-        topLeft = Offset(topLeft.x + partSize.width * (0.64f - padInset), topLeft.y + partSize.height * 0.15f),
-        size = Size(partSize.width * 0.18f, partSize.height * 0.7f),
-        cornerRadius = CornerRadius(3f),
+      // Zigzag spring coil stretching with springExtension (1 -> 2 blocks)
+      val coilTop = topLeft.y + partSize.height * 0.24f - extPx
+      val coilBot = topLeft.y + partSize.height * 0.74f
+      val springPath = scratchPath?.apply { reset() } ?: Path()
+      val zigs = 4
+      springPath.moveTo(topLeft.x + partSize.width * 0.5f, coilBot)
+      for (i in 1..zigs) {
+        val t = i.toFloat() / zigs.toFloat()
+        val y = coilBot + (coilTop - coilBot) * t
+        val x = if (i % 2 == 1) topLeft.x + partSize.width * 0.22f else topLeft.x + partSize.width * 0.78f
+        springPath.lineTo(x, y)
+      }
+      springPath.lineTo(topLeft.x + partSize.width * 0.5f, coilTop)
+      drawPath(
+        path = springPath,
+        color = (if (ext > 0.1f) SpringLoadedLime else SpringLoadedGold).copy(alpha = fillAlpha),
+        style = Stroke(width = 3f, cap = StrokeCap.Round),
       )
+      // Top arrow plate pointing up (unloads toward arrow)
+      val headY = topLeft.y - extPx
+      val arrowPath = Path().apply {
+        moveTo(topLeft.x + partSize.width * 0.5f, headY)
+        lineTo(topLeft.x + partSize.width * 0.86f, headY + partSize.height * 0.26f)
+        lineTo(topLeft.x + partSize.width * 0.14f, headY + partSize.height * 0.26f)
+        close()
+      }
+      drawPath(arrowPath, color = (if (ext > 0.1f) SpringLoadedLime else SpringLoadedGold).copy(alpha = fillAlpha))
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else SpringLoadedGold).copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(4f),
+        style = Stroke(width = if (isSelected) strokeWidth else 1.2f),
+      )
+    }
+
+    VehiclePartType.TNT -> {
+      val fillAlpha = alphaMultiplier
+      drawRoundRect(
+        color = TntCrimson.copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(4f),
+      )
+      // Subtle stick seams
+      val seam = AmoledBlack.copy(alpha = 0.35f * fillAlpha)
+      drawLine(seam, Offset(topLeft.x + partSize.width * 0.33f, topLeft.y), Offset(topLeft.x + partSize.width * 0.33f, topLeft.y + partSize.height), 1.6f)
+      drawLine(seam, Offset(topLeft.x + partSize.width * 0.67f, topLeft.y), Offset(topLeft.x + partSize.width * 0.67f, topLeft.y + partSize.height), 1.6f)
+      // White center label band
+      drawRect(
+        color = TntBandWhite.copy(alpha = 0.94f * fillAlpha),
+        topLeft = Offset(topLeft.x, topLeft.y + partSize.height * 0.32f),
+        size = Size(partSize.width, partSize.height * 0.36f),
+      )
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else ErrorRed).copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(4f),
+        style = Stroke(width = strokeWidth + 0.2f),
+      )
+    }
+
+    VehiclePartType.PRESSURE_METER -> {
+      val fillAlpha = alphaMultiplier
+      val cx = topLeft.x + partSize.width * 0.5f
+      val cy = topLeft.y + partSize.height * 0.5f
+      val r = minOf(partSize.width, partSize.height) * 0.44f
+      drawRoundRect(
+        color = VehicleBlockFill.copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(6f),
+      )
+      drawCircle(color = AmoledBlack.copy(alpha = 0.8f * fillAlpha), radius = r, center = Offset(cx, cy))
+      drawCircle(
+        color = (if (isSelected) AccentCyan else PressureMeterEmerald).copy(alpha = fillAlpha),
+        radius = r,
+        center = Offset(cx, cy),
+        style = Stroke(width = 2.4f),
+      )
+      // Needle sweeps -135deg to +135deg with pressureRatio
+      val needleRad = Math.toRadians((-135.0 + 270.0 * pressureRatio.coerceIn(0f, 1f))).toFloat()
+      val nColor = if (pressureRatio > 0.85f) DurabilityCriticalRed else PressureMeterEmerald
+      drawLine(
+        color = nColor.copy(alpha = fillAlpha),
+        start = Offset(cx, cy),
+        end = Offset(cx + cos(needleRad) * r * 0.72f, cy + sin(needleRad) * r * 0.72f),
+        strokeWidth = 2.6f,
+        cap = StrokeCap.Round,
+      )
+      drawCircle(color = TextPrimary.copy(alpha = fillAlpha), radius = r * 0.14f, center = Offset(cx, cy))
     }
 
     VehiclePartType.PROPELLER -> {
@@ -2116,7 +2560,21 @@ fun DrawScope.drawVehiclePartVisual(
 
     VehiclePartType.FLYWHEEL -> {
       val fillAlpha = alphaMultiplier
-      val outerR = minOf(partSize.width, partSize.height) * 0.47f
+      // V2.9: Solid square block background behind the machined steel flywheel
+      drawRoundRect(
+        color = FlywheelBackingSlate.copy(alpha = 0.94f * fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+      )
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else VehicleBlockStroke).copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+        style = Stroke(width = if (isSelected) 2.2f else 1.2f),
+      )
+      val outerR = minOf(partSize.width, partSize.height) * 0.42f
       val center = Offset(topLeft.x + partSize.width * 0.5f, topLeft.y + partSize.height * 0.5f)
       val rimThick = (outerR * 0.28f).coerceAtLeast(3.5f)
       // Recessed all-steel machined disc web (zero black rubber)
@@ -2156,6 +2614,30 @@ fun DrawScope.drawVehiclePartVisual(
       drawCircle(color = CasterForkSteel.copy(alpha = fillAlpha), radius = outerR * 0.28f, center = center)
       drawCircle(color = PropellerBladeSilver.copy(alpha = fillAlpha), radius = outerR * 0.15f, center = center)
     }
+  }
+  // V2.9: Subtle durability stress/crack overlay when damaged
+  if (durabilityRatio < 0.6f) {
+    val stressColor = if (durabilityRatio < 0.3f) DurabilityCriticalRed else DurabilityStressAmber
+    val stressAlpha = ((0.6f - durabilityRatio) / 0.6f).coerceIn(0f, 1f) * 0.45f * alphaMultiplier
+    drawRoundRect(
+      color = stressColor.copy(alpha = stressAlpha),
+      topLeft = topLeft,
+      size = partSize,
+      cornerRadius = CornerRadius(4f),
+      style = Stroke(width = 2.0f),
+    )
+    drawLine(
+      color = stressColor.copy(alpha = stressAlpha * 1.4f),
+      start = Offset(topLeft.x + partSize.width * 0.22f, topLeft.y + partSize.height * 0.18f),
+      end = Offset(topLeft.x + partSize.width * 0.56f, topLeft.y + partSize.height * 0.54f),
+      strokeWidth = 1.6f,
+    )
+    drawLine(
+      color = stressColor.copy(alpha = stressAlpha * 1.4f),
+      start = Offset(topLeft.x + partSize.width * 0.56f, topLeft.y + partSize.height * 0.54f),
+      end = Offset(topLeft.x + partSize.width * 0.78f, topLeft.y + partSize.height * 0.42f),
+      strokeWidth = 1.4f,
+    )
   }
   }
   if (needsCustomRotate && customDeg != null) {
@@ -2319,6 +2801,7 @@ private fun CompactArrowValueChanger(
 @Composable
 private fun VehicleConfigCornerPanel(
   selectedPart: VehiclePart?,
+  pressureTargets: List<Pair<String, String>> = emptyList(),
   onRotate: () -> Unit,
   onOpenConnections: () -> Unit,
   onDelete: () -> Unit,
@@ -2336,16 +2819,28 @@ private fun VehicleConfigCornerPanel(
   onUpdateWheelTorque: (Float) -> Unit = {},
   onUpdateWheelKeybinds: (String?, String?) -> Unit = { _, _ -> },
   onUpdateTrackKeybinds: (String?, String?) -> Unit = { _, _ -> },
-  onUpdateBrakeForce: (Float) -> Unit = {},
-  onUpdateBrakeMeltingPoint: (Float) -> Unit = {},
-  onUpdateBrakeKeybind: (String) -> Unit = {},
   onUpdatePropellerThrust: (Float) -> Unit = {},
   onUpdatePropellerPower: (Float) -> Unit = {},
   onUpdatePropellerKeybinds: (String?, String?) -> Unit = { _, _ -> },
   onUpdateMotorForce: (Float) -> Unit = {},
   onUpdateMotorKeybind: (String) -> Unit = {},
+  onUpdateMotorToggle: (Boolean) -> Unit = {},
   onUpdateClutchEngaged: (Boolean) -> Unit = {},
   onUpdateClutchKeybind: (String) -> Unit = {},
+  onUpdateClutchToggle: (Boolean) -> Unit = {},
+  onUpdateIsControllable: (Boolean) -> Unit = {},
+  onUpdateDurability: (Float) -> Unit = {},
+  onUpdatePistonHeight: (Float) -> Unit = {},
+  onUpdatePistonKeybind: (String) -> Unit = {},
+  onUpdatePistonToggle: (Boolean) -> Unit = {},
+  onUpdateValveKeybind: (String) -> Unit = {},
+  onUpdateValveToggle: (Boolean) -> Unit = {},
+  onUpdateValveOpen: (Boolean) -> Unit = {},
+  onUpdateSpringKeybind: (String) -> Unit = {},
+  onUpdateTntForce: (Float) -> Unit = {},
+  onUpdateTntRange: (Float) -> Unit = {},
+  onUpdateTntPower: (Float) -> Unit = {},
+  onUpdatePressureMeterTarget: (String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   Column(
@@ -2471,7 +2966,7 @@ private fun VehicleConfigCornerPanel(
           testTag = "config_wheel_torque_slider",
           onValueChange = onUpdateWheelTorque,
         )
-        if (selectedPart.type == VehiclePartType.WHEEL_2X2) {
+        if (selectedPart.isControllable && selectedPart.type == VehiclePartType.WHEEL_2X2) {
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CompactKeybindField(
               label = "Rev",
@@ -2490,7 +2985,7 @@ private fun VehicleConfigCornerPanel(
               modifier = Modifier.weight(1f),
             )
           }
-        } else if (selectedPart.type == VehiclePartType.TRACKS) {
+        } else if (selectedPart.isControllable && selectedPart.type == VehiclePartType.TRACKS) {
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CompactKeybindField(
               label = "Rev",
@@ -2534,41 +3029,153 @@ private fun VehicleConfigCornerPanel(
           testTag = "config_separator_force_slider",
           onValueChange = onUpdateSeparatorForce,
         )
-        CompactKeybindField(
-          label = "Separate Key",
-          value = selectedPart.separatorKeybind,
-          accentColor = SeparatorAccentAmber,
-          testTag = "config_separator_keybind_input",
-          onValueChange = onUpdateSeparatorKeybind,
+        if (selectedPart.isControllable) {
+          CompactKeybindField(
+            label = "Separate Key",
+            value = selectedPart.separatorKeybind,
+            accentColor = SeparatorAccentAmber,
+            testTag = "config_separator_keybind_input",
+            onValueChange = onUpdateSeparatorKeybind,
+          )
+        }
+      }
+
+      if (selectedPart.type == VehiclePartType.PNEUMATIC_PISTON) {
+        CompactConfigSlider(
+          label = "Target Height",
+          valueText = "${String.format(java.util.Locale.US, "%.1f", selectedPart.pistonTargetHeight)} blk",
+          value = selectedPart.pistonTargetHeight.coerceIn(0.5f, 6f),
+          valueRange = 0.5f..6f,
+          accentColor = ModeAccentPressure,
+          testTag = "config_piston_height_slider",
+          onValueChange = onUpdatePistonHeight,
+        )
+        ConfigBooleanCheckboxRow(
+          label = "Toggle",
+          checked = selectedPart.pistonToggle,
+          testTag = "config_piston_toggle_checkbox",
+          onToggle = { onUpdatePistonToggle(!selectedPart.pistonToggle) },
+        )
+        if (selectedPart.isControllable) {
+          CompactKeybindField(
+            label = "Push Key",
+            value = selectedPart.pistonKeybind,
+            accentColor = ModeAccentPressure,
+            testTag = "config_piston_keybind_input",
+            onValueChange = onUpdatePistonKeybind,
+          )
+        }
+      }
+
+      if (selectedPart.type == VehiclePartType.AIR_BAG || selectedPart.type == VehiclePartType.AIR_TANK) {
+        Text(
+          text = "Capacity: ${selectedPart.airCapacity.roundToInt()} Air",
+          style = MaterialTheme.typography.labelSmall,
+          fontFamily = JetBrainsMonoFontFamily,
+          color = PipeHighlight,
         )
       }
 
-      if (selectedPart.type == VehiclePartType.BRAKES) {
-        CompactConfigSlider(
-          label = "Braking Force",
-          valueText = "${selectedPart.brakeForce.roundToInt()} N",
-          value = selectedPart.brakeForce.coerceIn(10f, 300f),
-          valueRange = 10f..300f,
-          accentColor = BrakeCaliperRed,
-          testTag = "config_brake_force_slider",
-          onValueChange = onUpdateBrakeForce,
+      if (selectedPart.type == VehiclePartType.VALVE) {
+        ConfigBooleanCheckboxRow(
+          label = "Default Open",
+          checked = selectedPart.valveOpen,
+          testTag = "config_valve_open_checkbox",
+          onToggle = { onUpdateValveOpen(!selectedPart.valveOpen) },
         )
-        CompactConfigSlider(
-          label = "Melting Point",
-          valueText = "${selectedPart.brakeMeltingPoint.roundToInt()}°C",
-          value = selectedPart.brakeMeltingPoint.coerceIn(40f, 300f),
-          valueRange = 40f..300f,
-          accentColor = BrakePadCopper,
-          testTag = "config_brake_melting_slider",
-          onValueChange = onUpdateBrakeMeltingPoint,
+        ConfigBooleanCheckboxRow(
+          label = "Toggle",
+          checked = selectedPart.valveToggle,
+          testTag = "config_valve_toggle_checkbox",
+          onToggle = { onUpdateValveToggle(!selectedPart.valveToggle) },
         )
+        if (selectedPart.isControllable) {
+          CompactKeybindField(
+            label = "Valve Key",
+            value = selectedPart.valveKeybind,
+            accentColor = ValveAmber,
+            testTag = "config_valve_keybind_input",
+            onValueChange = onUpdateValveKeybind,
+          )
+        }
+      }
+
+      if (selectedPart.type == VehiclePartType.SPRING_LOADED && selectedPart.isControllable) {
         CompactKeybindField(
-          label = "Keybind",
-          value = selectedPart.brakeKeybind,
-          accentColor = BrakeCaliperRed,
-          testTag = "config_brake_keybind_input",
-          onValueChange = onUpdateBrakeKeybind,
+          label = "Unload Key",
+          value = selectedPart.springKeybind,
+          accentColor = SpringLoadedGold,
+          testTag = "config_spring_keybind_input",
+          onValueChange = onUpdateSpringKeybind,
         )
+      }
+
+      if (selectedPart.type == VehiclePartType.TNT) {
+        CompactConfigSlider(
+          label = "Force",
+          valueText = "${selectedPart.tntForce.roundToInt()} N",
+          value = selectedPart.tntForce.coerceIn(50f, 3000f),
+          valueRange = 50f..3000f,
+          accentColor = ModeAccentArmament,
+          testTag = "config_tnt_force_slider",
+          onValueChange = onUpdateTntForce,
+        )
+        CompactConfigSlider(
+          label = "Range",
+          valueText = "${String.format(java.util.Locale.US, "%.1f", selectedPart.tntRange)} blk",
+          value = selectedPart.tntRange.coerceIn(1f, 24f),
+          valueRange = 1f..24f,
+          accentColor = ModeAccentArmament,
+          testTag = "config_tnt_range_slider",
+          onValueChange = onUpdateTntRange,
+        )
+        CompactConfigSlider(
+          label = "Power",
+          valueText = "${selectedPart.tntPower.roundToInt()}",
+          value = selectedPart.tntPower.coerceIn(10f, 1000f),
+          valueRange = 10f..1000f,
+          accentColor = ModeAccentArmament,
+          testTag = "config_tnt_power_slider",
+          onValueChange = onUpdateTntPower,
+        )
+      }
+
+      if (selectedPart.type == VehiclePartType.PRESSURE_METER) {
+        Text(
+          text = if (pressureTargets.isEmpty()) "Target: Add Tank / Bag / Seal" else "Target Volume",
+          style = MaterialTheme.typography.labelSmall,
+          color = TextSecondary,
+        )
+        if (pressureTargets.isNotEmpty()) {
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            pressureTargets.forEach { (id, label) ->
+              val sel = selectedPart.pressureMeterTargetId == id
+              Box(
+                modifier =
+                  Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (sel) PressureMeterEmerald.copy(alpha = 0.24f) else SurfaceCard)
+                    .border(1.dp, if (sel) PressureMeterEmerald else BorderSubtle, RoundedCornerShape(8.dp))
+                    .clickable { onUpdatePressureMeterTarget(id) }
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .testTag("config_pressure_target_$id"),
+                contentAlignment = Alignment.Center,
+              ) {
+                Text(
+                  text = label,
+                  style = MaterialTheme.typography.labelSmall,
+                  fontFamily = JetBrainsMonoFontFamily,
+                  color = if (sel) PressureMeterEmerald else TextPrimary,
+                  maxLines = 1,
+                )
+              }
+            }
+          }
+        }
       }
 
       if (selectedPart.type == VehiclePartType.SUSPENSION) {
@@ -2611,13 +3218,15 @@ private fun VehicleConfigCornerPanel(
           testTag = "config_ionex_power_slider",
           onValueChange = onUpdateIonexPower,
         )
-        CompactKeybindField(
-          label = "Keybind",
-          value = selectedPart.ionexKeybind,
-          accentColor = IonTrailBlue,
-          testTag = "config_ionex_keybind_input",
-          onValueChange = onUpdateIonexKeybind,
-        )
+        if (selectedPart.isControllable) {
+          CompactKeybindField(
+            label = "Keybind",
+            value = selectedPart.ionexKeybind,
+            accentColor = IonTrailBlue,
+            testTag = "config_ionex_keybind_input",
+            onValueChange = onUpdateIonexKeybind,
+          )
+        }
       }
 
       if (selectedPart.type == VehiclePartType.PROPELLER) {
@@ -2639,23 +3248,25 @@ private fun VehicleConfigCornerPanel(
           testTag = "config_propeller_power_slider",
           onValueChange = onUpdatePropellerPower,
         )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          CompactKeybindField(
-            label = "Key A",
-            value = selectedPart.propellerKeybindA,
-            accentColor = PropellerBladeSilver,
-            testTag = "config_propeller_key_a",
-            onValueChange = { onUpdatePropellerKeybinds(it, null) },
-            modifier = Modifier.weight(1f),
-          )
-          CompactKeybindField(
-            label = "Key B",
-            value = selectedPart.propellerKeybindB,
-            accentColor = PropellerBladeSilver,
-            testTag = "config_propeller_key_b",
-            onValueChange = { onUpdatePropellerKeybinds(null, it) },
-            modifier = Modifier.weight(1f),
-          )
+        if (selectedPart.isControllable) {
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CompactKeybindField(
+              label = "Key A",
+              value = selectedPart.propellerKeybindA,
+              accentColor = PropellerBladeSilver,
+              testTag = "config_propeller_key_a",
+              onValueChange = { onUpdatePropellerKeybinds(it, null) },
+              modifier = Modifier.weight(1f),
+            )
+            CompactKeybindField(
+              label = "Key B",
+              value = selectedPart.propellerKeybindB,
+              accentColor = PropellerBladeSilver,
+              testTag = "config_propeller_key_b",
+              onValueChange = { onUpdatePropellerKeybinds(null, it) },
+              modifier = Modifier.weight(1f),
+            )
+          }
         }
       }
 
@@ -2669,13 +3280,21 @@ private fun VehicleConfigCornerPanel(
           testTag = "config_motor_force_slider",
           onValueChange = onUpdateMotorForce,
         )
-        CompactKeybindField(
-          label = "Keybind",
-          value = selectedPart.motorKeybind,
-          accentColor = MotorElectricBlue,
-          testTag = "config_motor_keybind_input",
-          onValueChange = onUpdateMotorKeybind,
+        ConfigBooleanCheckboxRow(
+          label = "Toggle",
+          checked = selectedPart.motorToggle,
+          testTag = "config_motor_toggle_checkbox",
+          onToggle = { onUpdateMotorToggle(!selectedPart.motorToggle) },
         )
+        if (selectedPart.isControllable) {
+          CompactKeybindField(
+            label = "Keybind",
+            value = selectedPart.motorKeybind,
+            accentColor = MotorElectricBlue,
+            testTag = "config_motor_keybind_input",
+            onValueChange = onUpdateMotorKeybind,
+          )
+        }
       }
 
       if (selectedPart.type == VehiclePartType.CLUTCH) {
@@ -2685,14 +3304,43 @@ private fun VehicleConfigCornerPanel(
           testTag = "config_clutch_engaged_toggle",
           onToggle = { onUpdateClutchEngaged(!selectedPart.clutchEngaged) },
         )
-        CompactKeybindField(
-          label = "Keybind",
-          value = selectedPart.clutchKeybind,
-          accentColor = ClutchViolet,
-          testTag = "config_clutch_keybind_input",
-          onValueChange = onUpdateClutchKeybind,
+        ConfigBooleanCheckboxRow(
+          label = "Toggle",
+          checked = selectedPart.clutchToggle,
+          testTag = "config_clutch_toggle_checkbox",
+          onToggle = { onUpdateClutchToggle(!selectedPart.clutchToggle) },
+        )
+        if (selectedPart.isControllable) {
+          CompactKeybindField(
+            label = "Keybind",
+            value = selectedPart.clutchKeybind,
+            accentColor = ClutchViolet,
+            testTag = "config_clutch_keybind_input",
+            onValueChange = onUpdateClutchKeybind,
+          )
+        }
+      }
+
+      // V2.9: Controllable checkbox on every keybinded part
+      if (selectedPart.hasKeybindSupport) {
+        ConfigBooleanCheckboxRow(
+          label = "Controllable",
+          checked = selectedPart.isControllable,
+          testTag = "config_part_controllable_checkbox",
+          onToggle = { onUpdateIsControllable(!selectedPart.isControllable) },
         )
       }
+
+      // V2.9: Material Durability slider for every part
+      CompactConfigSlider(
+        label = "Durability",
+        valueText = "${selectedPart.durability.roundToInt()}",
+        value = selectedPart.durability.coerceIn(5f, 1000f),
+        valueRange = 5f..1000f,
+        accentColor = DurabilityStressAmber,
+        testTag = "config_part_durability_slider",
+        onValueChange = onUpdateDurability,
+      )
     }
   }
 }
@@ -2837,6 +3485,7 @@ private fun ConfigBooleanCheckboxRow(
 @Composable
 private fun VehicleBuildBottomDock(
   activeBuildLayer: Int,
+  controlMode: VehicleControlMode = VehicleControlMode.STANDARD,
   activeCategory: VehicleCategory,
   selectedPartType: VehiclePartType,
   onSelectCategory: (VehicleCategory) -> Unit,
@@ -2875,14 +3524,14 @@ private fun VehicleBuildBottomDock(
       for (cat in VehicleCategory.entries) {
         val lockedOnBg = activeBuildLayer == 2 && cat != VehicleCategory.STRUCTURE
         val selected = cat == activeCategory && !lockedOnBg
-        val accent = if (cat == VehicleCategory.ROTATION) ModeAccentRotation else ModeAccentBuild
+        val accent = if (cat == VehicleCategory.ARMAMENT) ModeAccentArmament else ModeAccentBuild
         val icon =
           when (cat) {
             VehicleCategory.STRUCTURE -> Icons.Rounded.Construction
             VehicleCategory.MOVEMENT -> Icons.Rounded.DirectionsCar
             VehicleCategory.SENSORS -> Icons.Rounded.Sensors
             VehicleCategory.CONTROL -> Icons.Rounded.Tune
-            VehicleCategory.ROTATION -> Icons.Rounded.Sync
+            VehicleCategory.ARMAMENT -> Icons.Rounded.LocalFireDepartment
           }
         Row(
           modifier =
@@ -2918,19 +3567,27 @@ private fun VehicleBuildBottomDock(
       }
     }
 
-    // Subcategory chips when the active category has grouped parts (e.g. Movement -> Propulsion, Control -> Physics)
-    val categoryParts = remember(activeCategory) { VehiclePartType.entries.filter { it.category == activeCategory } }
+    // Subcategory chips when the active category has grouped parts (Rotation & Air Pump only appear in Pre-Hardmode / Hardmode)
+    val categoryParts =
+      remember(activeCategory, controlMode) {
+        VehiclePartType.entries.filter { pt ->
+          pt.category == activeCategory &&
+            (controlMode.requiresRotationalForce || (pt.subcategory != "Rotation" && pt != VehiclePartType.AIR_PUMP))
+        }
+      }
     val subcategories =
       remember(categoryParts) {
         val subs = categoryParts.mapNotNull { it.subcategory }.distinct()
         if (subs.isEmpty()) emptyList() else listOf("General") + subs
       }
-    var activeSubcategory by remember(activeCategory) { mutableStateOf("General") }
+    var activeSubcategory by remember(activeCategory, subcategories) { mutableStateOf("General") }
+    val effectiveSub =
+      if (subcategories.isEmpty() || activeSubcategory in subcategories) activeSubcategory else "General"
     val items =
-      remember(categoryParts, subcategories, activeSubcategory) {
+      remember(categoryParts, subcategories, effectiveSub) {
         if (subcategories.isEmpty()) categoryParts
-        else if (activeSubcategory == "General") categoryParts.filter { it.subcategory == null }
-        else categoryParts.filter { it.subcategory == activeSubcategory }
+        else if (effectiveSub == "General") categoryParts.filter { it.subcategory == null }
+        else categoryParts.filter { it.subcategory == effectiveSub }
       }
 
     if (subcategories.isNotEmpty()) {

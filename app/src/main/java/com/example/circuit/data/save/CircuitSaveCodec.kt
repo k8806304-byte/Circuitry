@@ -6,6 +6,7 @@ import com.example.circuit.model.ComponentRuntime
 import com.example.circuit.model.ComponentType
 import com.example.circuit.model.ConstantMode
 import com.example.circuit.model.KeybindPlacement
+import com.example.circuit.model.PipeConnection
 import com.example.circuit.model.PulleyConnection
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.VehicleConnection
@@ -21,7 +22,7 @@ import com.example.circuit.model.rgbToHex
 
 object CircuitSaveCodecImpl {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "2.85"
+  const val CURRENT_APP_VERSION = "2.9"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)
@@ -99,17 +100,29 @@ object CircuitSaveCodecImpl {
       sb.append("\"separatorKeybind\": ").append(encodeJsonString(part.separatorKeybind)).append(", ")
       sb.append("\"trackReverseKeybind\": ").append(encodeJsonString(part.trackReverseKeybind)).append(", ")
       sb.append("\"trackForwardKeybind\": ").append(encodeJsonString(part.trackForwardKeybind)).append(", ")
-      sb.append("\"brakeForce\": ").append(safeJsonNumber(part.brakeForce.toDouble())).append(", ")
-      sb.append("\"brakeMeltingPoint\": ").append(safeJsonNumber(part.brakeMeltingPoint.toDouble())).append(", ")
-      sb.append("\"brakeKeybind\": ").append(encodeJsonString(part.brakeKeybind)).append(", ")
       sb.append("\"propellerThrustPreset\": ").append(safeJsonNumber(part.propellerThrustPreset.toDouble())).append(", ")
       sb.append("\"propellerPowerPreset\": ").append(safeJsonNumber(part.propellerPowerPreset.toDouble())).append(", ")
       sb.append("\"propellerKeybindA\": ").append(encodeJsonString(part.propellerKeybindA)).append(", ")
       sb.append("\"propellerKeybindB\": ").append(encodeJsonString(part.propellerKeybindB)).append(", ")
       sb.append("\"motorForce\": ").append(safeJsonNumber(part.motorForce.toDouble())).append(", ")
       sb.append("\"motorKeybind\": ").append(encodeJsonString(part.motorKeybind)).append(", ")
+      sb.append("\"motorToggle\": ").append(part.motorToggle).append(", ")
       sb.append("\"clutchEngaged\": ").append(part.clutchEngaged).append(", ")
-      sb.append("\"clutchKeybind\": ").append(encodeJsonString(part.clutchKeybind))
+      sb.append("\"clutchKeybind\": ").append(encodeJsonString(part.clutchKeybind)).append(", ")
+      sb.append("\"clutchToggle\": ").append(part.clutchToggle).append(", ")
+      sb.append("\"isControllable\": ").append(part.isControllable).append(", ")
+      sb.append("\"durability\": ").append(safeJsonNumber(part.durability.toDouble())).append(", ")
+      sb.append("\"pistonTargetHeight\": ").append(safeJsonNumber(part.pistonTargetHeight.toDouble())).append(", ")
+      sb.append("\"pistonKeybind\": ").append(encodeJsonString(part.pistonKeybind)).append(", ")
+      sb.append("\"pistonToggle\": ").append(part.pistonToggle).append(", ")
+      sb.append("\"valveKeybind\": ").append(encodeJsonString(part.valveKeybind)).append(", ")
+      sb.append("\"valveToggle\": ").append(part.valveToggle).append(", ")
+      sb.append("\"valveOpen\": ").append(part.valveOpen).append(", ")
+      sb.append("\"springKeybind\": ").append(encodeJsonString(part.springKeybind)).append(", ")
+      sb.append("\"tntForce\": ").append(safeJsonNumber(part.tntForce.toDouble())).append(", ")
+      sb.append("\"tntRange\": ").append(safeJsonNumber(part.tntRange.toDouble())).append(", ")
+      sb.append("\"tntPower\": ").append(safeJsonNumber(part.tntPower.toDouble())).append(", ")
+      sb.append("\"pressureMeterTargetId\": ").append(encodeJsonString(part.pressureMeterTargetId))
       if (part.rotationAngleDeg != null) {
         sb.append(", \"rotationAngleDeg\": ").append(safeJsonNumber(part.rotationAngleDeg.toDouble()))
       }
@@ -139,6 +152,18 @@ object CircuitSaveCodecImpl {
       sb.append("\"toPartId\": ").append(encodeJsonString(pulley.toPartId))
       sb.append("}")
       if (idx < snapshot.vehiclePulleys.lastIndex) sb.append(",")
+      sb.append("\n")
+    }
+    sb.append("  ],\n")
+
+    sb.append("  \"vehiclePipes\": [\n")
+    snapshot.vehiclePipes.forEachIndexed { idx, pipe ->
+      sb.append("    {")
+      sb.append("\"id\": ").append(encodeJsonString(pipe.id)).append(", ")
+      sb.append("\"fromPartId\": ").append(encodeJsonString(pipe.fromPartId)).append(", ")
+      sb.append("\"toPartId\": ").append(encodeJsonString(pipe.toPartId))
+      sb.append("}")
+      if (idx < snapshot.vehiclePipes.lastIndex) sb.append(",")
       sb.append("\n")
     }
     sb.append("  ],\n")
@@ -291,17 +316,29 @@ object CircuitSaveCodecImpl {
           val separatorKeybind = (map["separatorKeybind"] as? String)?.takeIf { it.isNotBlank() } ?: "SEPARATE"
           val trackReverseKeybind = (map["trackReverseKeybind"] as? String)?.takeIf { it.isNotBlank() } ?: "A"
           val trackForwardKeybind = (map["trackForwardKeybind"] as? String)?.takeIf { it.isNotBlank() } ?: "D"
-          val brakeForce = ((map["brakeForce"] as? Number)?.toFloat() ?: 85f).coerceIn(10f, 300f)
-          val brakeMeltingPoint = ((map["brakeMeltingPoint"] as? Number)?.toFloat() ?: 110f).coerceIn(40f, 300f)
-          val brakeKeybind = (map["brakeKeybind"] as? String)?.takeIf { it.isNotBlank() } ?: "BRAKE"
           val propellerThrustPreset = ((map["propellerThrustPreset"] as? Number)?.toFloat() ?: 90f).coerceIn(0f, 400f)
           val propellerPowerPreset = ((map["propellerPowerPreset"] as? Number)?.toFloat() ?: 100f).coerceIn(0f, 100f)
           val propellerKeybindA = (map["propellerKeybindA"] as? String)?.takeIf { it.isNotBlank() } ?: "A"
           val propellerKeybindB = (map["propellerKeybindB"] as? String)?.takeIf { it.isNotBlank() } ?: "B"
           val motorForce = ((map["motorForce"] as? Number)?.toFloat() ?: 60f).coerceIn(5f, 250f)
           val motorKeybind = (map["motorKeybind"] as? String)?.takeIf { it.isNotBlank() } ?: "RUN"
+          val motorToggle = (map["motorToggle"] as? Boolean) ?: false
           val clutchEngaged = (map["clutchEngaged"] as? Boolean) ?: true
           val clutchKeybind = (map["clutchKeybind"] as? String)?.takeIf { it.isNotBlank() } ?: "CLUTCH"
+          val clutchToggle = (map["clutchToggle"] as? Boolean) ?: false
+          val isControllable = (map["isControllable"] as? Boolean) ?: true
+          val durability = ((map["durability"] as? Number)?.toFloat() ?: type.defaultDurability).coerceIn(5f, 1000f)
+          val pistonTargetHeight = ((map["pistonTargetHeight"] as? Number)?.toFloat() ?: 2f).coerceIn(0.5f, 6f)
+          val pistonKeybind = (map["pistonKeybind"] as? String)?.takeIf { it.isNotBlank() } ?: "PUSH"
+          val pistonToggle = (map["pistonToggle"] as? Boolean) ?: false
+          val valveKeybind = (map["valveKeybind"] as? String)?.takeIf { it.isNotBlank() } ?: "VALVE"
+          val valveToggle = (map["valveToggle"] as? Boolean) ?: false
+          val valveOpen = (map["valveOpen"] as? Boolean) ?: false
+          val springKeybind = (map["springKeybind"] as? String)?.takeIf { it.isNotBlank() } ?: "UNLOAD"
+          val tntForce = ((map["tntForce"] as? Number)?.toFloat() ?: 180f).coerceIn(10f, 3000f)
+          val tntRange = ((map["tntRange"] as? Number)?.toFloat() ?: 6f).coerceIn(1f, 24f)
+          val tntPower = ((map["tntPower"] as? Number)?.toFloat() ?: 120f).coerceIn(10f, 1000f)
+          val pressureMeterTargetId = (map["pressureMeterTargetId"] as? String).orEmpty()
           VehiclePart(
             id = id,
             type = type,
@@ -331,17 +368,29 @@ object CircuitSaveCodecImpl {
             wheelForwardKeybind = wheelForwardKeybind,
             trackReverseKeybind = trackReverseKeybind,
             trackForwardKeybind = trackForwardKeybind,
-            brakeForce = brakeForce,
-            brakeMeltingPoint = brakeMeltingPoint,
-            brakeKeybind = brakeKeybind,
             propellerThrustPreset = propellerThrustPreset,
             propellerPowerPreset = propellerPowerPreset,
             propellerKeybindA = propellerKeybindA,
             propellerKeybindB = propellerKeybindB,
             motorForce = motorForce,
             motorKeybind = motorKeybind,
+            motorToggle = motorToggle,
             clutchEngaged = clutchEngaged,
             clutchKeybind = clutchKeybind,
+            clutchToggle = clutchToggle,
+            isControllable = isControllable,
+            durability = durability,
+            pistonTargetHeight = pistonTargetHeight,
+            pistonKeybind = pistonKeybind,
+            pistonToggle = pistonToggle,
+            valveKeybind = valveKeybind,
+            valveToggle = valveToggle,
+            valveOpen = valveOpen,
+            springKeybind = springKeybind,
+            tntForce = tntForce,
+            tntRange = tntRange,
+            tntPower = tntPower,
+            pressureMeterTargetId = pressureMeterTargetId,
           )
         }
       val partIds = vehicleParts.map { it.id }.toSet()
@@ -366,6 +415,17 @@ object CircuitSaveCodecImpl {
           val toId = map["toPartId"] as? String ?: return@mapNotNull null
           if (fromId == toId || !partIds.contains(fromId) || !partIds.contains(toId)) return@mapNotNull null
           PulleyConnection(id = id, fromPartId = fromId, toPartId = toId)
+        }
+
+      val rawPipes = root["vehiclePipes"] as? List<*> ?: emptyList<Any>()
+      val vehiclePipes =
+        rawPipes.mapNotNull { item ->
+          val map = item as? Map<*, *> ?: return@mapNotNull null
+          val id = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+          val fromId = map["fromPartId"] as? String ?: return@mapNotNull null
+          val toId = map["toPartId"] as? String ?: return@mapNotNull null
+          if (fromId == toId || !partIds.contains(fromId) || !partIds.contains(toId)) return@mapNotNull null
+          PipeConnection(id = id, fromPartId = fromId, toPartId = toId)
         }
 
       val controlModeName = root["controlMode"] as? String
@@ -439,6 +499,7 @@ object CircuitSaveCodecImpl {
         vehicleConnections = vehicleConnections,
         vehicleWelds = vehicleWelds,
         vehiclePulleys = vehiclePulleys,
+        vehiclePipes = vehiclePipes,
         controlMode = controlMode,
         vehicleCameraOffsetX = vehicleCamX,
         vehicleCameraOffsetY = vehicleCamY,

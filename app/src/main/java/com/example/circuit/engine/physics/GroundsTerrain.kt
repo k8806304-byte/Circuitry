@@ -13,9 +13,19 @@ object GroundsTerrain {
   const val GRASS_THICKNESS = 0.42f
   const val GRAVITY = -22f
   const val SEA_SURFACE_Y = 0f
-  const val SEA_FLOOR_Y = -22f
+  const val SEA_FLOOR_Y = -72f
+  const val ABYSS_LIGHT_ZERO_DEPTH = 48f
+  const val WATER_PRESSURE_PSU_PER_METER = 2.2f
   const val WATER_COOL_RATE = 1.35f
   private const val TRANSITION_BLEND = 5f
+
+  fun depthMetersAt(worldY: Float): Float = (-worldY).coerceAtLeast(0f)
+
+  fun waterPressurePsuAt(worldY: Float): Float =
+    depthMetersAt(worldY) * WATER_PRESSURE_PSU_PER_METER
+
+  fun waterLightFactorAt(worldY: Float): Float =
+    (1f - depthMetersAt(worldY) / ABYSS_LIGHT_ZERO_DEPTH).coerceIn(0f, 1f)
 
   fun isOnBaseplate(worldX: Float): Boolean = abs(worldX) <= BASEPLATE_HALF_WIDTH
 
