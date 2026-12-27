@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -95,6 +96,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.circuit.engine.physics.VehicleHitboxes
 import com.example.circuit.model.BuildToolMode
+import com.example.circuit.model.PulleyConnection
+import com.example.circuit.model.RotationPortRole
 import com.example.circuit.model.VehicleCategory
 import com.example.circuit.model.VehiclePart
 import com.example.circuit.model.VehiclePartType
@@ -103,18 +106,33 @@ import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.ActionRotateBlue
 import com.example.ui.theme.AmoledBlack
+import com.example.ui.theme.AutoLayer2BackingFill
+import com.example.ui.theme.AutoLayer2BackingStroke
 import com.example.ui.theme.BorderActive
 import com.example.ui.theme.BorderSubtle
+import com.example.ui.theme.BrakeCaliperRed
+import com.example.ui.theme.BrakePadCopper
+import com.example.ui.theme.CasterForkSteel
+import com.example.ui.theme.ClutchViolet
+import com.example.ui.theme.CombustionRustOrange
 import com.example.ui.theme.ErrorRed
+import com.example.ui.theme.FlywheelBrassGold
 import com.example.ui.theme.GridMajor
 import com.example.ui.theme.GridMinor
 import com.example.ui.theme.IonTrailBlue
 import com.example.ui.theme.IonTrailCore
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.JointPivotTeal
 import com.example.ui.theme.ModeAccentBuild
+import com.example.ui.theme.ModeAccentRotation
+import com.example.ui.theme.MotorElectricBlue
 import com.example.ui.theme.NodeBoolOrange
 import com.example.ui.theme.NodeNumberGreen
 import com.example.ui.theme.NodeVectorPurple
+import com.example.ui.theme.PrismaticTrackCyan
+import com.example.ui.theme.PropellerBladeSilver
+import com.example.ui.theme.PulleyRopeAmber
+import com.example.ui.theme.PulleyRopeShadow
 import com.example.ui.theme.ScaleHandleBlue
 import com.example.ui.theme.ScaleHandleRed
 import com.example.ui.theme.SeparatorAccentAmber
@@ -124,6 +142,8 @@ import com.example.ui.theme.SuspensionCoilMint
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.TrackLinkHighlight
+import com.example.ui.theme.TrackSteelDark
 import com.example.ui.theme.VehicleBlockFill
 import com.example.ui.theme.VehicleBlockStroke
 import com.example.ui.theme.VehicleWedgeFill
@@ -153,8 +173,10 @@ fun VehicleBuildWorkspace(
   gridSnap: Float = 1f,
   rotationStepDeg: Float = 90f,
   vehicleWelds: List<VehicleWeld>,
+  vehiclePulleys: List<PulleyConnection> = emptyList(),
   buildToolMode: BuildToolMode,
   pendingWeldPartId: String?,
+  pendingConnectPartId: String? = null,
   activeCategory: VehicleCategory,
   selectedPartType: VehiclePartType,
   cameraOffset: Offset,
@@ -166,6 +188,8 @@ fun VehicleBuildWorkspace(
   onStepRotationDeg: (Boolean) -> Unit = {},
   onWeldTapPart: (String) -> Unit,
   onWeldTogglePair: (String, String) -> Unit = { _, _ -> },
+  onConnectTapPart: (String) -> Unit = {},
+  onConnectTogglePair: (String, String) -> Unit = { _, _ -> },
   onOpenConnectionsForPart: (String) -> Unit = {},
   onPlacePart: (VehiclePartType, Float, Float) -> Unit,
   onMovePart: (String, Float, Float) -> Unit,
@@ -179,6 +203,7 @@ fun VehicleBuildWorkspace(
   onUpdateWheelFlipWedge: (Boolean) -> Unit,
   onUpdateRadarVision: (Float) -> Unit = {},
   onUpdateSeparatorForce: (Float) -> Unit = {},
+  onUpdateSeparatorKeybind: (String) -> Unit = {},
   onUpdateSuspensionStiffness: (Float) -> Unit = {},
   onUpdateSuspensionDamping: (Float) -> Unit = {},
   onUpdateIonexThrust: (Float) -> Unit = {},
@@ -186,6 +211,18 @@ fun VehicleBuildWorkspace(
   onUpdateIonexKeybind: (String) -> Unit = {},
   onUpdateWheelMaxSpeed: (Float) -> Unit = {},
   onUpdateWheelTorque: (Float) -> Unit = {},
+  onUpdateWheelKeybinds: (String?, String?) -> Unit = { _, _ -> },
+  onUpdateTrackKeybinds: (String?, String?) -> Unit = { _, _ -> },
+  onUpdateBrakeForce: (Float) -> Unit = {},
+  onUpdateBrakeMeltingPoint: (Float) -> Unit = {},
+  onUpdateBrakeKeybind: (String) -> Unit = {},
+  onUpdatePropellerThrust: (Float) -> Unit = {},
+  onUpdatePropellerPower: (Float) -> Unit = {},
+  onUpdatePropellerKeybinds: (String?, String?) -> Unit = { _, _ -> },
+  onUpdateMotorForce: (Float) -> Unit = {},
+  onUpdateMotorKeybind: (String) -> Unit = {},
+  onUpdateClutchEngaged: (Boolean) -> Unit = {},
+  onUpdateClutchKeybind: (String) -> Unit = {},
   onPan: (Offset) -> Unit,
   onZoom: (Float) -> Unit,
   modifier: Modifier = Modifier,
@@ -218,9 +255,11 @@ fun VehicleBuildWorkspace(
       activeBuildLayer = activeBuildLayer,
       gridSnap = gridSnap,
       vehicleWelds = vehicleWelds,
+      vehiclePulleys = vehiclePulleys,
       buildToolMode = buildToolMode,
       pendingWeldPartId = pendingWeldPartId,
-      selectedPart = if (buildToolMode == BuildToolMode.WELD) null else selectedPart,
+      pendingConnectPartId = pendingConnectPartId,
+      selectedPart = if (buildToolMode != BuildToolMode.MOVE) null else selectedPart,
       cameraOffset = cameraOffset,
       cellPx = cellPx,
       trayGhostType = trayDragType,
@@ -230,14 +269,14 @@ fun VehicleBuildWorkspace(
         canvasSizePx = sz
       },
       onTapPart = { partId ->
-        if (buildToolMode == BuildToolMode.WELD) {
-          if (partId != null) onWeldTapPart(partId)
-        } else {
-          // V2.6: Clicking a functional block only selects it; Connections opens from mini icon beside Rotate.
-          onSelectPart(partId)
+        when (buildToolMode) {
+          BuildToolMode.WELD -> if (partId != null) onWeldTapPart(partId)
+          BuildToolMode.CONNECT -> if (partId != null) onConnectTapPart(partId)
+          BuildToolMode.MOVE -> onSelectPart(partId)
         }
       },
       onWeldTogglePair = onWeldTogglePair,
+      onConnectTogglePair = onConnectTogglePair,
       onMovePart = onMovePart,
       onScaleHorizontally = onScaleHorizontally,
       onScaleVertically = onScaleVertically,
@@ -245,15 +284,16 @@ fun VehicleBuildWorkspace(
       onZoom = onZoom,
     )
 
-    // 1b. Left Vertical Ingrounds Tool Rail (Move / Weld)
+    // 1b. Left Vertical Ingrounds Tool Rail (Move / Weld / Connect)
     VehicleBuildToolsRail(
       activeToolMode = buildToolMode,
       weldCount = vehicleWelds.size,
+      pulleyCount = vehiclePulleys.size,
       onSelectTool = onSelectBuildToolMode,
       modifier = Modifier.align(Alignment.CenterStart),
     )
 
-    // Subtle status pill when Weld tool is active
+    // Subtle status pill when Weld or Connect tool is active
     if (buildToolMode == BuildToolMode.WELD) {
       Row(
         modifier =
@@ -279,6 +319,36 @@ fun VehicleBuildWorkspace(
           text =
             if (pendingWeldPartId == null) "Weld: tap or drag dot to pair"
             else "Weld: tap 2nd part dot to weld / unweld",
+          style = MaterialTheme.typography.labelMedium,
+          color = TextPrimary,
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+    } else if (buildToolMode == BuildToolMode.CONNECT) {
+      Row(
+        modifier =
+          Modifier
+            .align(Alignment.TopCenter)
+            .statusBarsPadding()
+            .padding(top = 10.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(SurfacePanel.copy(alpha = 0.94f))
+            .border(1.dp, PulleyRopeAmber.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag("connect_tool_hint_banner"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Sync,
+          contentDescription = null,
+          tint = PulleyRopeAmber,
+          modifier = Modifier.size(16.dp),
+        )
+        Text(
+          text =
+            if (pendingConnectPartId == null) "Connect: tap or drag pulley to link Rotation ↔ Movement"
+            else "Connect: tap 2nd pulley hub to link / unlink",
           style = MaterialTheme.typography.labelMedium,
           color = TextPrimary,
           fontWeight = FontWeight.SemiBold,
@@ -311,6 +381,7 @@ fun VehicleBuildWorkspace(
         onUpdateWheelFlipWedge = onUpdateWheelFlipWedge,
         onUpdateRadarVision = onUpdateRadarVision,
         onUpdateSeparatorForce = onUpdateSeparatorForce,
+        onUpdateSeparatorKeybind = onUpdateSeparatorKeybind,
         onUpdateSuspensionStiffness = onUpdateSuspensionStiffness,
         onUpdateSuspensionDamping = onUpdateSuspensionDamping,
         onUpdateIonexThrust = onUpdateIonexThrust,
@@ -318,6 +389,18 @@ fun VehicleBuildWorkspace(
         onUpdateIonexKeybind = onUpdateIonexKeybind,
         onUpdateWheelMaxSpeed = onUpdateWheelMaxSpeed,
         onUpdateWheelTorque = onUpdateWheelTorque,
+        onUpdateWheelKeybinds = onUpdateWheelKeybinds,
+        onUpdateTrackKeybinds = onUpdateTrackKeybinds,
+        onUpdateBrakeForce = onUpdateBrakeForce,
+        onUpdateBrakeMeltingPoint = onUpdateBrakeMeltingPoint,
+        onUpdateBrakeKeybind = onUpdateBrakeKeybind,
+        onUpdatePropellerThrust = onUpdatePropellerThrust,
+        onUpdatePropellerPower = onUpdatePropellerPower,
+        onUpdatePropellerKeybinds = onUpdatePropellerKeybinds,
+        onUpdateMotorForce = onUpdateMotorForce,
+        onUpdateMotorKeybind = onUpdateMotorKeybind,
+        onUpdateClutchEngaged = onUpdateClutchEngaged,
+        onUpdateClutchKeybind = onUpdateClutchKeybind,
       )
     }
 
@@ -375,6 +458,7 @@ fun VehicleBuildWorkspace(
 private fun VehicleBuildToolsRail(
   activeToolMode: BuildToolMode,
   weldCount: Int,
+  pulleyCount: Int,
   onSelectTool: (BuildToolMode) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -407,6 +491,15 @@ private fun VehicleBuildToolsRail(
       testTag = "build_tool_weld",
       onClick = { onSelectTool(BuildToolMode.WELD) },
       icon = Icons.Rounded.Link,
+    )
+    BuildToolRailButton(
+      selected = activeToolMode == BuildToolMode.CONNECT,
+      accent = PulleyRopeAmber,
+      contentDescription = "Connect Rotational Pulley",
+      badgeText = if (pulleyCount > 0) pulleyCount.toString() else null,
+      testTag = "build_tool_connect",
+      onClick = { onSelectTool(BuildToolMode.CONNECT) },
+      icon = Icons.Rounded.Sync,
     )
   }
 }
@@ -468,8 +561,10 @@ private fun BuildToolRailButton(
 private fun VehicleBuildCanvas(
   parts: List<VehiclePart>,
   vehicleWelds: List<VehicleWeld>,
+  vehiclePulleys: List<PulleyConnection> = emptyList(),
   buildToolMode: BuildToolMode,
   pendingWeldPartId: String?,
+  pendingConnectPartId: String? = null,
   selectedPart: VehiclePart?,
   cameraOffset: Offset,
   cellPx: Float,
@@ -480,6 +575,7 @@ private fun VehicleBuildCanvas(
   onBoundsChanged: (Offset, Size) -> Unit,
   onTapPart: (String?) -> Unit,
   onWeldTogglePair: (String, String) -> Unit,
+  onConnectTogglePair: (String, String) -> Unit = { _, _ -> },
   onMovePart: (String, Float, Float) -> Unit,
   onScaleHorizontally: (Float, Boolean) -> Unit,
   onScaleVertically: (Float, Boolean) -> Unit,
@@ -494,6 +590,7 @@ private fun VehicleBuildCanvas(
   val latestCellPx by rememberUpdatedState(cellPx)
   val latestOnTapPart by rememberUpdatedState(onTapPart)
   val latestOnWeldTogglePair by rememberUpdatedState(onWeldTogglePair)
+  val latestOnConnectTogglePair by rememberUpdatedState(onConnectTogglePair)
   val latestOnMovePart by rememberUpdatedState(onMovePart)
   val latestOnScaleH by rememberUpdatedState(onScaleHorizontally)
   val latestOnScaleV by rememberUpdatedState(onScaleVertically)
@@ -501,6 +598,8 @@ private fun VehicleBuildCanvas(
   val latestOnZoom by rememberUpdatedState(onZoom)
   var weldDragFromPartId by remember { mutableStateOf<String?>(null) }
   var weldDragPointerPx by remember { mutableStateOf<Offset?>(null) }
+  var connectDragFromPartId by remember { mutableStateOf<String?>(null) }
+  var connectDragPointerPx by remember { mutableStateOf<Offset?>(null) }
   val handleSpacingPx = with(LocalDensity.current) { 20.dp.toPx() }
   val handleHitRadius = with(LocalDensity.current) { 34.dp.toPx() }
   val scratchPath = remember { Path() }
@@ -561,15 +660,24 @@ private fun VehicleBuildCanvas(
             if (activeHandle == ActiveScaleHandle.NONE) {
               val wx = (down.position.x - ox0) / cPx0
               val wy = (down.position.y - oy0) / cPx0
-              val targetLayer = if (latestToolMode == BuildToolMode.WELD) 1 else latestActiveLayer
+              val targetLayer = if (latestToolMode != BuildToolMode.MOVE) 1 else latestActiveLayer
               val hit = latestParts.lastOrNull { it.buildLayer == targetLayer && it.containsPoint(wx, wy, padding = 0.25f) }
               if (hit != null) {
-                if (latestToolMode == BuildToolMode.MOVE) {
-                  dragPartId = hit.id
-                  dragStartPartPos = hit.gridX to hit.gridY
-                } else if (latestToolMode == BuildToolMode.WELD) {
-                  weldDragFromPartId = hit.id
-                  weldDragPointerPx = down.position
+                when (latestToolMode) {
+                  BuildToolMode.MOVE -> {
+                    dragPartId = hit.id
+                    dragStartPartPos = hit.gridX to hit.gridY
+                  }
+                  BuildToolMode.WELD -> {
+                    weldDragFromPartId = hit.id
+                    weldDragPointerPx = down.position
+                  }
+                  BuildToolMode.CONNECT -> {
+                    if (hit.type.rotationRole != RotationPortRole.NONE) {
+                      connectDragFromPartId = hit.id
+                      connectDragPointerPx = down.position
+                    }
+                  }
                 }
               }
             }
@@ -644,9 +752,12 @@ private fun VehicleBuildCanvas(
                     }
                     ActiveScaleHandle.NONE -> {
                       val wOriginId = weldDragFromPartId
+                      val cOriginId = connectDragFromPartId
                       val movingId = dragPartId
                       if (latestToolMode == BuildToolMode.WELD && wOriginId != null) {
                         weldDragPointerPx = primary.position
+                      } else if (latestToolMode == BuildToolMode.CONNECT && cOriginId != null) {
+                        connectDragPointerPx = primary.position
                       } else if (movingId != null) {
                         val dxGrid = (primary.position.x - down.position.x) / cPx
                         val dyGrid = (primary.position.y - down.position.y) / cPx
@@ -666,8 +777,12 @@ private fun VehicleBuildCanvas(
 
             val finalWeldOrigin = weldDragFromPartId
             val finalWeldPtr = weldDragPointerPx
+            val finalConnectOrigin = connectDragFromPartId
+            val finalConnectPtr = connectDragPointerPx
             weldDragFromPartId = null
             weldDragPointerPx = null
+            connectDragFromPartId = null
+            connectDragPointerPx = null
 
             if (movedPastSlop && !wasMultiTouch && latestToolMode == BuildToolMode.WELD && finalWeldOrigin != null && finalWeldPtr != null) {
               val wxEnd = (finalWeldPtr.x - ox0) / cPx0
@@ -678,10 +793,22 @@ private fun VehicleBuildCanvas(
               if (target != null) {
                 latestOnWeldTogglePair(finalWeldOrigin, target.id)
               }
+            } else if (movedPastSlop && !wasMultiTouch && latestToolMode == BuildToolMode.CONNECT && finalConnectOrigin != null && finalConnectPtr != null) {
+              val wxEnd = (finalConnectPtr.x - ox0) / cPx0
+              val wyEnd = (finalConnectPtr.y - oy0) / cPx0
+              val target = latestParts.lastOrNull {
+                it.buildLayer == 1 &&
+                  it.id != finalConnectOrigin &&
+                  it.type.rotationRole != RotationPortRole.NONE &&
+                  it.containsPoint(wxEnd, wyEnd, padding = 0.35f)
+              }
+              if (target != null) {
+                latestOnConnectTogglePair(finalConnectOrigin, target.id)
+              }
             } else if (!movedPastSlop && !wasMultiTouch) {
               val wx = (down.position.x - ox0) / cPx0
               val wy = (down.position.y - oy0) / cPx0
-              val targetLayer = if (latestToolMode == BuildToolMode.WELD) 1 else latestActiveLayer
+              val targetLayer = if (latestToolMode != BuildToolMode.MOVE) 1 else latestActiveLayer
               val hit = latestParts.lastOrNull { it.buildLayer == targetLayer && it.containsPoint(wx, wy, padding = 0.25f) }
               latestOnTapPart(hit?.id)
             }
@@ -719,7 +846,7 @@ private fun VehicleBuildCanvas(
       )
     }
 
-    // Draw placed vehicle parts: Layer 2 (Background decor) first, then Layer 1 (Collidements)
+    // Draw placed vehicle parts: Layer 2 (legacy) first, then Layer 1 (with auto Layer 2 backing!)
     for (part in parts) {
       if (part.buildLayer != 2) continue
       val isSelected = selectedPart?.id == part.id
@@ -737,7 +864,8 @@ private fun VehicleBuildCanvas(
     }
     for (part in parts) {
       if (part.buildLayer != 1) continue
-      val isSelected = selectedPart?.id == part.id || pendingWeldPartId == part.id
+      val isSelected =
+        selectedPart?.id == part.id || pendingWeldPartId == part.id || pendingConnectPartId == part.id
       val topLeft = Offset(ox + part.gridX * cellPx, oy + part.gridY * cellPx)
       val partSize = Size(part.width * cellPx, part.height * cellPx)
       drawVehiclePartVisual(
@@ -748,6 +876,22 @@ private fun VehicleBuildCanvas(
         wheelAngleRad = 0f,
         scratchPath = scratchPath,
         alphaMultiplier = if (activeBuildLayer == 1) 1f else 0.36f,
+        showAutoLayer2Backing = true,
+      )
+    }
+
+    // Draw Pulley belt connections between rotational parts
+    for (pulley in vehiclePulleys) {
+      val a = partsById[pulley.fromPartId] ?: continue
+      val b = partsById[pulley.toPartId] ?: continue
+      val pa = Offset(ox + a.centerX * cellPx, oy + a.centerY * cellPx)
+      val pb = Offset(ox + b.centerX * cellPx, oy + b.centerY * cellPx)
+      drawPulleyBeltPair(
+        centerA = pa,
+        centerB = pb,
+        radiusA = (a.pulleyRadius * cellPx * 0.48f).coerceIn(5f, 16f),
+        radiusB = (b.pulleyRadius * cellPx * 0.48f).coerceIn(5f, 16f),
+        alphaMultiplier = 0.92f,
       )
     }
 
@@ -809,6 +953,38 @@ private fun VehicleBuildCanvas(
       }
     }
 
+    // Connect Tool Mode: draw pulley hub dots inside Rotation & Movement parts
+    if (buildToolMode == BuildToolMode.CONNECT) {
+      for (part in parts) {
+        if (part.buildLayer != 1 || part.type.rotationRole == RotationPortRole.NONE) continue
+        val pc = Offset(ox + part.centerX * cellPx, oy + part.centerY * cellPx)
+        val isOrigin = pendingConnectPartId == part.id || connectDragFromPartId == part.id
+        val hubColor =
+          when {
+            isOrigin -> AccentCyan
+            part.type.rotationRole == RotationPortRole.OUTPUT -> MotorElectricBlue
+            part.type.rotationRole == RotationPortRole.RELAY -> FlywheelBrassGold
+            else -> ActionConfirmGreen
+          }
+        drawCircle(color = AmoledBlack, radius = if (isOrigin) 13.5f else 10.5f, center = pc)
+        drawCircle(color = hubColor, radius = if (isOrigin) 10.5f else 7.6f, center = pc)
+        drawCircle(color = Color.White.copy(alpha = 0.9f), radius = if (isOrigin) 10.5f else 7.6f, center = pc, style = Stroke(1.8f))
+      }
+      val dragOrigin = connectDragFromPartId?.let { partsById[it] }
+      val dragPtr = connectDragPointerPx
+      if (dragOrigin != null && dragPtr != null) {
+        val start = Offset(ox + dragOrigin.centerX * cellPx, oy + dragOrigin.centerY * cellPx)
+        drawLine(
+          color = PulleyRopeAmber,
+          start = start,
+          end = dragPtr,
+          strokeWidth = 3.6f,
+          pathEffect = weldDashEffect,
+        )
+        drawCircle(color = PulleyRopeAmber, radius = 6.5f, center = dragPtr)
+      }
+    }
+
     // Draw tray drag-and-drop preview ghost snapped to Grid setting
     if (trayGhostType != null && trayGhostGrid != null) {
       val snap = gridSnap.coerceAtLeast(0.125f)
@@ -866,6 +1042,54 @@ private fun VehicleBuildCanvas(
   }
 }
 
+fun DrawScope.drawPulleyBeltPair(
+  centerA: Offset,
+  centerB: Offset,
+  radiusA: Float,
+  radiusB: Float,
+  alphaMultiplier: Float = 1f,
+) {
+  val dx = centerB.x - centerA.x
+  val dy = centerB.y - centerA.y
+  val dist = hypot(dx, dy)
+  if (dist > 2f) {
+    val nx = -dy / dist
+    val ny = dx / dist
+    val a1 = Offset(centerA.x + nx * radiusA, centerA.y + ny * radiusA)
+    val b1 = Offset(centerB.x + nx * radiusB, centerB.y + ny * radiusB)
+    val a2 = Offset(centerA.x - nx * radiusA, centerA.y - ny * radiusA)
+    val b2 = Offset(centerB.x - nx * radiusB, centerB.y - ny * radiusB)
+    drawLine(
+      color = PulleyRopeShadow.copy(alpha = 0.85f * alphaMultiplier),
+      start = a1,
+      end = b1,
+      strokeWidth = 5f,
+    )
+    drawLine(
+      color = PulleyRopeShadow.copy(alpha = 0.85f * alphaMultiplier),
+      start = a2,
+      end = b2,
+      strokeWidth = 5f,
+    )
+    drawLine(
+      color = PulleyRopeAmber.copy(alpha = 0.92f * alphaMultiplier),
+      start = a1,
+      end = b1,
+      strokeWidth = 2.4f,
+    )
+    drawLine(
+      color = PulleyRopeAmber.copy(alpha = 0.92f * alphaMultiplier),
+      start = a2,
+      end = b2,
+      strokeWidth = 2.4f,
+    )
+  }
+  drawCircle(color = PulleyRopeShadow.copy(alpha = alphaMultiplier), radius = 6.2f, center = centerA)
+  drawCircle(color = PulleyRopeAmber.copy(alpha = alphaMultiplier), radius = 3.8f, center = centerA)
+  drawCircle(color = PulleyRopeShadow.copy(alpha = alphaMultiplier), radius = 6.2f, center = centerB)
+  drawCircle(color = PulleyRopeAmber.copy(alpha = alphaMultiplier), radius = 3.8f, center = centerB)
+}
+
 fun DrawScope.drawVehiclePartVisual(
   part: VehiclePart,
   topLeft: Offset,
@@ -876,6 +1100,11 @@ fun DrawScope.drawVehiclePartVisual(
   partHeat: Float = 0f,
   alphaMultiplier: Float = 1f,
   suspensionCompression: Float = 0f,
+  casterFlipDir: Float = 1f,
+  brakeActive: Boolean = false,
+  clutchEngaged: Boolean = true,
+  rotationalSupply: Float = 0f,
+  showAutoLayer2Backing: Boolean = false,
 ) {
   val strokeColor = (if (isSelected) AccentCyan else VehicleBlockStroke).copy(alpha = alphaMultiplier)
   val strokeWidth = if (isSelected) 2.6f else 1.5f
@@ -890,6 +1119,59 @@ fun DrawScope.drawVehiclePartVisual(
       kotlin.math.abs(customDeg - rot * 90f) > 0.1f
   val centerPivot = Offset(topLeft.x + partSize.width * 0.5f, topLeft.y + partSize.height * 0.5f)
   val drawBody: DrawScope.() -> Unit = {
+  // V2.8: Automatic Layer 2 structural backing rendered behind Layer 1 contents
+  if (showAutoLayer2Backing) {
+    val backOffset = 3.2f
+    val backTopLeft = Offset(topLeft.x + backOffset, topLeft.y + backOffset)
+    when (part.type) {
+      VehiclePartType.WEDGE_1X1 -> {
+        val poly = VehicleHitboxes.partGridPolygon(part)
+        val backPath = scratchPath?.apply { reset() } ?: Path()
+        if (poly.isNotEmpty()) {
+          backPath.moveTo(
+            backTopLeft.x + (poly[0].x - part.gridX) * scaleX,
+            backTopLeft.y + (poly[0].y - part.gridY) * scaleY,
+          )
+          for (i in 1 until poly.size) {
+            backPath.lineTo(
+              backTopLeft.x + (poly[i].x - part.gridX) * scaleX,
+              backTopLeft.y + (poly[i].y - part.gridY) * scaleY,
+            )
+          }
+          backPath.close()
+        }
+        drawPath(path = backPath, color = AutoLayer2BackingFill.copy(alpha = 0.72f * alphaMultiplier))
+        drawPath(
+          path = backPath,
+          color = AutoLayer2BackingStroke.copy(alpha = 0.65f * alphaMultiplier),
+          style = Stroke(width = 1.1f),
+        )
+      }
+      VehiclePartType.WHEEL_2X2,
+      VehiclePartType.FLYWHEEL,
+      VehiclePartType.CASTER,
+      -> {
+        val r = minOf(partSize.width, partSize.height) * 0.44f
+        val bc = Offset(topLeft.x + partSize.width * 0.5f + backOffset, topLeft.y + partSize.height * 0.5f + backOffset)
+        drawCircle(color = AutoLayer2BackingFill.copy(alpha = 0.68f * alphaMultiplier), radius = r, center = bc)
+      }
+      else -> {
+        drawRoundRect(
+          color = AutoLayer2BackingFill.copy(alpha = 0.74f * alphaMultiplier),
+          topLeft = backTopLeft,
+          size = partSize,
+          cornerRadius = CornerRadius(5f),
+        )
+        drawRoundRect(
+          color = AutoLayer2BackingStroke.copy(alpha = 0.65f * alphaMultiplier),
+          topLeft = backTopLeft,
+          size = partSize,
+          cornerRadius = CornerRadius(5f),
+          style = Stroke(width = 1.1f),
+        )
+      }
+    }
+  }
   when (part.type) {
     VehiclePartType.BLOCK_1X1 -> {
       drawRoundRect(
@@ -954,32 +1236,18 @@ fun DrawScope.drawVehiclePartVisual(
       val radius = minOf(partSize.width, partSize.height) * 0.46f
       val center = Offset(topLeft.x + partSize.width * 0.5f, topLeft.y + partSize.height * 0.5f)
 
-      // 1. Sleek solid tire & rim with subtle thermal glow when heated in Grounds
-      val heatNorm = ((partHeat - 2f) / 110f).coerceIn(0f, 1f)
-      val tireColor = if (heatNorm > 0f) lerp(VehicleWheelTire, NodeBoolOrange, heatNorm * 0.45f) else VehicleWheelTire
-      val rimStrokeColor =
-        when {
-          isSelected -> AccentCyan
-          heatNorm > 0f -> lerp(NodeBoolOrange, ErrorRed, heatNorm)
-          else -> VehicleWheelTread
-        }
-      drawCircle(color = tireColor, radius = radius, center = center)
-      if (heatNorm > 0.05f) {
-        drawCircle(
-          color = lerp(NodeBoolOrange, ErrorRed, heatNorm).copy(alpha = 0.14f + heatNorm * 0.34f),
-          radius = radius * (1.06f + heatNorm * 0.1f),
-          center = center,
-        )
-      }
+      // 1. Sleek solid tire & rim (never glows orange when moving)
+      val rimStrokeColor = (if (isSelected) AccentCyan else VehicleWheelTread).copy(alpha = alphaMultiplier)
+      drawCircle(color = VehicleWheelTire.copy(alpha = alphaMultiplier), radius = radius, center = center)
       drawCircle(
         color = rimStrokeColor,
         radius = radius,
         center = center,
-        style = Stroke(width = if (isSelected) 2.8f else 1.8f + heatNorm * 1.4f),
+        style = Stroke(width = if (isSelected) 2.8f else 1.8f),
       )
-      drawCircle(color = VehicleWheelRim.copy(alpha = 0.28f), radius = radius * 0.56f, center = center)
+      drawCircle(color = VehicleWheelRim.copy(alpha = 0.28f * alphaMultiplier), radius = radius * 0.56f, center = center)
       drawCircle(
-        color = if (heatNorm > 0.2f) lerp(VehicleWheelRim, ErrorRed, heatNorm * 0.65f) else VehicleWheelRim,
+        color = VehicleWheelRim.copy(alpha = alphaMultiplier),
         radius = radius * 0.20f,
         center = center,
       )
@@ -1000,7 +1268,7 @@ fun DrawScope.drawVehiclePartVisual(
         }
         capPath.close()
       }
-      drawPath(path = capPath, color = VehicleWheelFender)
+      drawPath(path = capPath, color = VehicleWheelFender.copy(alpha = alphaMultiplier))
       drawPath(path = capPath, color = strokeColor, style = Stroke(width = strokeWidth))
     }
 
@@ -1319,6 +1587,347 @@ fun DrawScope.drawVehiclePartVisual(
         cornerRadius = CornerRadius(3f),
       )
     }
+
+    VehiclePartType.REVOLUTE_JOINT -> {
+      val fillAlpha = alphaMultiplier
+      drawRoundRect(
+        color = VehicleBlockFill.copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+      )
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else JointPivotTeal).copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+        style = Stroke(width = strokeWidth + 0.4f),
+      )
+      val barThick = (minOf(partSize.width, partSize.height) * 0.17f).coerceAtLeast(4f)
+      when (rot) {
+        0 -> drawRect(color = JointPivotTeal.copy(alpha = fillAlpha), topLeft = topLeft, size = Size(partSize.width, barThick))
+        1 -> drawRect(color = JointPivotTeal.copy(alpha = fillAlpha), topLeft = Offset(topLeft.x + partSize.width - barThick, topLeft.y), size = Size(barThick, partSize.height))
+        2 -> drawRect(color = JointPivotTeal.copy(alpha = fillAlpha), topLeft = Offset(topLeft.x, topLeft.y + partSize.height - barThick), size = Size(partSize.width, barThick))
+        else -> drawRect(color = JointPivotTeal.copy(alpha = fillAlpha), topLeft = topLeft, size = Size(barThick, partSize.height))
+      }
+      val cx = topLeft.x + partSize.width * 0.5f
+      val cy = topLeft.y + partSize.height * 0.5f
+      val r = minOf(partSize.width, partSize.height) * 0.25f
+      drawCircle(color = JointPivotTeal.copy(alpha = 0.25f * fillAlpha), radius = r * 1.2f, center = Offset(cx, cy))
+      drawCircle(color = JointPivotTeal.copy(alpha = fillAlpha), radius = r, center = Offset(cx, cy), style = Stroke(2.2f))
+      drawCircle(color = Color.White.copy(alpha = 0.85f * fillAlpha), radius = r * 0.36f, center = Offset(cx, cy))
+    }
+
+    VehiclePartType.PRISMATIC_JOINT -> {
+      val fillAlpha = alphaMultiplier
+      drawRoundRect(
+        color = VehicleBlockFill.copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+      )
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else PrismaticTrackCyan).copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+        style = Stroke(width = strokeWidth + 0.4f),
+      )
+      val barThick = (minOf(partSize.width, partSize.height) * 0.17f).coerceAtLeast(4f)
+      when (rot) {
+        0 -> drawRect(color = PrismaticTrackCyan.copy(alpha = fillAlpha), topLeft = topLeft, size = Size(partSize.width, barThick))
+        1 -> drawRect(color = PrismaticTrackCyan.copy(alpha = fillAlpha), topLeft = Offset(topLeft.x + partSize.width - barThick, topLeft.y), size = Size(barThick, partSize.height))
+        2 -> drawRect(color = PrismaticTrackCyan.copy(alpha = fillAlpha), topLeft = Offset(topLeft.x, topLeft.y + partSize.height - barThick), size = Size(partSize.width, barThick))
+        else -> drawRect(color = PrismaticTrackCyan.copy(alpha = fillAlpha), topLeft = topLeft, size = Size(barThick, partSize.height))
+      }
+      val cx = topLeft.x + partSize.width * 0.5f
+      val cy = topLeft.y + partSize.height * 0.5f
+      val isVertSlide = rot == 1 || rot == 3
+      val span = (if (isVertSlide) partSize.height else partSize.width) * 0.32f
+      if (isVertSlide) {
+        drawLine(PrismaticTrackCyan.copy(alpha = fillAlpha), Offset(cx, cy - span), Offset(cx, cy + span), strokeWidth = 2.6f)
+        drawRoundRect(
+          color = PrismaticTrackCyan.copy(alpha = fillAlpha),
+          topLeft = Offset(cx - partSize.width * 0.18f, cy - partSize.height * 0.12f),
+          size = Size(partSize.width * 0.36f, partSize.height * 0.24f),
+          cornerRadius = CornerRadius(3f),
+        )
+      } else {
+        drawLine(PrismaticTrackCyan.copy(alpha = fillAlpha), Offset(cx - span, cy), Offset(cx + span, cy), strokeWidth = 2.6f)
+        drawRoundRect(
+          color = PrismaticTrackCyan.copy(alpha = fillAlpha),
+          topLeft = Offset(cx - partSize.width * 0.12f, cy - partSize.height * 0.18f),
+          size = Size(partSize.width * 0.24f, partSize.height * 0.36f),
+          cornerRadius = CornerRadius(3f),
+        )
+      }
+    }
+
+    VehiclePartType.CASTER -> {
+      val fillAlpha = alphaMultiplier
+      val flip = if (casterFlipDir >= 0f) 1f else -1f
+      val cx = topLeft.x + partSize.width * 0.5f
+      val mountH = (partSize.height * 0.2f).coerceAtLeast(4f)
+      // Top mounting bracket
+      drawRoundRect(
+        color = CasterForkSteel.copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x + partSize.width * 0.18f, topLeft.y),
+        size = Size(partSize.width * 0.64f, mountH),
+        cornerRadius = CornerRadius(3f),
+      )
+      // Swivel wheel center trails opposite/along casterFlipDir
+      val wheelR = minOf(partSize.width, partSize.height) * 0.29f
+      val wheelCenter =
+        Offset(
+          x = cx + flip * partSize.width * 0.16f,
+          y = topLeft.y + partSize.height - wheelR - 1f,
+        )
+      // Angled steel fork arm
+      drawLine(
+        color = (if (isSelected) AccentCyan else CasterForkSteel).copy(alpha = fillAlpha),
+        start = Offset(cx, topLeft.y + mountH * 0.7f),
+        end = wheelCenter,
+        strokeWidth = (minOf(partSize.width, partSize.height) * 0.15f).coerceAtLeast(3.5f),
+      )
+      drawCircle(color = VehicleWheelTire.copy(alpha = fillAlpha), radius = wheelR, center = wheelCenter)
+      drawCircle(
+        color = (if (isSelected) AccentCyan else CasterForkSteel).copy(alpha = fillAlpha),
+        radius = wheelR,
+        center = wheelCenter,
+        style = Stroke(width = 2f),
+      )
+      drawCircle(color = VehicleWheelRim.copy(alpha = fillAlpha), radius = wheelR * 0.32f, center = wheelCenter)
+    }
+
+    VehiclePartType.TRACKS -> {
+      val fillAlpha = alphaMultiplier
+      val heatNorm = ((partHeat - 2f) / 110f).coerceIn(0f, 1f)
+      val beltColor = if (heatNorm > 0f) lerp(TrackSteelDark, NodeBoolOrange, heatNorm * 0.42f) else TrackSteelDark
+      val beltStroke =
+        when {
+          isSelected -> AccentCyan
+          heatNorm > 0f -> lerp(NodeBoolOrange, ErrorRed, heatNorm)
+          else -> TrackLinkHighlight
+        }
+      val cornerR = minOf(partSize.width, partSize.height) * 0.46f
+      drawRoundRect(
+        color = beltColor.copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(cornerR),
+      )
+      drawRoundRect(
+        color = beltStroke.copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(cornerR),
+        style = Stroke(width = if (isSelected) 2.8f else 2.2f),
+      )
+      // 3 distinct roadwheel rollers matching VehicleHitboxes (-halfSpan, 0, +halfSpan)
+      val rollerR = minOf(partSize.width, partSize.height) * 0.34f
+      val horizontal = partSize.width >= partSize.height
+      val cy = topLeft.y + partSize.height * 0.5f
+      val cx = topLeft.x + partSize.width * 0.5f
+      val halfSpan = (maxOf(partSize.width, partSize.height) * 0.5f - rollerR * 1.25f).coerceAtLeast(2f)
+      for (idx in -1..1) {
+        val rc =
+          if (horizontal) Offset(cx + idx * halfSpan, cy)
+          else Offset(cx, cy + idx * halfSpan)
+        drawCircle(color = VehicleWheelTire.copy(alpha = fillAlpha), radius = rollerR, center = rc)
+        drawCircle(color = TrackLinkHighlight.copy(alpha = fillAlpha), radius = rollerR, center = rc, style = Stroke(1.6f))
+        drawCircle(color = VehicleWheelRim.copy(alpha = fillAlpha), radius = rollerR * 0.34f, center = rc)
+      }
+    }
+
+    VehiclePartType.BRAKES -> {
+      val fillAlpha = alphaMultiplier
+      val heatNorm = ((partHeat - 2f) / 110f).coerceIn(0f, 1f)
+      val activeTint = if (brakeActive || heatNorm > 0.25f) BrakeCaliperRed else VehicleBlockFill
+      drawRoundRect(
+        color = activeTint.copy(alpha = (if (brakeActive) 0.45f else 0.92f) * fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+      )
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else BrakeCaliperRed).copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+        style = Stroke(width = strokeWidth + 0.4f),
+      )
+      // Concave C-caliper jaw and copper friction pads clamping inward when brakeActive
+      val padInset = if (brakeActive) 0.14f else 0.06f
+      val padColor = (if (brakeActive) ErrorRed else BrakePadCopper).copy(alpha = fillAlpha)
+      drawRoundRect(
+        color = padColor,
+        topLeft = Offset(topLeft.x + partSize.width * (0.18f + padInset), topLeft.y + partSize.height * 0.15f),
+        size = Size(partSize.width * 0.18f, partSize.height * 0.7f),
+        cornerRadius = CornerRadius(3f),
+      )
+      drawRoundRect(
+        color = padColor,
+        topLeft = Offset(topLeft.x + partSize.width * (0.64f - padInset), topLeft.y + partSize.height * 0.15f),
+        size = Size(partSize.width * 0.18f, partSize.height * 0.7f),
+        cornerRadius = CornerRadius(3f),
+      )
+    }
+
+    VehiclePartType.PROPELLER -> {
+      val fillAlpha = alphaMultiplier
+      drawRoundRect(
+        color = VehicleBlockFill.copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x + partSize.width * 0.12f, topLeft.y + partSize.height * 0.12f),
+        size = Size(partSize.width * 0.76f, partSize.height * 0.76f),
+        cornerRadius = CornerRadius(5f),
+      )
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else PropellerBladeSilver).copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x + partSize.width * 0.12f, topLeft.y + partSize.height * 0.12f),
+        size = Size(partSize.width * 0.76f, partSize.height * 0.76f),
+        cornerRadius = CornerRadius(5f),
+        style = Stroke(width = strokeWidth + 0.3f),
+      )
+      val cx = topLeft.x + partSize.width * 0.5f
+      val cy = topLeft.y + partSize.height * 0.5f
+      // Twin spinning blades along perpendicular to thrust direction
+      val bladeSpan = (0.38f + 0.08f * kotlin.math.abs(cos(wheelAngleRad.toDouble())).toFloat())
+      when (rot) {
+        0, 2 -> {
+          val tipY = if (rot == 0) topLeft.y + 2f else topLeft.y + partSize.height - 2f
+          drawLine(PropellerBladeSilver.copy(alpha = fillAlpha), Offset(cx - partSize.width * bladeSpan, tipY), Offset(cx + partSize.width * bladeSpan, tipY), strokeWidth = 4f)
+        }
+        else -> {
+          val tipX = if (rot == 1) topLeft.x + partSize.width - 2f else topLeft.x + 2f
+          drawLine(PropellerBladeSilver.copy(alpha = fillAlpha), Offset(tipX, cy - partSize.height * bladeSpan), Offset(tipX, cy + partSize.height * bladeSpan), strokeWidth = 4f)
+        }
+      }
+      drawCircle(
+        color = (if (rotationalSupply > 0.1f) AccentCyan else PropellerBladeSilver).copy(alpha = fillAlpha),
+        radius = minOf(partSize.width, partSize.height) * 0.16f,
+        center = Offset(cx, cy),
+      )
+    }
+
+    VehiclePartType.ELECTRICAL_MOTOR -> {
+      val fillAlpha = alphaMultiplier
+      drawRoundRect(
+        color = VehicleBlockFill.copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(6f),
+      )
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else MotorElectricBlue).copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(6f),
+        style = Stroke(width = strokeWidth + 0.4f),
+      )
+      // Cooling stator fins
+      for (i in 1..3) {
+        val fy = topLeft.y + partSize.height * (i / 4f)
+        drawLine(
+          color = MotorElectricBlue.copy(alpha = 0.42f * fillAlpha),
+          start = Offset(topLeft.x + 4f, fy),
+          end = Offset(topLeft.x + partSize.width - 4f, fy),
+          strokeWidth = 2f,
+        )
+      }
+      val cx = topLeft.x + partSize.width * 0.5f
+      val cy = topLeft.y + partSize.height * 0.5f
+      val hubR = minOf(partSize.width, partSize.height) * 0.24f
+      drawCircle(
+        color = (if (rotationalSupply > 0.1f) AccentCyan else MotorElectricBlue).copy(alpha = fillAlpha),
+        radius = hubR,
+        center = Offset(cx, cy),
+      )
+      drawCircle(color = AmoledBlack.copy(alpha = fillAlpha), radius = hubR * 0.45f, center = Offset(cx, cy))
+    }
+
+    VehiclePartType.COMBUSTION_ENGINE -> {
+      val fillAlpha = alphaMultiplier
+      drawRoundRect(
+        color = VehicleBlockFill.copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+      )
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else CombustionRustOrange).copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+        style = Stroke(width = strokeWidth + 0.4f),
+      )
+      // Exhaust stack & cylinder head ribs
+      drawRoundRect(
+        color = CombustionRustOrange.copy(alpha = 0.85f * fillAlpha),
+        topLeft = Offset(topLeft.x + partSize.width * 0.15f, topLeft.y + 2f),
+        size = Size(partSize.width * 0.22f, partSize.height * 0.28f),
+        cornerRadius = CornerRadius(2f),
+      )
+      val cx = topLeft.x + partSize.width * 0.5f
+      val cy = topLeft.y + partSize.height * 0.56f
+      val hubR = minOf(partSize.width, partSize.height) * 0.23f
+      drawCircle(color = CombustionRustOrange.copy(alpha = fillAlpha), radius = hubR, center = Offset(cx, cy))
+      drawCircle(color = FlywheelBrassGold.copy(alpha = fillAlpha), radius = hubR * 0.45f, center = Offset(cx, cy))
+    }
+
+    VehiclePartType.CLUTCH -> {
+      val fillAlpha = alphaMultiplier
+      drawRoundRect(
+        color = VehicleBlockFill.copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+      )
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else ClutchViolet).copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(5f),
+        style = Stroke(width = strokeWidth + 0.4f),
+      )
+      val plateGap = if (clutchEngaged) 0.04f else 0.14f
+      val plateColor = (if (clutchEngaged) ActionConfirmGreen else ClutchViolet).copy(alpha = fillAlpha)
+      drawRoundRect(
+        color = plateColor,
+        topLeft = Offset(topLeft.x + partSize.width * (0.28f - plateGap), topLeft.y + partSize.height * 0.2f),
+        size = Size(partSize.width * 0.16f, partSize.height * 0.6f),
+        cornerRadius = CornerRadius(2f),
+      )
+      drawRoundRect(
+        color = plateColor,
+        topLeft = Offset(topLeft.x + partSize.width * (0.56f + plateGap), topLeft.y + partSize.height * 0.2f),
+        size = Size(partSize.width * 0.16f, partSize.height * 0.6f),
+        cornerRadius = CornerRadius(2f),
+      )
+    }
+
+    VehiclePartType.FLYWHEEL -> {
+      val fillAlpha = alphaMultiplier
+      val radius = minOf(partSize.width, partSize.height) * 0.45f
+      val center = Offset(topLeft.x + partSize.width * 0.5f, topLeft.y + partSize.height * 0.5f)
+      drawCircle(color = TrackSteelDark.copy(alpha = fillAlpha), radius = radius, center = center)
+      drawCircle(
+        color = (if (isSelected) AccentCyan else FlywheelBrassGold).copy(alpha = fillAlpha),
+        radius = radius,
+        center = center,
+        style = Stroke(width = if (isSelected) 3.2f else 4f),
+      )
+      // Rotating weighted spokes
+      for (i in 0 until 3) {
+        val spokeAng = wheelAngleRad + (i * PI * 2.0 / 3.0).toFloat()
+        drawLine(
+          color = FlywheelBrassGold.copy(alpha = 0.8f * fillAlpha),
+          start = center,
+          end = Offset(center.x + cos(spokeAng) * radius * 0.85f, center.y + sin(spokeAng) * radius * 0.85f),
+          strokeWidth = 3f,
+        )
+      }
+      drawCircle(color = FlywheelBrassGold.copy(alpha = fillAlpha), radius = radius * 0.26f, center = center)
+    }
   }
   }
   if (needsCustomRotate && customDeg != null) {
@@ -1489,6 +2098,7 @@ private fun VehicleConfigCornerPanel(
   onUpdateWheelFlipWedge: (Boolean) -> Unit,
   onUpdateRadarVision: (Float) -> Unit = {},
   onUpdateSeparatorForce: (Float) -> Unit = {},
+  onUpdateSeparatorKeybind: (String) -> Unit = {},
   onUpdateSuspensionStiffness: (Float) -> Unit = {},
   onUpdateSuspensionDamping: (Float) -> Unit = {},
   onUpdateIonexThrust: (Float) -> Unit = {},
@@ -1496,12 +2106,25 @@ private fun VehicleConfigCornerPanel(
   onUpdateIonexKeybind: (String) -> Unit = {},
   onUpdateWheelMaxSpeed: (Float) -> Unit = {},
   onUpdateWheelTorque: (Float) -> Unit = {},
+  onUpdateWheelKeybinds: (String?, String?) -> Unit = { _, _ -> },
+  onUpdateTrackKeybinds: (String?, String?) -> Unit = { _, _ -> },
+  onUpdateBrakeForce: (Float) -> Unit = {},
+  onUpdateBrakeMeltingPoint: (Float) -> Unit = {},
+  onUpdateBrakeKeybind: (String) -> Unit = {},
+  onUpdatePropellerThrust: (Float) -> Unit = {},
+  onUpdatePropellerPower: (Float) -> Unit = {},
+  onUpdatePropellerKeybinds: (String?, String?) -> Unit = { _, _ -> },
+  onUpdateMotorForce: (Float) -> Unit = {},
+  onUpdateMotorKeybind: (String) -> Unit = {},
+  onUpdateClutchEngaged: (Boolean) -> Unit = {},
+  onUpdateClutchKeybind: (String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   Column(
     modifier =
       modifier
         .width(228.dp)
+        .heightIn(max = 310.dp)
         .clip(RoundedCornerShape(12.dp))
         .background(SurfacePanel.copy(alpha = 0.94f))
         .border(
@@ -1509,6 +2132,7 @@ private fun VehicleConfigCornerPanel(
           if (selectedPart != null) ModeAccentBuild.copy(alpha = 0.65f) else BorderSubtle,
           RoundedCornerShape(12.dp),
         )
+        .verticalScroll(rememberScrollState())
         .padding(horizontal = 8.dp, vertical = 6.dp)
         .testTag("vehicle_config_panel"),
     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1582,8 +2206,7 @@ private fun VehicleConfigCornerPanel(
     }
 
     if (selectedPart != null) {
-
-      if (selectedPart.type.hasWheelConfig) {
+      if (selectedPart.type == VehiclePartType.WHEEL_2X2) {
         ConfigBooleanCheckboxRow(
           label = "Wedged",
           checked = selectedPart.wedged,
@@ -1599,6 +2222,9 @@ private fun VehicleConfigCornerPanel(
             onToggle = { onUpdateWheelFlipWedge(!selectedPart.flipWedge) },
           )
         }
+      }
+
+      if (selectedPart.type.hasWheelConfig) {
         CompactConfigSlider(
           label = "Max Speed",
           valueText = "${selectedPart.wheelMaxSpeedPreset.roundToInt()}",
@@ -1617,49 +2243,57 @@ private fun VehicleConfigCornerPanel(
           testTag = "config_wheel_torque_slider",
           onValueChange = onUpdateWheelTorque,
         )
+        if (selectedPart.type == VehiclePartType.WHEEL_2X2) {
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CompactKeybindField(
+              label = "Rev",
+              value = selectedPart.wheelReverseKeybind,
+              accentColor = ActionConfirmGreen,
+              testTag = "config_wheel_rev_keybind",
+              onValueChange = { onUpdateWheelKeybinds(it, null) },
+              modifier = Modifier.weight(1f),
+            )
+            CompactKeybindField(
+              label = "Fwd",
+              value = selectedPart.wheelForwardKeybind,
+              accentColor = ActionConfirmGreen,
+              testTag = "config_wheel_fwd_keybind",
+              onValueChange = { onUpdateWheelKeybinds(null, it) },
+              modifier = Modifier.weight(1f),
+            )
+          }
+        } else if (selectedPart.type == VehiclePartType.TRACKS) {
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CompactKeybindField(
+              label = "Rev",
+              value = selectedPart.trackReverseKeybind,
+              accentColor = TrackLinkHighlight,
+              testTag = "config_track_rev_keybind",
+              onValueChange = { onUpdateTrackKeybinds(it, null) },
+              modifier = Modifier.weight(1f),
+            )
+            CompactKeybindField(
+              label = "Fwd",
+              value = selectedPart.trackForwardKeybind,
+              accentColor = TrackLinkHighlight,
+              testTag = "config_track_fwd_keybind",
+              onValueChange = { onUpdateTrackKeybinds(null, it) },
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
       }
 
       if (selectedPart.type == VehiclePartType.RADAR || selectedPart.type == VehiclePartType.HEAT_SEEKER_RADAR) {
-        Column(
-          modifier =
-            Modifier
-              .fillMaxWidth()
-              .clip(RoundedCornerShape(8.dp))
-              .background(SurfaceCard)
-              .padding(horizontal = 8.dp, vertical = 4.dp),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(
-              text = "Vision",
-              style = MaterialTheme.typography.labelSmall,
-              color = TextSecondary,
-              fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-              text = "${selectedPart.radarVisionDegrees.roundToInt()}°",
-              style = MaterialTheme.typography.labelSmall,
-              fontFamily = JetBrainsMonoFontFamily,
-              color = if (selectedPart.type == VehiclePartType.HEAT_SEEKER_RADAR) ErrorRed else AccentCyan,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-          Slider(
-            value = selectedPart.radarVisionDegrees.coerceIn(15f, 180f),
-            onValueChange = { onUpdateRadarVision(it) },
-            valueRange = 15f..180f,
-            colors =
-              SliderDefaults.colors(
-                thumbColor = if (selectedPart.type == VehiclePartType.HEAT_SEEKER_RADAR) ErrorRed else AccentCyan,
-                activeTrackColor = if (selectedPart.type == VehiclePartType.HEAT_SEEKER_RADAR) ErrorRed else AccentCyan,
-                inactiveTrackColor = BorderSubtle,
-              ),
-            modifier = Modifier.fillMaxWidth().height(28.dp).testTag("config_radar_vision_slider"),
-          )
-        }
+        CompactConfigSlider(
+          label = "Vision",
+          valueText = "${selectedPart.radarVisionDegrees.roundToInt()}°",
+          value = selectedPart.radarVisionDegrees.coerceIn(15f, 180f),
+          valueRange = 15f..180f,
+          accentColor = if (selectedPart.type == VehiclePartType.HEAT_SEEKER_RADAR) ErrorRed else AccentCyan,
+          testTag = "config_radar_vision_slider",
+          onValueChange = onUpdateRadarVision,
+        )
       }
 
       if (selectedPart.type == VehiclePartType.SEPARATOR) {
@@ -1671,6 +2305,41 @@ private fun VehicleConfigCornerPanel(
           accentColor = SeparatorAccentAmber,
           testTag = "config_separator_force_slider",
           onValueChange = onUpdateSeparatorForce,
+        )
+        CompactKeybindField(
+          label = "Separate Key",
+          value = selectedPart.separatorKeybind,
+          accentColor = SeparatorAccentAmber,
+          testTag = "config_separator_keybind_input",
+          onValueChange = onUpdateSeparatorKeybind,
+        )
+      }
+
+      if (selectedPart.type == VehiclePartType.BRAKES) {
+        CompactConfigSlider(
+          label = "Braking Force",
+          valueText = "${selectedPart.brakeForce.roundToInt()} N",
+          value = selectedPart.brakeForce.coerceIn(10f, 300f),
+          valueRange = 10f..300f,
+          accentColor = BrakeCaliperRed,
+          testTag = "config_brake_force_slider",
+          onValueChange = onUpdateBrakeForce,
+        )
+        CompactConfigSlider(
+          label = "Melting Point",
+          valueText = "${selectedPart.brakeMeltingPoint.roundToInt()}°C",
+          value = selectedPart.brakeMeltingPoint.coerceIn(40f, 300f),
+          valueRange = 40f..300f,
+          accentColor = BrakePadCopper,
+          testTag = "config_brake_melting_slider",
+          onValueChange = onUpdateBrakeMeltingPoint,
+        )
+        CompactKeybindField(
+          label = "Keybind",
+          value = selectedPart.brakeKeybind,
+          accentColor = BrakeCaliperRed,
+          testTag = "config_brake_keybind_input",
+          onValueChange = onUpdateBrakeKeybind,
         )
       }
 
@@ -1714,35 +2383,124 @@ private fun VehicleConfigCornerPanel(
           testTag = "config_ionex_power_slider",
           onValueChange = onUpdateIonexPower,
         )
-        OutlinedTextField(
+        CompactKeybindField(
+          label = "Keybind",
           value = selectedPart.ionexKeybind,
+          accentColor = IonTrailBlue,
+          testTag = "config_ionex_keybind_input",
           onValueChange = onUpdateIonexKeybind,
-          label = { Text("Keybind", style = MaterialTheme.typography.labelSmall) },
-          singleLine = true,
-          textStyle =
-            MaterialTheme.typography.labelMedium.copy(
-              fontFamily = JetBrainsMonoFontFamily,
-              fontWeight = FontWeight.Bold,
-              color = TextPrimary,
-            ),
-          colors =
-            OutlinedTextFieldDefaults.colors(
-              focusedBorderColor = IonTrailBlue,
-              unfocusedBorderColor = BorderSubtle,
-              focusedLabelColor = IonTrailBlue,
-              unfocusedLabelColor = TextSecondary,
-              cursorColor = IonTrailBlue,
-              focusedContainerColor = SurfaceCard,
-              unfocusedContainerColor = SurfaceCard,
-            ),
-          modifier =
-            Modifier
-              .fillMaxWidth()
-              .testTag("config_ionex_keybind_input"),
+        )
+      }
+
+      if (selectedPart.type == VehiclePartType.PROPELLER) {
+        CompactConfigSlider(
+          label = "Thrust",
+          valueText = "${selectedPart.propellerThrustPreset.roundToInt()}",
+          value = selectedPart.propellerThrustPreset.coerceIn(0f, 400f),
+          valueRange = 0f..400f,
+          accentColor = PropellerBladeSilver,
+          testTag = "config_propeller_thrust_slider",
+          onValueChange = onUpdatePropellerThrust,
+        )
+        CompactConfigSlider(
+          label = "Power",
+          valueText = "${selectedPart.propellerPowerPreset.roundToInt()}%",
+          value = selectedPart.propellerPowerPreset.coerceIn(0f, 100f),
+          valueRange = 0f..100f,
+          accentColor = PropellerBladeSilver,
+          testTag = "config_propeller_power_slider",
+          onValueChange = onUpdatePropellerPower,
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          CompactKeybindField(
+            label = "Key A",
+            value = selectedPart.propellerKeybindA,
+            accentColor = PropellerBladeSilver,
+            testTag = "config_propeller_key_a",
+            onValueChange = { onUpdatePropellerKeybinds(it, null) },
+            modifier = Modifier.weight(1f),
+          )
+          CompactKeybindField(
+            label = "Key B",
+            value = selectedPart.propellerKeybindB,
+            accentColor = PropellerBladeSilver,
+            testTag = "config_propeller_key_b",
+            onValueChange = { onUpdatePropellerKeybinds(null, it) },
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
+
+      if (selectedPart.type == VehiclePartType.ELECTRICAL_MOTOR) {
+        CompactConfigSlider(
+          label = "Rotation Force",
+          valueText = "${selectedPart.motorForce.roundToInt()}",
+          value = selectedPart.motorForce.coerceIn(5f, 250f),
+          valueRange = 5f..250f,
+          accentColor = MotorElectricBlue,
+          testTag = "config_motor_force_slider",
+          onValueChange = onUpdateMotorForce,
+        )
+        CompactKeybindField(
+          label = "Keybind",
+          value = selectedPart.motorKeybind,
+          accentColor = MotorElectricBlue,
+          testTag = "config_motor_keybind_input",
+          onValueChange = onUpdateMotorKeybind,
+        )
+      }
+
+      if (selectedPart.type == VehiclePartType.CLUTCH) {
+        ConfigBooleanCheckboxRow(
+          label = "Engaged",
+          checked = selectedPart.clutchEngaged,
+          testTag = "config_clutch_engaged_toggle",
+          onToggle = { onUpdateClutchEngaged(!selectedPart.clutchEngaged) },
+        )
+        CompactKeybindField(
+          label = "Keybind",
+          value = selectedPart.clutchKeybind,
+          accentColor = ClutchViolet,
+          testTag = "config_clutch_keybind_input",
+          onValueChange = onUpdateClutchKeybind,
         )
       }
     }
   }
+}
+
+@Composable
+private fun CompactKeybindField(
+  label: String,
+  value: String,
+  accentColor: Color,
+  testTag: String,
+  onValueChange: (String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  OutlinedTextField(
+    value = value,
+    onValueChange = onValueChange,
+    label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+    singleLine = true,
+    textStyle =
+      MaterialTheme.typography.labelMedium.copy(
+        fontFamily = JetBrainsMonoFontFamily,
+        fontWeight = FontWeight.Bold,
+        color = TextPrimary,
+      ),
+    colors =
+      OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = accentColor,
+        unfocusedBorderColor = BorderSubtle,
+        focusedLabelColor = accentColor,
+        unfocusedLabelColor = TextSecondary,
+        cursorColor = accentColor,
+        focusedContainerColor = SurfaceCard,
+        unfocusedContainerColor = SurfaceCard,
+      ),
+    modifier = modifier.fillMaxWidth().testTag(testTag),
+  )
 }
 
 @Composable
@@ -1878,52 +2636,56 @@ private fun VehicleBuildBottomDock(
   ) {
     // Categories tabs flush on top of Build Tray
     Row(
-      modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
+      modifier =
+        Modifier
+          .widthIn(max = 520.dp)
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
       verticalAlignment = Alignment.Bottom,
     ) {
-      Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (cat in VehicleCategory.entries) {
-          val lockedOnBg = activeBuildLayer == 2 && cat != VehicleCategory.STRUCTURE
-          val selected = cat == activeCategory && !lockedOnBg
-          val icon =
-            when (cat) {
-              VehicleCategory.STRUCTURE -> Icons.Rounded.Construction
-              VehicleCategory.MOVEMENT -> Icons.Rounded.DirectionsCar
-              VehicleCategory.SENSORS -> Icons.Rounded.Sensors
-              VehicleCategory.CONTROL -> Icons.Rounded.Tune
-            }
-          Row(
-            modifier =
-              Modifier
-                .heightIn(min = 48.dp)
-                .alpha(if (lockedOnBg) 0.4f else 1f)
-                .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                .background(if (selected) SurfacePanel else SurfaceCard.copy(alpha = 0.85f))
-                .border(
-                  1.dp,
-                  if (selected) ModeAccentBuild.copy(alpha = 0.7f) else BorderSubtle,
-                  RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
-                )
-                .clickable(enabled = !lockedOnBg) { onSelectCategory(cat) }
-                .padding(horizontal = 10.dp, vertical = 8.dp)
-                .testTag("vehicle_cat_${cat.name.lowercase()}"),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Icon(
-              imageVector = if (lockedOnBg) Icons.Rounded.Lock else icon,
-              contentDescription = if (lockedOnBg) "${cat.displayName} locked on Layer 2" else cat.displayName,
-              tint = if (selected) ModeAccentBuild else TextSecondary,
-              modifier = Modifier.size(16.dp),
-            )
-            Text(
-              text = cat.displayName,
-              style = MaterialTheme.typography.labelLarge,
-              color = if (selected) ModeAccentBuild else TextSecondary,
-              fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            )
+      for (cat in VehicleCategory.entries) {
+        val lockedOnBg = activeBuildLayer == 2 && cat != VehicleCategory.STRUCTURE
+        val selected = cat == activeCategory && !lockedOnBg
+        val accent = if (cat == VehicleCategory.ROTATION) ModeAccentRotation else ModeAccentBuild
+        val icon =
+          when (cat) {
+            VehicleCategory.STRUCTURE -> Icons.Rounded.Construction
+            VehicleCategory.MOVEMENT -> Icons.Rounded.DirectionsCar
+            VehicleCategory.SENSORS -> Icons.Rounded.Sensors
+            VehicleCategory.CONTROL -> Icons.Rounded.Tune
+            VehicleCategory.ROTATION -> Icons.Rounded.Sync
           }
+        Row(
+          modifier =
+            Modifier
+              .heightIn(min = 48.dp)
+              .alpha(if (lockedOnBg) 0.4f else 1f)
+              .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+              .background(if (selected) SurfacePanel else SurfaceCard.copy(alpha = 0.85f))
+              .border(
+                1.dp,
+                if (selected) accent.copy(alpha = 0.7f) else BorderSubtle,
+                RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+              )
+              .clickable(enabled = !lockedOnBg) { onSelectCategory(cat) }
+              .padding(horizontal = 10.dp, vertical = 8.dp)
+              .testTag("vehicle_cat_${cat.name.lowercase()}"),
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = if (lockedOnBg) Icons.Rounded.Lock else icon,
+            contentDescription = if (lockedOnBg) "${cat.displayName} locked on Layer 2" else cat.displayName,
+            tint = if (selected) accent else TextSecondary,
+            modifier = Modifier.size(16.dp),
+          )
+          Text(
+            text = cat.displayName,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (selected) accent else TextSecondary,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+          )
         }
       }
     }
@@ -1947,7 +2709,7 @@ private fun VehicleBuildBottomDock(
       Row(
         modifier =
           Modifier
-            .widthIn(max = 460.dp)
+            .widthIn(max = 520.dp)
             .fillMaxWidth()
             .background(SurfacePanel.copy(alpha = 0.92f))
             .padding(horizontal = 10.dp, vertical = 2.dp),
@@ -1988,7 +2750,7 @@ private fun VehicleBuildBottomDock(
     Row(
       modifier =
         Modifier
-          .widthIn(max = 460.dp)
+          .widthIn(max = 520.dp)
           .fillMaxWidth()
           .height(78.dp)
           .clip(RoundedCornerShape(topStart = 0.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 16.dp))

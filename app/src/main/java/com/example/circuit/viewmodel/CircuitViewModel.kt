@@ -30,12 +30,15 @@ import com.example.circuit.model.GroundsPhysicsState
 import com.example.circuit.model.KeybindPlacement
 import com.example.circuit.model.NodeRef
 import com.example.circuit.model.PendingBuildPlacement
+import com.example.circuit.model.PulleyConnection
+import com.example.circuit.model.PulleyPairResult
 import com.example.circuit.model.SignalType
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.ToolMode
 import com.example.circuit.model.VehicleCategory
 import com.example.circuit.model.VehicleConnection
 import com.example.circuit.model.VehicleConnectionDirection
+import com.example.circuit.model.VehicleControlMode
 import com.example.circuit.model.VehiclePart
 import com.example.circuit.model.VehiclePartType
 import com.example.circuit.model.VehicleTelemetrySource
@@ -45,6 +48,7 @@ import com.example.circuit.model.generateUniqueConnectionTag
 import com.example.circuit.model.normalizeHexColor
 import com.example.circuit.model.rotateNormCoords
 import com.example.circuit.model.roundMax3Decimals
+import com.example.circuit.model.validatePulleyConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,8 +72,10 @@ data class CircuitUiState(
   val vehicleParts: List<VehiclePart> = emptyList(),
   val vehicleConnections: List<VehicleConnection> = emptyList(),
   val vehicleWelds: List<VehicleWeld> = emptyList(),
+  val vehiclePulleys: List<PulleyConnection> = emptyList(),
   val buildToolMode: BuildToolMode = BuildToolMode.MOVE,
   val pendingWeldPartId: String? = null,
+  val pendingConnectPartId: String? = null,
   val activeVehicleCategory: VehicleCategory = VehicleCategory.STRUCTURE,
   val selectedVehiclePartType: VehiclePartType = VehiclePartType.BLOCK_1X1,
   val selectedVehiclePartId: String? = null,
@@ -101,7 +107,7 @@ data class CircuitUiState(
   val isSavesOpen: Boolean = false,
   val isSettingsOpen: Boolean = false,
   val categoryUiStyle: CategoryUiStyle = CategoryUiStyle.VERTICAL_BAR,
-  val easyModeEnabled: Boolean = false,
+  val controlMode: VehicleControlMode = VehicleControlMode.STANDARD,
   val keybindLayouts: Map<String, KeybindPlacement> = emptyMap(),
   val isPlacingKeybinds: Boolean = false,
   val selectedKeybindGroupKey: String? = null,
@@ -116,6 +122,15 @@ data class CircuitUiState(
   val overviewTipStep: Int? = null,
   val hasSeenOverviewTips: Boolean = false,
 ) {
+  val easyModeEnabled: Boolean
+    get() = controlMode == VehicleControlMode.EASY
+
+  val keybindsEnabled: Boolean
+    get() = controlMode.keybindsEnabled
+
+  val hideLogicsUi: Boolean
+    get() = controlMode.hideLogicsUi
+
   val selectedComponent: CircuitComponent?
     get() = components.find { it.id == selectedComponentId }
 
@@ -144,7 +159,14 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
                 ?: CategoryUiStyle.VERTICAL_BAR.name,
             )
           }.getOrDefault(CategoryUiStyle.VERTICAL_BAR),
-        easyModeEnabled = prefs.getBoolean("easy_mode_enabled", false),
+        controlMode =
+          prefs.getString("control_mode", null)?.let { raw ->
+            runCatching { VehicleControlMode.valueOf(raw) }.getOrNull()
+          } ?: if (prefs.getBoolean("easy_mode_enabled", false)) {
+            VehicleControlMode.EASY
+          } else {
+            VehicleControlMode.STANDARD
+          },
       ),
     )
   val uiState: StateFlow<CircuitUiState> = _uiState.asStateFlow()
@@ -378,12 +400,14 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
                 state.groundsState.triggeredSeparatorIds,
               ),
             welds = state.vehicleWelds,
+            pulleyConnections = state.vehiclePulleys,
             layer = state.groundsSpawnedLayer,
             simTimeSec = state.groundsState.seaTimeSec,
             allParts = state.vehicleParts,
             weldsRef = state.vehicleWelds,
             easyModeEnabled = state.easyModeEnabled,
             activeKeybindGroupKeys = state.activeKeybindGroupKeys,
+            controlMode = state.controlMode,
           )
         } else {
           state.groundsState
@@ -431,6 +455,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         isGroundsLayerPickerOpen = false,
         isConnectionsOpen = false,
         groundsState = GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f, layer = layer),
+        activeKeybindGroupKeys = emptySet(),
         statusHint = null,
         statusHintIsError = false,
       )
@@ -450,32 +475,9 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
             state.copy(groundsViewedLayer = targetLayer)
           }
         }
-        AppMode.BUILD -> {
-          if (state.activeBuildLayer == normalized) {
-            state
-          } else {
-            state.copy(
-              activeBuildLayer = normalized,
-              selectedVehiclePartId = null,
-              activeVehicleCategory =
-                if (normalized == 2 && state.activeVehicleCategory != VehicleCategory.STRUCTURE) {
-                  VehicleCategory.STRUCTURE
-                } else {
-                  state.activeVehicleCategory
-                },
-              selectedVehiclePartType =
-                if (normalized == 2 && state.selectedVehiclePartType.category != VehicleCategory.STRUCTURE) {
-                  VehiclePartType.BLOCK_1X1
-                } else {
-                  state.selectedVehiclePartType
-                },
-              statusHint = if (normalized == 2) "Layer 2 (Background): Structure parts only" else null,
-              statusHintIsError = false,
-            )
-          }
-        }
-        AppMode.LOGICS -> {
-          state.copy(activeBuildLayer = normalized)
+        AppMode.BUILD, AppMode.LOGICS -> {
+          // Build unified on Layer 1 (automatically backs Layer 2).
+          if (state.activeBuildLayer == 1) state else state.copy(activeBuildLayer = 1)
         }
       }
     }
@@ -514,7 +516,9 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         placingUiComponentId = if (mode == AppMode.GROUNDS) state.placingUiComponentId else null,
         isPlacingKeybinds = if (mode == AppMode.GROUNDS) state.isPlacingKeybinds else false,
         selectedKeybindGroupKey = if (mode == AppMode.GROUNDS) state.selectedKeybindGroupKey else null,
-        activeKeybindGroupKeys = if (mode == AppMode.GROUNDS) state.activeKeybindGroupKeys else emptySet(),
+        activeKeybindGroupKeys = emptySet(),
+        pendingWeldPartId = null,
+        pendingConnectPartId = null,
         isConnectionsOpen = false,
         groundsState = nextGrounds,
         statusHint = null,
@@ -527,6 +531,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     _uiState.update { state ->
       state.copy(
         groundsViewedLayer = state.groundsSpawnedLayer,
+        activeKeybindGroupKeys = emptySet(),
         groundsState = GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f, layer = state.groundsSpawnedLayer),
       )
     }
@@ -587,12 +592,6 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   fun placeVehiclePartAt(type: VehiclePartType, gridX: Float, gridY: Float) {
     _uiState.update { state ->
-      if (state.activeBuildLayer == 2 && type.category != VehicleCategory.STRUCTURE) {
-        return@update state.copy(
-          statusHint = "Layer 2 (Background) only accepts Structure parts",
-          statusHintIsError = true,
-        )
-      }
       val snap = state.buildGridSnap.coerceAtLeast(0.125f)
       val snapX = (kotlin.math.round(gridX / snap) * snap).coerceIn(-30f, 30f)
       val snapY = (kotlin.math.round(gridY / snap) * snap).coerceIn(-20f, 20f)
@@ -609,8 +608,9 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
           gridY = snapY,
           width = type.defaultWidth,
           height = type.defaultHeight,
+          rotationSteps = type.defaultRotationSteps,
           tag = tag,
-          buildLayer = state.activeBuildLayer,
+          buildLayer = 1,
         )
       state.copy(
         vehicleParts = state.vehicleParts + created,
@@ -713,13 +713,16 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
           it.toVehiclePartId == id || it.fromVehiclePartId == id
         }
       val nextWelds = state.vehicleWelds.filterNot { it.references(id) }
+      val nextPulleys = state.vehiclePulleys.filterNot { it.references(id) }
       val synced = syncVehicleConnectionNodeTypes(state.components, nextParts, nextConns)
       state.copy(
         components = synced,
         vehicleParts = nextParts,
         vehicleConnections = nextConns,
         vehicleWelds = nextWelds,
+        vehiclePulleys = nextPulleys,
         pendingWeldPartId = if (state.pendingWeldPartId == id) null else state.pendingWeldPartId,
+        pendingConnectPartId = if (state.pendingConnectPartId == id) null else state.pendingConnectPartId,
         selectedVehiclePartId = null,
       )
     }
@@ -885,7 +888,9 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       state.copy(
         vehicleParts =
           state.vehicleParts.map { part ->
-            if (part.id == id && part.type == VehiclePartType.WHEEL_2X2) {
+            if (part.id == id &&
+              (part.type == VehiclePartType.WHEEL_2X2 || part.type == VehiclePartType.TRACKS)
+            ) {
               part.copy(wheelMaxSpeedPreset = clamped)
             } else {
               part
@@ -902,8 +907,236 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       state.copy(
         vehicleParts =
           state.vehicleParts.map { part ->
-            if (part.id == id && part.type == VehiclePartType.WHEEL_2X2) {
+            if (part.id == id &&
+              (part.type == VehiclePartType.WHEEL_2X2 || part.type == VehiclePartType.TRACKS)
+            ) {
               part.copy(wheelTorquePreset = clamped)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedWheelKeybinds(reverseKey: String? = null, forwardKey: String? = null) {
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.WHEEL_2X2) {
+              part.copy(
+                wheelReverseKeybind = reverseKey?.take(8) ?: part.wheelReverseKeybind,
+                wheelForwardKeybind = forwardKey?.take(8) ?: part.wheelForwardKeybind,
+              )
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedTrackKeybinds(reverseKey: String? = null, forwardKey: String? = null) {
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.TRACKS) {
+              part.copy(
+                trackReverseKeybind = reverseKey?.take(8) ?: part.trackReverseKeybind,
+                trackForwardKeybind = forwardKey?.take(8) ?: part.trackForwardKeybind,
+              )
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedSeparatorKeybind(rawKey: String) {
+    val cleaned = rawKey.take(12)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.SEPARATOR) {
+              part.copy(separatorKeybind = cleaned)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedBrakeForce(force: Float) {
+    val clamped = force.coerceIn(10f, 300f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.BRAKES) {
+              part.copy(brakeForce = clamped)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedBrakeMeltingPoint(meltingPoint: Float) {
+    val clamped = meltingPoint.coerceIn(40f, 300f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.BRAKES) {
+              part.copy(brakeMeltingPoint = clamped)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedBrakeKeybind(rawKey: String) {
+    val cleaned = rawKey.take(12)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.BRAKES) {
+              part.copy(brakeKeybind = cleaned)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedPropellerThrust(thrust: Float) {
+    val clamped = thrust.coerceIn(0f, 400f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.PROPELLER) {
+              part.copy(propellerThrustPreset = clamped)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedPropellerPower(powerPct: Float) {
+    val clamped = powerPct.coerceIn(0f, 100f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.PROPELLER) {
+              part.copy(propellerPowerPreset = clamped)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedPropellerKeybinds(keyA: String? = null, keyB: String? = null) {
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.PROPELLER) {
+              part.copy(
+                propellerKeybindA = keyA?.take(8) ?: part.propellerKeybindA,
+                propellerKeybindB = keyB?.take(8) ?: part.propellerKeybindB,
+              )
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedMotorForce(force: Float) {
+    val clamped = force.coerceIn(5f, 250f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.ELECTRICAL_MOTOR) {
+              part.copy(motorForce = clamped)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedMotorKeybind(rawKey: String) {
+    val cleaned = rawKey.take(12)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.ELECTRICAL_MOTOR) {
+              part.copy(motorKeybind = cleaned)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedClutchEngaged(engaged: Boolean) {
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.CLUTCH) {
+              part.copy(clutchEngaged = engaged)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
+  fun updateSelectedClutchKeybind(rawKey: String) {
+    val cleaned = rawKey.take(12)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.CLUTCH) {
+              part.copy(clutchKeybind = cleaned)
             } else {
               part
             }
@@ -917,6 +1150,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       it.copy(
         buildToolMode = mode,
         pendingWeldPartId = null,
+        pendingConnectPartId = null,
       )
     }
   }
@@ -962,6 +1196,87 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         vehicleWelds = nextWelds,
         pendingWeldPartId = null,
       )
+    }
+  }
+
+  fun handleConnectTap(partId: String) {
+    _uiState.update { state ->
+      val tapped = state.vehicleParts.find { it.id == partId } ?: return@update state
+      val firstId = state.pendingConnectPartId
+      if (firstId == null) {
+        if (tapped.type.rotationRole == com.example.circuit.model.RotationPortRole.NONE) {
+          return@update state.copy(
+            statusHint = "Connect only supports Rotation & Movement parts",
+            statusHintIsError = true,
+          )
+        }
+        return@update state.copy(
+          pendingConnectPartId = partId,
+          statusHint = null,
+          statusHintIsError = false,
+        )
+      }
+      if (firstId == partId) {
+        return@update state.copy(pendingConnectPartId = null, statusHint = null, statusHintIsError = false)
+      }
+      val first = state.vehicleParts.find { it.id == firstId }
+        ?: return@update state.copy(pendingConnectPartId = null)
+      when (val result = validatePulleyConnection(first, tapped, state.vehiclePulleys)) {
+        is PulleyPairResult.Valid ->
+          state.copy(
+            vehiclePulleys =
+              state.vehiclePulleys +
+                PulleyConnection(fromPartId = result.fromPartId, toPartId = result.toPartId),
+            pendingConnectPartId = null,
+            statusHint = "Pulley linked: ${first.type.shortLabel} ↔ ${tapped.type.shortLabel}",
+            statusHintIsError = false,
+          )
+        is PulleyPairResult.RemoveExisting ->
+          state.copy(
+            vehiclePulleys = state.vehiclePulleys.filterNot { it.id == result.existingId },
+            pendingConnectPartId = null,
+            statusHint = "Pulley disconnected",
+            statusHintIsError = false,
+          )
+        is PulleyPairResult.Invalid ->
+          state.copy(
+            pendingConnectPartId = null,
+            statusHint = result.reason,
+            statusHintIsError = true,
+          )
+      }
+    }
+  }
+
+  fun togglePulleyPair(partAId: String, partBId: String) {
+    if (partAId == partBId) return
+    _uiState.update { state ->
+      val partA = state.vehicleParts.find { it.id == partAId } ?: return@update state
+      val partB = state.vehicleParts.find { it.id == partBId } ?: return@update state
+      when (val result = validatePulleyConnection(partA, partB, state.vehiclePulleys)) {
+        is PulleyPairResult.Valid ->
+          state.copy(
+            vehiclePulleys =
+              state.vehiclePulleys +
+                PulleyConnection(fromPartId = result.fromPartId, toPartId = result.toPartId),
+            pendingConnectPartId = null,
+            statusHint = "Pulley linked: ${partA.type.shortLabel} ↔ ${partB.type.shortLabel}",
+            statusHintIsError = false,
+          )
+        is PulleyPairResult.RemoveExisting ->
+          state.copy(
+            vehiclePulleys = state.vehiclePulleys.filterNot { it.id == result.existingId },
+            pendingConnectPartId = null,
+            statusHint = "Pulley disconnected",
+            statusHintIsError = false,
+          )
+        is PulleyPairResult.Invalid ->
+          state.copy(
+            pendingConnectPartId = null,
+            statusHint = result.reason,
+            statusHintIsError = true,
+          )
+      }
     }
   }
 
@@ -1282,29 +1597,36 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     _uiState.update { it.copy(categoryUiStyle = style) }
   }
 
-  fun setEasyModeEnabled(enabled: Boolean) {
-    prefs.edit().putBoolean("easy_mode_enabled", enabled).apply()
+  fun setControlMode(mode: VehicleControlMode) {
+    prefs.edit()
+      .putString("control_mode", mode.name)
+      .putBoolean("easy_mode_enabled", mode == VehicleControlMode.EASY)
+      .apply()
     _uiState.update { state ->
       val nextCat =
-        if (enabled && state.activeCategory == ComponentCategory.UI) ComponentCategory.DISPLAYS
+        if (mode.hideLogicsUi && state.activeCategory == ComponentCategory.UI) ComponentCategory.DISPLAYS
         else state.activeCategory
       val nextBuildType =
-        if (enabled && state.selectedBuildType.category == ComponentCategory.UI) ComponentType.SCREEN
+        if (mode.hideLogicsUi && state.selectedBuildType.category == ComponentCategory.UI) ComponentType.SCREEN
         else state.selectedBuildType
       state.copy(
-        easyModeEnabled = enabled,
+        controlMode = mode,
         activeCategory = nextCat,
         selectedBuildType = nextBuildType,
-        isPlacingKeybinds = if (!enabled) false else state.isPlacingKeybinds,
-        selectedKeybindGroupKey = if (!enabled) null else state.selectedKeybindGroupKey,
-        activeKeybindGroupKeys = if (!enabled) emptySet() else state.activeKeybindGroupKeys,
+        isPlacingKeybinds = if (!mode.keybindsEnabled) false else state.isPlacingKeybinds,
+        selectedKeybindGroupKey = if (!mode.keybindsEnabled) null else state.selectedKeybindGroupKey,
+        activeKeybindGroupKeys = if (!mode.keybindsEnabled) emptySet() else state.activeKeybindGroupKeys,
       )
     }
   }
 
+  fun setEasyModeEnabled(enabled: Boolean) {
+    setControlMode(if (enabled) VehicleControlMode.EASY else VehicleControlMode.STANDARD)
+  }
+
   fun openKeybindPlacement() {
     _uiState.update { state ->
-      if (!state.easyModeEnabled) return@update state
+      if (!state.keybindsEnabled) return@update state
       state.copy(
         appMode = AppMode.GROUNDS,
         isPlacingKeybinds = true,
@@ -1516,6 +1838,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       vehicleParts = state.vehicleParts,
       vehicleConnections = state.vehicleConnections,
       vehicleWelds = state.vehicleWelds,
+      vehiclePulleys = state.vehiclePulleys,
+      controlMode = state.controlMode,
       vehicleCameraOffsetX = state.vehicleCameraOffset.x,
       vehicleCameraOffsetY = state.vehicleCameraOffset.y,
       vehicleZoom = state.vehicleZoom,
@@ -1624,13 +1948,24 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         )
       val stepped =
         CircuitSimulator.step(withTelemetry, snapshot.wires, System.currentTimeMillis())
+      val resolvedControlMode =
+        if (snapshot.appVersion == CircuitSaveCodec.CURRENT_APP_VERSION ||
+          snapshot.controlMode != VehicleControlMode.STANDARD
+        ) {
+          snapshot.controlMode
+        } else {
+          state.controlMode
+        }
       state.copy(
         components = stepped,
         wires = snapshot.wires,
         vehicleParts = taggedParts,
         vehicleConnections = snapshot.vehicleConnections,
         vehicleWelds = snapshot.vehicleWelds,
+        vehiclePulleys = snapshot.vehiclePulleys,
+        controlMode = resolvedControlMode,
         pendingWeldPartId = null,
+        pendingConnectPartId = null,
         selectedVehiclePartId = null,
         cameraOffset = Offset(snapshot.cameraOffsetX, snapshot.cameraOffsetY),
         zoom = snapshot.zoom.coerceIn(0.45f, 2.2f),

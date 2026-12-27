@@ -17,6 +17,8 @@ data class WorldPartShape(
   val effectiveAngleRad: Float,
   val wheelCenter: Vec2f?,
   val wheelRadius: Float,
+  val extraWheelCenters: List<Vec2f> = emptyList(),
+  val extraWheelRadius: Float = 0f,
   val restitution: Float,
   val friction: Float,
   val minX: Float,
@@ -43,8 +45,8 @@ data class BodyContact(
 )
 
 /**
- * Exact narrowphase collision helpers for V2.5:
- * - Transforms Servo-controlled parts around their Servo pivot before body rotation (matches Grounds rendering 1:1).
+ * Exact narrowphase collision helpers:
+ * - Transforms Servo, Revolute Joint, and Prismatic Joint controlled parts before body rotation.
  * - Resolves Circle-Circle, Circle-Polygon, and SAT Polygon-Polygon contacts between welded / weld-tool bodies.
  */
 object BodyCollisionSolver {
@@ -61,49 +63,77 @@ object BodyCollisionSolver {
     props: BodyMassProperties,
     servoGroups: List<ServoGroupMeta>,
     servoStates: Map<String, ServoGroupState>,
+    revoluteGroups: List<ServoGroupMeta> = emptyList(),
+    revoluteAnglesRad: Map<String, Float> = emptyMap(),
+    prismaticGroups: List<PrismaticGroupMeta> = emptyList(),
+    prismaticOffsets: Map<String, Float> = emptyMap(),
   ): WorldPartShape {
-    // Find if this part is controlled by a Servo on the same body
-    var owningServo: ServoGroupMeta? = null
-    var servoAngleCw = 0f
+    // 1. Check rotational joint owner (Servo or free-will Revolute Joint)
+    var owningPivot: ServoGroupMeta? = null
+    var rotCwRad = 0f
     for (meta in servoGroups) {
       if (hb.part.id in meta.controlledPartIds) {
         val st = servoStates[meta.servoPartId]
         if (st != null && abs(st.currentAngleRad) > 1e-4f) {
-          owningServo = meta
-          servoAngleCw = st.currentAngleRad
+          owningPivot = meta
+          rotCwRad = st.currentAngleRad
         }
         break
       }
     }
+    if (owningPivot == null) {
+      for (meta in revoluteGroups) {
+        if (hb.part.id in meta.controlledPartIds) {
+          val ang = revoluteAnglesRad[meta.servoPartId] ?: 0f
+          if (abs(ang) > 1e-4f) {
+            owningPivot = meta
+            rotCwRad = ang
+          }
+          break
+        }
+      }
+    }
 
-    // In Y-up physics space, Compose Canvas's clockwise servoAngleCw equals -servoAngleCw
-    val servoLocalDeltaRad = -servoAngleCw
+    // 2. Check Prismatic Joint linear slide offset
+    var prismShiftX = 0f
+    var prismShiftY = 0f
+    for (pMeta in prismaticGroups) {
+      if (hb.part.id in pMeta.controlledPartIds) {
+        val offset = prismaticOffsets[pMeta.jointPartId] ?: 0f
+        if (abs(offset) > 1e-4f) {
+          prismShiftX += pMeta.slideAxisGridX * offset
+          prismShiftY += -pMeta.slideAxisGridY * offset
+        }
+      }
+    }
+
+    val localDeltaRad = -rotCwRad
     val pivotLocal =
-      owningServo?.let { Vec2f(it.pivotGridX - props.comGridX, props.comGridY - it.pivotGridY) }
-    val cosS = if (owningServo != null) cos(servoLocalDeltaRad) else 1f
-    val sinS = if (owningServo != null) sin(servoLocalDeltaRad) else 0f
+      owningPivot?.let { Vec2f(it.pivotGridX - props.comGridX, props.comGridY - it.pivotGridY) }
+    val cosS = if (owningPivot != null) cos(localDeltaRad) else 1f
+    val sinS = if (owningPivot != null) sin(localDeltaRad) else 0f
 
     fun transformLocal(pt: Vec2f): Vec2f {
-      val local =
-        if (pivotLocal != null) {
-          val dx = pt.x - pivotLocal.x
-          val dy = pt.y - pivotLocal.y
-          Vec2f(
-            pivotLocal.x + dx * cosS - dy * sinS,
-            pivotLocal.y + dx * sinS + dy * cosS,
-          )
-        } else {
-          pt
-        }
+      var localX = pt.x + prismShiftX
+      var localY = pt.y + prismShiftY
+      if (pivotLocal != null) {
+        val dx = localX - pivotLocal.x
+        val dy = localY - pivotLocal.y
+        localX = pivotLocal.x + dx * cosS - dy * sinS
+        localY = pivotLocal.y + dx * sinS + dy * cosS
+      }
       return Vec2f(
-        x = comX + local.x * cosB - local.y * sinB,
-        y = comY + local.x * sinB + local.y * cosB,
+        x = comX + localX * cosB - localY * sinB,
+        y = comY + localX * sinB + localY * cosB,
       )
     }
 
     val worldVerts = hb.localVertices.map(::transformLocal)
     val worldCenter = transformLocal(hb.centerLocal)
     val worldWheelCenter = hb.wheelCenterLocal?.let(::transformLocal)
+    val worldExtraRollers =
+      if (hb.extraWheelCentersLocal.isEmpty()) emptyList()
+      else hb.extraWheelCentersLocal.map(::transformLocal)
 
     var minX = worldCenter.x
     var maxX = worldCenter.x
@@ -121,15 +151,25 @@ object BodyCollisionSolver {
       minY = min(minY, worldWheelCenter.y - hb.wheelRadius)
       maxY = max(maxY, worldWheelCenter.y + hb.wheelRadius)
     }
+    if (worldExtraRollers.isNotEmpty() && hb.extraWheelRadius > 0f) {
+      for (rc in worldExtraRollers) {
+        minX = min(minX, rc.x - hb.extraWheelRadius)
+        maxX = max(maxX, rc.x + hb.extraWheelRadius)
+        minY = min(minY, rc.y - hb.extraWheelRadius)
+        maxY = max(maxY, rc.y + hb.extraWheelRadius)
+      }
+    }
 
     return WorldPartShape(
       part = hb.part,
       bodyIndex = bodyIndex,
       vertices = worldVerts,
       center = worldCenter,
-      effectiveAngleRad = bodyAngleRad + servoLocalDeltaRad,
+      effectiveAngleRad = bodyAngleRad + localDeltaRad,
       wheelCenter = worldWheelCenter,
       wheelRadius = hb.wheelRadius,
+      extraWheelCenters = worldExtraRollers,
+      extraWheelRadius = hb.extraWheelRadius,
       restitution = hb.restitution,
       friction = hb.friction,
       minX = minX,

@@ -11,9 +11,22 @@ object UpdateLogsRepository {
   val versions: List<UpdateLogVersion> =
     listOf(
       UpdateLogVersion(
+        version = "2.8",
+        title = "Mechanical, Rotation & Hardmode",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Added Rotation category & Pulley Connect tool in Build: wire Output / Relay / Input rotational drive belts between Electrical Motor, Combustion Engine, Clutch, Flywheel, and Movement parts.",
+            "Added Pre-Hardmode and Hardmode in Settings: Movement parts (except Revolute, Prismatic, Caster) require rotational power from connected engines/motors (with or without Keybinds).",
+            "Added new Structure & Movement parts: Revolute Joint, Prismatic Joint, Caster, Heavy Tracks, Concave Brakes (with thermal melting physics), and directional Propeller.",
+            "Servo & Seperator side-welding overhaul, customizable Separator/Wheel/Track/Brake/Propeller/Motor/Clutch keybinds, and 3x Ionex thrust power.",
+            "Aerodynamic drag with high-speed 750+ sps dense-wind barrier, Cyan atmosphere, automatic Layer 2 structural backing, per-run state reset, and removed Wheel movement glow bug.",
+          ),
+      ),
+      UpdateLogVersion(
         version = "2.7",
         title = "Performance Update",
-        isPresent = true,
+        isPresent = false,
         highlights =
           listOf(
             "Major Ingrounds FPS & low-end device optimizations: adaptive frame pacing, lighter physics solver allocations, primitive terrain buffers, off-screen particle culling, and a calm Sea flat-line fast path.",

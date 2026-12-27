@@ -1025,7 +1025,7 @@ class CircuitSimulatorTest {
     val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
 
-    assertEquals("2.7", decoded.appVersion)
+    assertEquals("2.8", decoded.appVersion)
     val decTouch = decoded.components.first { it.id == "t1" }
     val decSplit = decoded.components.first { it.id == "v1" }
     val decMem = decoded.components.first { it.id == "m1" }
@@ -1413,7 +1413,7 @@ class CircuitSimulatorTest {
         "V1.8 Color & 8MEM",
       )
     val dec = CircuitSaveCodec.decode(json).getOrThrow()
-    assertEquals("2.7", dec.appVersion)
+    assertEquals("2.8", dec.appVersion)
     assertEquals("#A855F7", dec.components.first { it.id == "rgb1" }.config.rgbSourceHex)
     assertEquals(22, dec.components.first { it.id == "hex1" }.config.hexEncoderG)
     assertEquals("#22D3EE", dec.components.first { it.id == "lamp1" }.config.lampDefaultHex)
@@ -1456,7 +1456,7 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals("2.7", report.appVersion)
+      assertEquals("2.8", report.appVersion)
       assertEquals(63, ComponentType.entries.size)
       val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 252 = 267
       assertEquals(ComponentType.entries.size * expectedPerComponent, expectedCombos)
@@ -1486,7 +1486,7 @@ class CircuitSimulatorTest {
 
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V2.7 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V2.8 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("CATEGORY: COLOR"))
       assertTrue(logText.contains("CATEGORY: UI"))
@@ -1674,7 +1674,7 @@ class CircuitSimulatorTest {
   @Test
   fun `v2_0 update logs expose present and historical versions and open on build mode`() {
     val versions = com.example.circuit.data.UpdateLogsRepository.versions
-    assertTrue(versions.any { it.isPresent && it.version.contains("2.7") && it.title == "Performance Update" })
+    assertTrue(versions.any { it.isPresent && it.version.contains("2.8") && it.title == "Mechanical, Rotation & Hardmode" })
     assertTrue(versions.any { !it.isPresent && it.version.contains("2.1") })
     assertTrue(versions.count { !it.isPresent } >= 8)
 
@@ -2466,7 +2466,7 @@ class CircuitSimulatorTest {
     assertEquals(SignalValue.NumberVal(77.5), steppedSui.first { it.id == "sui1" }.runtime.inputs["value"])
     val enc = CircuitSaveCodec.encode(SavedCircuitSnapshot(appVersion = CircuitSaveCodec.CURRENT_APP_VERSION, components = steppedSui, wires = emptyList()))
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("2.7", dec.appVersion)
+    assertEquals("2.8", dec.appVersion)
     assertEquals("#10B981", dec.components.first { it.id == "sui1" }.config.screenUiDefaultHex)
     assertEquals(false, dec.components.first { it.id == "btn_hold" }.config.uiPlacerHoldable)
   }
@@ -2575,7 +2575,7 @@ class CircuitSimulatorTest {
         ),
       )
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("2.7", dec.appVersion)
+    assertEquals("2.8", dec.appVersion)
     assertEquals(95f, dec.vehicleParts.first { it.id == "rdr" }.radarVisionDegrees, 0.01f)
     assertEquals(42f, dec.vehicleParts.first { it.id == "hsr" }.radarVisionDegrees, 0.01f)
   }
@@ -2603,18 +2603,17 @@ class CircuitSimulatorTest {
     val scaledSnapQuarter = blk.scaledHorizontally(newWidth = 2.4f, anchorRight = false, gridSnap = 0.25f)
     assertEquals("Grid=0.25 snaps scaled width to 2.5f", 2.5f, scaledSnapQuarter.width, 1e-4f)
 
-    // 2. Layer 2 background parts are excluded from collision/physics clustering
-    val bgWedge =
+    // 2. V2.8 removed separate Layer 2 exclusion: all parts weld automatically into Layer 1 with auto Layer 2 backing
+    val adjacentWedge =
       com.example.circuit.model.VehiclePart(
         id = "bg1",
         type = com.example.circuit.model.VehiclePartType.WEDGE_1X1,
-        gridX = 0f,
+        gridX = 1f,
         gridY = 0f,
-        buildLayer = 2,
       )
-    val clusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(blk, bgWedge), emptyList())
+    val clusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(blk, adjacentWedge), emptyList())
     assertEquals(1, clusters.size)
-    assertTrue("Layer 2 background part must be excluded from physics cluster", clusters.first().parts.none { it.id == "bg1" })
+    assertTrue("Touching parts weld into unified Layer 1 physics cluster", clusters.first().parts.any { it.id == "bg1" })
 
     // 3. Sea Layer buoyancy (Buoyancy x weight) floats buoyant block near surface & cools hot wheel
     val floatBlock =
@@ -2713,9 +2712,9 @@ class CircuitSimulatorTest {
         ),
       )
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("2.7", dec.appVersion)
+    assertEquals("2.8", dec.appVersion)
     val decodedRot = dec.vehicleParts.first { it.id == "rot1" }
-    assertEquals(2, decodedRot.buildLayer)
+    assertEquals(1, decodedRot.buildLayer)
     assertEquals(30f, decodedRot.rotationAngleDeg ?: -1f, 0.01f)
   }
 
@@ -2915,7 +2914,7 @@ class CircuitSimulatorTest {
               bodyId = susClusters.first().bodyId,
               partIds = listOf("sus1"),
               comX = 0f,
-              comY = 0.7f,
+              comY = 0.35f,
               vy = -3f,
               comGridX = susClusters.first().massProps.comGridX,
               comGridY = susClusters.first().massProps.comGridY,
@@ -2980,14 +2979,7 @@ class CircuitSimulatorTest {
         wheelReverseKeybind = "A",
         wheelForwardKeybind = "W",
       )
-    val bgIon =
-      ionA.copy(
-        id = "bgIon",
-        buildLayer = 2,
-        tag = "099",
-      )
-
-    val groups = com.example.circuit.model.buildKeybindGroups(listOf(ionA, ionB, whSameKey, bgIon))
+    val groups = com.example.circuit.model.buildKeybindGroups(listOf(ionA, ionB, whSameKey))
     val ionWGroups = groups.filter { it.keyLabel == "W" && it.partType == com.example.circuit.model.VehiclePartType.IONEX }
     val wheelWGroups = groups.filter { it.keyLabel == "W" && it.partType == com.example.circuit.model.VehiclePartType.WHEEL_2X2 }
     val wheelAGroups = groups.filter { it.keyLabel == "A" && it.partType == com.example.circuit.model.VehiclePartType.WHEEL_2X2 }
@@ -3102,7 +3094,7 @@ class CircuitSimulatorTest {
         "Performance Update Rover",
       )
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
-    assertEquals("2.7", decoded.appVersion)
+    assertEquals("2.8", decoded.appVersion)
     val decIon = decoded.vehicleParts.first { it.id == "ionA" }
     assertEquals(120f, decIon.ionexThrustPreset, 0.01f)
     assertEquals(50f, decIon.ionexPowerPreset, 0.01f)
@@ -3118,5 +3110,171 @@ class CircuitSimulatorTest {
     assertEquals(0.64f, decPlacement.normY, 0.001f)
     assertEquals(112f, decPlacement.widthDp, 0.01f)
     assertEquals(62f, decPlacement.heightDp, 0.01f)
+  }
+
+  @Test
+  fun v2_8_mechanical_rotation_hardmode_joints_and_aerodynamics() {
+    // 1. V2.8 part sizes & categories
+    assertEquals(1f, com.example.circuit.model.VehiclePartType.SUSPENSION.defaultWidth, 0.01f)
+    assertEquals(1f, com.example.circuit.model.VehiclePartType.SUSPENSION.defaultHeight, 0.01f)
+    assertEquals(1f, com.example.circuit.model.VehiclePartType.IONEX.defaultWidth, 0.01f)
+    assertEquals(1f, com.example.circuit.model.VehiclePartType.IONEX.defaultHeight, 0.01f)
+    assertEquals(3f, com.example.circuit.model.VehiclePartType.TRACKS.defaultWidth, 0.01f)
+    assertEquals(1f, com.example.circuit.model.VehiclePartType.TRACKS.defaultHeight, 0.01f)
+    assertEquals(com.example.circuit.model.VehicleCategory.ROTATION, com.example.circuit.model.VehiclePartType.ELECTRICAL_MOTOR.category)
+    assertEquals(com.example.circuit.model.VehicleCategory.ROTATION, com.example.circuit.model.VehiclePartType.COMBUSTION_ENGINE.category)
+    assertEquals(com.example.circuit.model.VehicleCategory.ROTATION, com.example.circuit.model.VehiclePartType.CLUTCH.category)
+    assertEquals(com.example.circuit.model.VehicleCategory.ROTATION, com.example.circuit.model.VehiclePartType.FLYWHEEL.category)
+
+    // 2. PulleyConnection port-role validation (Output -> Relay -> Input; invalid Output<->Output, Input<->Input)
+    val motor = com.example.circuit.model.VehiclePart(id = "mot1", type = com.example.circuit.model.VehiclePartType.ELECTRICAL_MOTOR, gridX = 0f, gridY = -2f, motorForce = 120f)
+    val engine = com.example.circuit.model.VehiclePart(id = "eng1", type = com.example.circuit.model.VehiclePartType.COMBUSTION_ENGINE, gridX = 1f, gridY = -2f)
+    val clutch = com.example.circuit.model.VehiclePart(id = "clt1", type = com.example.circuit.model.VehiclePartType.CLUTCH, gridX = 2f, gridY = -2f, clutchEngaged = true)
+    val flywheel = com.example.circuit.model.VehiclePart(id = "fly1", type = com.example.circuit.model.VehiclePartType.FLYWHEEL, gridX = 4f, gridY = -2f)
+    val wh1 = com.example.circuit.model.VehiclePart(id = "wh1", type = com.example.circuit.model.VehiclePartType.WHEEL_2X2, gridX = 6f, gridY = 0f, wheelMaxSpeedPreset = 60f, wheelTorquePreset = 80f)
+    val wh2 = wh1.copy(id = "wh2", gridX = 8f)
+    val leftCaster = com.example.circuit.model.VehiclePart(id = "cst0", type = com.example.circuit.model.VehiclePartType.CASTER, gridX = 0f, gridY = 0f, width = 2f, height = 2f)
+    assertTrue(com.example.circuit.model.validatePulleyConnection(motor, engine, emptyList()) is com.example.circuit.model.PulleyPairResult.Invalid)
+    assertTrue(com.example.circuit.model.validatePulleyConnection(wh1, wh2, emptyList()) is com.example.circuit.model.PulleyPairResult.Invalid)
+    val mcValid = com.example.circuit.model.validatePulleyConnection(motor, clutch, emptyList())
+    assertTrue(mcValid is com.example.circuit.model.PulleyPairResult.Valid)
+    val existingPulley = com.example.circuit.model.PulleyConnection(id = "p1", fromPartId = "mot1", toPartId = "clt1")
+    assertTrue(com.example.circuit.model.validatePulleyConnection(motor, clutch, listOf(existingPulley)) is com.example.circuit.model.PulleyPairResult.RemoveExisting)
+
+    // 3. Control modes & rotational force requirement (Pre-Hardmode requires rotational supply + keeps keybinds; Hardmode disables keybinds)
+    assertFalse(com.example.circuit.model.VehicleControlMode.STANDARD.keybindsEnabled)
+    assertTrue(com.example.circuit.model.VehicleControlMode.EASY.hideLogicsUi)
+    assertTrue(com.example.circuit.model.VehicleControlMode.PRE_HARDMODE.requiresRotationalForce)
+    assertTrue(com.example.circuit.model.VehicleControlMode.PRE_HARDMODE.keybindsEnabled)
+    assertTrue(com.example.circuit.model.VehicleControlMode.HARDMODE.requiresRotationalForce)
+    assertFalse(com.example.circuit.model.VehicleControlMode.HARDMODE.keybindsEnabled)
+
+    val chassis = com.example.circuit.model.VehiclePart(id = "ch", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = -1f, width = 8f, height = 1f)
+    val preParts = listOf(chassis, motor, clutch, flywheel, leftCaster, wh1)
+    val preGroups = com.example.circuit.model.buildKeybindGroups(preParts, com.example.circuit.model.VehicleControlMode.PRE_HARDMODE)
+    assertTrue("Hardmode buildKeybindGroups must be empty", com.example.circuit.model.buildKeybindGroups(preParts, com.example.circuit.model.VehicleControlMode.HARDMODE).isEmpty())
+    val fwdWheelKey = preGroups.first { it.role == com.example.circuit.model.KeybindActionRole.WHEEL_FORWARD }.groupKey
+    val motorRunKey = preGroups.first { it.role == com.example.circuit.model.KeybindActionRole.MOTOR_RUN }.groupKey
+
+    // Pre-Hardmode without pulleys: pressing wheel forward produces NO rotational supply or drive
+    val noPulleyState =
+      com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+        state = com.example.circuit.model.GroundsPhysicsState(),
+        parts = preParts,
+        connections = emptyList(),
+        components = emptyList(),
+        dtSec = 0.04f,
+        pulleyConnections = emptyList(),
+        controlMode = com.example.circuit.model.VehicleControlMode.PRE_HARDMODE,
+        activeKeybindGroupKeys = setOf(fwdWheelKey, motorRunKey),
+      )
+    assertEquals(0f, noPulleyState.rotationalSupplyByPart["wh1"] ?: 0f, 0.01f)
+
+    // Pre-Hardmode WITH pulley chain Motor -> Clutch -> Flywheel -> Wheel: motor supplies rotational force
+    val pulleys =
+      listOf(
+        com.example.circuit.model.PulleyConnection(id = "p_mc", fromPartId = "mot1", toPartId = "clt1"),
+        com.example.circuit.model.PulleyConnection(id = "p_cf", fromPartId = "clt1", toPartId = "fly1"),
+        com.example.circuit.model.PulleyConnection(id = "p_fw", fromPartId = "fly1", toPartId = "wh1"),
+      )
+    var poweredState = com.example.circuit.model.GroundsPhysicsState()
+    repeat(8) {
+      poweredState =
+        com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+          state = poweredState,
+          parts = preParts,
+          connections = emptyList(),
+          components = emptyList(),
+          dtSec = 0.04f,
+          pulleyConnections = pulleys,
+          controlMode = com.example.circuit.model.VehicleControlMode.PRE_HARDMODE,
+          activeKeybindGroupKeys = setOf(fwdWheelKey, motorRunKey),
+        )
+    }
+    assertTrue("Pulley chain must deliver rotational supply to Wheel: ${poweredState.rotationalSupplyByPart["wh1"]}", (poweredState.rotationalSupplyByPart["wh1"] ?: 0f) > 10f)
+    assertTrue("Powered Wheel in Pre-Hardmode must move vehicle: vx=${poweredState.vx}", poweredState.vx > 0.1f)
+    assertTrue("Flywheel must charge kinetic energy: ${poweredState.flywheelEnergy["fly1"]}", (poweredState.flywheelEnergy["fly1"] ?: 0f) > 0f)
+
+    // 4. Ionex 3x power + Separator side-welding & keybind + Propeller + Caster + Tracks + Brakes
+    val sep = com.example.circuit.model.VehiclePart(id = "sep28", type = com.example.circuit.model.VehiclePartType.SEPARATOR, gridX = 0f, gridY = 0f, separatorForce = 500f, separatorKeybind = "X")
+    val sideBlk = com.example.circuit.model.VehiclePart(id = "sb1", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 1f, gridY = 0f)
+    val topBlk = com.example.circuit.model.VehiclePart(id = "tb1", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = -1f)
+    val sepGroups = com.example.circuit.model.buildKeybindGroups(listOf(sep, sideBlk, topBlk), com.example.circuit.model.VehicleControlMode.EASY)
+    val sepKey = sepGroups.first { it.role == com.example.circuit.model.KeybindActionRole.SEPARATOR_TRIGGER }.groupKey
+    val sepAfter =
+      com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+        state = com.example.circuit.model.GroundsPhysicsState(),
+        parts = listOf(sep, sideBlk, topBlk),
+        connections = emptyList(),
+        components = emptyList(),
+        dtSec = 0.04f,
+        controlMode = com.example.circuit.model.VehicleControlMode.EASY,
+        activeKeybindGroupKeys = setOf(sepKey),
+      )
+    assertTrue("Separator keybind trigger detaches top payload", "sep28" in sepAfter.triggeredSeparatorIds)
+    assertEquals("Side block remains welded to Separator while top payload splits into 2nd body", 2, sepAfter.bodies.size)
+
+    // Ionex hidden 3x power accelerates upward much faster than gravity at lower nominal preset
+    val ion3x = com.example.circuit.model.VehiclePart(id = "ion3", type = com.example.circuit.model.VehiclePartType.IONEX, gridX = 0f, gridY = 0f, ionexThrustPreset = 50f, ionexPowerPreset = 100f)
+    val ion3Key = com.example.circuit.model.buildKeybindGroups(listOf(ion3x), com.example.circuit.model.VehicleControlMode.EASY).first().groupKey
+    val ion3State =
+      com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+        state = com.example.circuit.model.GroundsPhysicsState(vehicleX = 0f, vehicleY = 5f),
+        parts = listOf(ion3x),
+        connections = emptyList(),
+        components = emptyList(),
+        dtSec = 0.05f,
+        controlMode = com.example.circuit.model.VehicleControlMode.EASY,
+        activeKeybindGroupKeys = setOf(ion3Key),
+      )
+    assertEquals("Ionex hidden 3x internal power maintains slider-facing value while boosting physics", 50f, ion3State.activeIonexThrust["ion3"] ?: 0f, 0.1f)
+    assertTrue("Ionex 3x internal boost overcomes gravity even at 50 thrust", ion3State.vy > 0f)
+
+    // Revolute & Prismatic joints extract controlled groups properly
+    val rev = com.example.circuit.model.VehiclePart(id = "rev1", type = com.example.circuit.model.VehiclePartType.REVOLUTE_JOINT, gridX = 0f, gridY = 0f, rotationSteps = 0)
+    val revChild = com.example.circuit.model.VehiclePart(id = "rc1", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = -1f)
+    val pris = com.example.circuit.model.VehiclePart(id = "prs1", type = com.example.circuit.model.VehiclePartType.PRISMATIC_JOINT, gridX = 3f, gridY = 0f, rotationSteps = 0)
+    val prisChild = com.example.circuit.model.VehiclePart(id = "pc1", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 3f, gridY = -1f)
+    val jClusters =
+      com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(
+        parts = listOf(rev, revChild, pris, prisChild),
+        welds =
+          listOf(
+            com.example.circuit.model.VehicleWeld(partAId = "rev1", partBId = "rc1"),
+            com.example.circuit.model.VehicleWeld(partAId = "prs1", partBId = "pc1"),
+          ),
+      )
+    assertTrue(jClusters.flatMap { it.revoluteGroups }.any { it.servoPartId == "rev1" && "rc1" in it.controlledPartIds })
+    assertTrue(jClusters.flatMap { it.prismaticGroups }.any { it.jointPartId == "prs1" && "pc1" in it.controlledPartIds })
+
+    // 5. Save codec V2.8 round-trip for controlMode, pulleys, and new part fields
+    val brk = com.example.circuit.model.VehiclePart(id = "brk1", type = com.example.circuit.model.VehiclePartType.BRAKES, gridX = 0f, gridY = 0f, brakeForce = 110f, brakeMeltingPoint = 135f, brakeKeybind = "SPACE")
+    val prop = com.example.circuit.model.VehiclePart(id = "prp1", type = com.example.circuit.model.VehiclePartType.PROPELLER, gridX = 1f, gridY = 0f, propellerThrustPreset = 95f, propellerPowerPreset = 85f, propellerKeybindA = "Q", propellerKeybindB = "E")
+    val trk = com.example.circuit.model.VehiclePart(id = "trk1", type = com.example.circuit.model.VehiclePartType.TRACKS, gridX = 2f, gridY = 0f, trackReverseKeybind = "Z", trackForwardKeybind = "C")
+    val cst = com.example.circuit.model.VehiclePart(id = "cst1", type = com.example.circuit.model.VehiclePartType.CASTER, gridX = 5f, gridY = 0f)
+    val enc28 =
+      CircuitSaveCodec.encode(
+        SavedCircuitSnapshot(
+          appVersion = CircuitSaveCodec.CURRENT_APP_VERSION,
+          components = emptyList(),
+          wires = emptyList(),
+          vehicleParts = listOf(motor, engine, clutch, flywheel, wh1, brk, prop, trk, cst, rev, pris),
+          vehiclePulleys = pulleys,
+          controlMode = com.example.circuit.model.VehicleControlMode.PRE_HARDMODE,
+        ),
+        "V2.8 Mechanical",
+      )
+    val dec28 = CircuitSaveCodec.decode(enc28).getOrThrow()
+    assertEquals("2.8", dec28.appVersion)
+    assertEquals(com.example.circuit.model.VehicleControlMode.PRE_HARDMODE, dec28.controlMode)
+    assertEquals(3, dec28.vehiclePulleys.size)
+    assertEquals(110f, dec28.vehicleParts.first { it.id == "brk1" }.brakeForce, 0.01f)
+    assertEquals(135f, dec28.vehicleParts.first { it.id == "brk1" }.brakeMeltingPoint, 0.01f)
+    assertEquals("SPACE", dec28.vehicleParts.first { it.id == "brk1" }.brakeKeybind)
+    assertEquals(95f, dec28.vehicleParts.first { it.id == "prp1" }.propellerThrustPreset, 0.01f)
+    assertEquals("Q", dec28.vehicleParts.first { it.id == "prp1" }.propellerKeybindA)
+    assertEquals("Z", dec28.vehicleParts.first { it.id == "trk1" }.trackReverseKeybind)
+    assertTrue(dec28.vehicleParts.any { it.type == com.example.circuit.model.VehiclePartType.REVOLUTE_JOINT })
+    assertTrue(dec28.vehicleParts.any { it.type == com.example.circuit.model.VehiclePartType.PRISMATIC_JOINT })
   }
 }

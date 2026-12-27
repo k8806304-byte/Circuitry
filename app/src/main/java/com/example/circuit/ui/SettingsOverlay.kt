@@ -26,8 +26,10 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.ViewSidebar
 import androidx.compose.material.icons.rounded.ViewStream
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.circuit.engine.BugTestProgress
 import com.example.circuit.model.CategoryUiStyle
+import com.example.circuit.model.VehicleControlMode
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.AmoledBlack
@@ -51,6 +55,8 @@ import com.example.ui.theme.BorderActive
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.ModeAccentHardmode
+import com.example.ui.theme.ModeAccentPreHardmode
 import com.example.ui.theme.NodeVectorPurple
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfaceElevated
@@ -62,13 +68,17 @@ import com.example.ui.theme.TextSecondary
 @Composable
 fun SettingsOverlay(
   categoryUiStyle: CategoryUiStyle,
-  easyModeEnabled: Boolean = false,
+  controlMode: VehicleControlMode = VehicleControlMode.STANDARD,
+  easyModeEnabled: Boolean = controlMode == VehicleControlMode.EASY,
   isBugTesterRunning: Boolean,
   bugTestProgress: BugTestProgress?,
   hasUnreadBugReport: Boolean,
   bugTestReportPassed: Boolean?,
   onSelectCategoryUiStyle: (CategoryUiStyle) -> Unit,
-  onToggleEasyMode: (Boolean) -> Unit = {},
+  onSelectControlMode: (VehicleControlMode) -> Unit = {},
+  onToggleEasyMode: (Boolean) -> Unit = { enabled ->
+    onSelectControlMode(if (enabled) VehicleControlMode.EASY else VehicleControlMode.STANDARD)
+  },
   onOpenBugTester: () -> Unit,
   onOpenUpdateLogs: () -> Unit,
   onClose: () -> Unit,
@@ -295,75 +305,164 @@ fun SettingsOverlay(
           }
         }
 
-        // Easy Mode toggle (checkbox style matching V2.4 global rule)
-        Row(
-          modifier =
-            Modifier
-              .fillMaxWidth()
-              .heightIn(min = 52.dp)
-              .clip(RoundedCornerShape(14.dp))
-              .background(if (easyModeEnabled) ActionConfirmGreen.copy(alpha = 0.14f) else SurfaceCard)
-              .border(
-                if (easyModeEnabled) 1.5.dp else 1.dp,
-                if (easyModeEnabled) ActionConfirmGreen.copy(alpha = 0.8f) else BorderSubtle,
-                RoundedCornerShape(14.dp),
-              )
-              .clickable { onToggleEasyMode(!easyModeEnabled) }
-              .padding(horizontal = 12.dp, vertical = 10.dp)
-              .testTag("settings_easy_mode_toggle"),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
+        // Vehicle Control Modes (Standard by default; toggle any mode on/off)
+        val activeMode =
+          if (controlMode == VehicleControlMode.STANDARD && easyModeEnabled) {
+            VehicleControlMode.EASY
+          } else {
+            controlMode
+          }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Row(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Icon(
-              imageVector = Icons.Rounded.Keyboard,
-              contentDescription = "Easy Mode",
-              tint = if (easyModeEnabled) ActionConfirmGreen else TextSecondary,
-              modifier = Modifier.size(20.dp),
+            Text(
+              text = "Control Mode",
+              style = MaterialTheme.typography.labelMedium,
+              color = TextSecondary,
+              fontWeight = FontWeight.SemiBold,
             )
-            Column {
-              Text(
-                text = "Easy Mode",
-                style = MaterialTheme.typography.titleSmall,
-                color = if (easyModeEnabled) ActionConfirmGreen else TextPrimary,
-                fontWeight = FontWeight.Bold,
-              )
-              Text(
-                text = "Direct vehicle keybinds & hides Logics UI category",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                color = TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
+            Text(
+              text = activeMode.displayName,
+              style = MaterialTheme.typography.labelSmall,
+              fontFamily = JetBrainsMonoFontFamily,
+              color =
+                when (activeMode) {
+                  VehicleControlMode.EASY -> ActionConfirmGreen
+                  VehicleControlMode.PRE_HARDMODE -> ModeAccentPreHardmode
+                  VehicleControlMode.HARDMODE -> ModeAccentHardmode
+                  VehicleControlMode.STANDARD -> AccentCyan
+                },
+              fontWeight = FontWeight.Bold,
+            )
           }
-          Box(
-            modifier =
-              Modifier
-                .size(22.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(if (easyModeEnabled) ActionConfirmGreen else AmoledBlack)
-                .border(
-                  1.5.dp,
-                  if (easyModeEnabled) ActionConfirmGreen else BorderSubtle,
-                  RoundedCornerShape(6.dp),
-                ),
-            contentAlignment = Alignment.Center,
-          ) {
-            if (easyModeEnabled) {
-              Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = "Easy Mode Enabled",
-                tint = AmoledBlack,
-                modifier = Modifier.size(16.dp),
-              )
-            }
-          }
+
+          ControlModeCheckboxRow(
+            title = "Easy Mode",
+            subtitle = "Unlocks Keybinds HUD & hides Logics UI category",
+            icon = Icons.Rounded.Keyboard,
+            accent = ActionConfirmGreen,
+            checked = activeMode == VehicleControlMode.EASY,
+            testTag = "settings_easy_mode_toggle",
+            onClick = {
+              val next =
+                if (activeMode == VehicleControlMode.EASY) VehicleControlMode.STANDARD
+                else VehicleControlMode.EASY
+              onSelectControlMode(next)
+              onToggleEasyMode(next == VehicleControlMode.EASY)
+            },
+          )
+          ControlModeCheckboxRow(
+            title = "Pre-Hardmode",
+            subtitle = "Movement requires Rotational force, keeps keybinds",
+            icon = Icons.Rounded.Speed,
+            accent = ModeAccentPreHardmode,
+            checked = activeMode == VehicleControlMode.PRE_HARDMODE,
+            testTag = "settings_pre_hardmode_toggle",
+            onClick = {
+              val next =
+                if (activeMode == VehicleControlMode.PRE_HARDMODE) VehicleControlMode.STANDARD
+                else VehicleControlMode.PRE_HARDMODE
+              onSelectControlMode(next)
+            },
+          )
+          ControlModeCheckboxRow(
+            title = "Hardmode",
+            subtitle = "Movement requires Rotational force, no keybinds",
+            icon = Icons.Rounded.WarningAmber,
+            accent = ModeAccentHardmode,
+            checked = activeMode == VehicleControlMode.HARDMODE,
+            testTag = "settings_hardmode_toggle",
+            onClick = {
+              val next =
+                if (activeMode == VehicleControlMode.HARDMODE) VehicleControlMode.STANDARD
+                else VehicleControlMode.HARDMODE
+              onSelectControlMode(next)
+            },
+          )
         }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ControlModeCheckboxRow(
+  title: String,
+  subtitle: String,
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  accent: Color,
+  checked: Boolean,
+  testTag: String,
+  onClick: () -> Unit,
+) {
+  Row(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .heightIn(min = 52.dp)
+        .clip(RoundedCornerShape(14.dp))
+        .background(if (checked) accent.copy(alpha = 0.14f) else SurfaceCard)
+        .border(
+          if (checked) 1.5.dp else 1.dp,
+          if (checked) accent.copy(alpha = 0.8f) else BorderSubtle,
+          RoundedCornerShape(14.dp),
+        )
+        .clickable(onClick = onClick)
+        .padding(horizontal = 12.dp, vertical = 10.dp)
+        .testTag(testTag),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Row(
+      modifier = Modifier.weight(1f),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = title,
+        tint = if (checked) accent else TextSecondary,
+        modifier = Modifier.size(20.dp),
+      )
+      Column {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleSmall,
+          color = if (checked) accent else TextPrimary,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+          color = TextSecondary,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+    Box(
+      modifier =
+        Modifier
+          .size(22.dp)
+          .clip(RoundedCornerShape(6.dp))
+          .background(if (checked) accent else AmoledBlack)
+          .border(
+            1.5.dp,
+            if (checked) accent else BorderSubtle,
+            RoundedCornerShape(6.dp),
+          ),
+      contentAlignment = Alignment.Center,
+    ) {
+      if (checked) {
+        Icon(
+          imageVector = Icons.Rounded.Check,
+          contentDescription = "$title Enabled",
+          tint = AmoledBlack,
+          modifier = Modifier.size(16.dp),
+        )
       }
     }
   }

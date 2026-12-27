@@ -85,7 +85,8 @@ import com.example.ui.theme.TextSecondary
 fun TopLeftModeNavigationBar(
   appMode: AppMode,
   activeLayer: Int = 1,
-  easyModeEnabled: Boolean = false,
+  keybindsEnabled: Boolean = false,
+  easyModeEnabled: Boolean = keybindsEnabled,
   isPlacingKeybinds: Boolean = false,
   @Suppress("UNUSED_PARAMETER")
   connectionCount: Int = 0,
@@ -99,6 +100,7 @@ fun TopLeftModeNavigationBar(
   onOpenConnections: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
+  val showKeybinds = keybindsEnabled || easyModeEnabled
   Column(
     modifier =
       modifier
@@ -147,7 +149,7 @@ fun TopLeftModeNavigationBar(
         )
       }
 
-      if (easyModeEnabled) {
+      if (showKeybinds) {
         Row(
           modifier =
             Modifier
@@ -185,53 +187,40 @@ fun TopLeftModeNavigationBar(
       }
     }
 
-    // V2.6 Layer bar right below Grounds | Build | Logics (default: Layer 1)
-    val layer1Label =
-      when (appMode) {
-        AppMode.GROUNDS -> "1: Ingrounds"
-        AppMode.BUILD -> "1: Collide"
-        AppMode.LOGICS -> "Layer 1"
+    // V2.8: No manual Layer 2 in Build — Layer switcher appears only in Grounds (1: Ingrounds | 2: Sea)
+    if (appMode == AppMode.GROUNDS) {
+      Row(
+        modifier =
+          Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(SurfacePanel.copy(alpha = 0.92f))
+            .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+            .padding(horizontal = 4.dp, vertical = 2.dp)
+            .testTag("layer_switcher_bar"),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Layers,
+          contentDescription = "Active Layer",
+          tint = TextMuted,
+          modifier = Modifier.padding(start = 4.dp, end = 2.dp).size(14.dp),
+        )
+        LayerPillChip(
+          label = "1: Ingrounds",
+          selected = activeLayer == 1,
+          accent = ModeAccentGrounds,
+          testTag = "layer_1_button",
+          onClick = { onSelectLayer(1) },
+        )
+        LayerPillChip(
+          label = "2: Sea",
+          selected = activeLayer == 2,
+          accent = ModeAccentSea,
+          testTag = "layer_2_button",
+          onClick = { onSelectLayer(2) },
+        )
       }
-    val layer2Label =
-      when (appMode) {
-        AppMode.GROUNDS -> "2: Sea"
-        AppMode.BUILD -> "2: BG"
-        AppMode.LOGICS -> "Layer 2"
-      }
-    val layer1Accent = if (appMode == AppMode.GROUNDS) ModeAccentGrounds else ModeAccentBuild
-    val layer2Accent = if (appMode == AppMode.GROUNDS) ModeAccentSea else AccentCyan
-
-    Row(
-      modifier =
-        Modifier
-          .clip(RoundedCornerShape(12.dp))
-          .background(SurfacePanel.copy(alpha = 0.92f))
-          .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
-          .padding(horizontal = 4.dp, vertical = 2.dp)
-          .testTag("layer_switcher_bar"),
-      horizontalArrangement = Arrangement.spacedBy(3.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Icon(
-        imageVector = Icons.Rounded.Layers,
-        contentDescription = "Active Layer",
-        tint = TextMuted,
-        modifier = Modifier.padding(start = 4.dp, end = 2.dp).size(14.dp),
-      )
-      LayerPillChip(
-        label = layer1Label,
-        selected = activeLayer == 1,
-        accent = layer1Accent,
-        testTag = "layer_1_button",
-        onClick = { onSelectLayer(1) },
-      )
-      LayerPillChip(
-        label = layer2Label,
-        selected = activeLayer == 2,
-        accent = layer2Accent,
-        testTag = "layer_2_button",
-        onClick = { onSelectLayer(2) },
-      )
     }
   }
 }

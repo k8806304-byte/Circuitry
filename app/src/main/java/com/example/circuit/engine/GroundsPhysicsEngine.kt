@@ -160,8 +160,16 @@ object GroundsPhysicsEngine {
     weldsRef: List<VehicleWeld> = welds,
     easyModeEnabled: Boolean = false,
     activeKeybindGroupKeys: Set<String> = emptySet(),
+    pulleyConnections: List<com.example.circuit.model.PulleyConnection> = emptyList(),
+    controlMode: com.example.circuit.model.VehicleControlMode = com.example.circuit.model.VehicleControlMode.STANDARD,
   ): GroundsPhysicsState {
     if (parts.isEmpty()) return GroundsPhysicsState(layer = layer, seaTimeSec = simTimeSec + dtSec)
+    val effectiveMode =
+      if (easyModeEnabled && controlMode == com.example.circuit.model.VehicleControlMode.STANDARD) {
+        com.example.circuit.model.VehicleControlMode.EASY
+      } else {
+        controlMode
+      }
     val clusters =
       cachedClusters ?: VehicleHitboxes.clusterParts(parts, welds, state.triggeredSeparatorIds)
     return RigidBodySolver.step(
@@ -176,6 +184,8 @@ object GroundsPhysicsEngine {
       welds = weldsRef,
       easyModeEnabled = easyModeEnabled,
       activeKeybindGroupKeys = activeKeybindGroupKeys,
+      pulleyConnections = pulleyConnections,
+      controlMode = effectiveMode,
     )
   }
 }

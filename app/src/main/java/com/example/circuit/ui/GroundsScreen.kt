@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.PathEffect
 import com.example.circuit.engine.GroundsPhysicsEngine
+import com.example.circuit.engine.physics.PrismaticGroupMeta
+import com.example.circuit.engine.physics.ServoGroupMeta
 import com.example.circuit.model.CircuitComponent
 import com.example.circuit.model.ComponentType
 import com.example.circuit.model.GroundsLayer
@@ -64,8 +66,11 @@ import com.example.circuit.model.GroundsPhysicsState
 import com.example.circuit.model.KeybindActionRole
 import com.example.circuit.model.KeybindGroup
 import com.example.circuit.model.KeybindPlacement
+import com.example.circuit.model.PulleyConnection
 import com.example.circuit.model.SignalValue
+import com.example.circuit.model.VehicleControlMode
 import com.example.circuit.model.VehiclePart
+import com.example.circuit.model.VehicleWeld
 import com.example.circuit.model.buildKeybindGroups
 import com.example.circuit.model.defaultKeybindPlacement
 import com.example.circuit.model.formatNumberClean
@@ -76,7 +81,9 @@ import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ActionConfirmGreen
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.BorderSubtle
+import com.example.ui.theme.BrakeCaliperRed
 import com.example.ui.theme.BubbleOutlineCyan
+import com.example.ui.theme.ClutchViolet
 import com.example.ui.theme.GridMajor
 import com.example.ui.theme.GridMinor
 import com.example.ui.theme.GroundsBaseplate
@@ -97,7 +104,9 @@ import com.example.ui.theme.LowHueUiSurface
 import com.example.ui.theme.LowHueUiText
 import com.example.ui.theme.ModeAccentGrounds
 import com.example.ui.theme.ModeAccentSea
+import com.example.ui.theme.MotorElectricBlue
 import com.example.ui.theme.NodeBoolOrange
+import com.example.ui.theme.PropellerBladeSilver
 import com.example.ui.theme.ScaleHandleBlue
 import com.example.ui.theme.ScaleHandleRed
 import com.example.ui.theme.SeaFloorDeep
@@ -105,12 +114,14 @@ import com.example.ui.theme.SeaFloorLight
 import com.example.ui.theme.SeaSurfaceBright
 import com.example.ui.theme.SeaWaterDeep
 import com.example.ui.theme.SeaWaterTop
+import com.example.ui.theme.SeparatorAccentAmber
 import com.example.ui.theme.SteamVaporWhite
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.SurfacePanel
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.TrackLinkHighlight
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -123,9 +134,13 @@ fun GroundsScreen(
   groundsLayer: GroundsLayer = GroundsLayer.INGROUNDS,
   viewedLayer: GroundsLayer = groundsLayer,
   vehicleParts: List<VehiclePart>,
+  vehicleWelds: List<VehicleWeld> = emptyList(),
+  vehiclePulleys: List<PulleyConnection> = emptyList(),
   components: List<CircuitComponent>,
   placingComponent: CircuitComponent?,
   easyModeEnabled: Boolean = false,
+  controlMode: VehicleControlMode =
+    if (easyModeEnabled) VehicleControlMode.EASY else VehicleControlMode.STANDARD,
   keybindLayouts: Map<String, KeybindPlacement> = emptyMap(),
   isPlacingKeybinds: Boolean = false,
   selectedKeybindGroupKey: String? = null,
@@ -142,19 +157,20 @@ fun GroundsScreen(
 ) {
   val density = LocalDensity.current
   val pxPerUnit = with(density) { 26.dp.toPx() }
+  val hideLogicsUi = controlMode.hideLogicsUi
   val uiPlacers =
-    remember(components, easyModeEnabled) {
-      if (easyModeEnabled) emptyList()
+    remember(components, hideLogicsUi) {
+      if (hideLogicsUi) emptyList()
       else components.filter { it.type == ComponentType.UI_PLACER }
     }
   val screenUis =
-    remember(components, easyModeEnabled) {
-      if (easyModeEnabled) emptyList()
+    remember(components, hideLogicsUi) {
+      if (hideLogicsUi) emptyList()
       else components.filter { it.type == ComponentType.SCREEN_UI }
     }
   val keybindGroups =
-    remember(vehicleParts, easyModeEnabled) {
-      if (easyModeEnabled) buildKeybindGroups(vehicleParts)
+    remember(vehicleParts, controlMode) {
+      if (controlMode.keybindsEnabled) buildKeybindGroups(vehicleParts, controlMode)
       else emptyList()
     }
   val defaultKeybindPlacements =
@@ -171,6 +187,12 @@ fun GroundsScreen(
   val partsById = remember(vehicleParts) { vehicleParts.associateBy { it.id } }
   val bgParts = remember(vehicleParts) { vehicleParts.filter { it.buildLayer == 2 } }
   val fgParts = remember(vehicleParts) { vehicleParts.filter { it.buildLayer == 1 } }
+  val clusterByBodyId =
+    remember(fgParts, vehicleWelds, groundsState.triggeredSeparatorIds) {
+      GroundsPhysicsEngine
+        .clusterParts(fgParts, vehicleWelds, groundsState.triggeredSeparatorIds)
+        .associateBy { it.bodyId }
+    }
   val isSea = viewedLayer == GroundsLayer.SEA
   val isHuedOut = viewedLayer != groundsLayer
   val vehicleAlpha = if (isHuedOut) 0.34f else 1f
@@ -186,6 +208,8 @@ fun GroundsScreen(
   val seaFloorPath = remember { Path() }
   val terrainBufHolder = remember { object { var xs = FloatArray(512); var ys = FloatArray(512) } }
   val controlledToServoScratch = remember { HashMap<String, com.example.circuit.model.ServoGroupState>(8) }
+  val controlledToRevoluteScratch = remember { HashMap<String, ServoGroupMeta>(8) }
+  val controlledToPrismaticScratch = remember { HashMap<String, PrismaticGroupMeta>(8) }
   val trajectoryDash = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 7f), 0f) }
   val pebbleColor = remember { GroundsDirtPebble.copy(alpha = 0.56f) }
 
@@ -398,12 +422,13 @@ fun GroundsScreen(
         )
       }
 
-      // Live Free-Will Rigid Bodies (culled strictly to camera X view range, with Servo child sub-group rotation)
+      // Live Free-Will Rigid Bodies (with Servo, Revolute, Prismatic sub-groups + Auto Layer 2 + Pulleys)
       if (groundsState.bodies.isNotEmpty()) {
         for (body in groundsState.bodies) {
           if (body.comX < minVisibleX - 14f || body.comX > maxVisibleX + 14f) continue
           val comScreen = worldToScreen(body.comX, body.comY)
           val angleDeg = (-body.angleRad * 180.0 / PI).toFloat()
+          val cluster = clusterByBodyId[body.bodyId]
           controlledToServoScratch.clear()
           if (body.servoStates.isNotEmpty()) {
             for (sState in body.servoStates.values) {
@@ -412,11 +437,30 @@ fun GroundsScreen(
               }
             }
           }
+          controlledToRevoluteScratch.clear()
+          if (cluster != null && cluster.revoluteGroups.isNotEmpty()) {
+            for (rMeta in cluster.revoluteGroups) {
+              for (cid in rMeta.controlledPartIds) {
+                controlledToRevoluteScratch[cid] = rMeta
+              }
+            }
+          }
+          controlledToPrismaticScratch.clear()
+          if (cluster != null && cluster.prismaticGroups.isNotEmpty()) {
+            for (pMeta in cluster.prismaticGroups) {
+              for (cid in pMeta.controlledPartIds) {
+                controlledToPrismaticScratch[cid] = pMeta
+              }
+            }
+          }
           val controlledToServo = controlledToServoScratch
+          val controlledToRevolute = controlledToRevoluteScratch
+          val controlledToPrismatic = controlledToPrismaticScratch
+
           withTransform({
             rotate(degrees = angleDeg, pivot = comScreen)
           }) {
-            // Draw Layer 2 non-colliding background decor parts behind the primary body
+            // Draw any legacy Layer 2 parts behind the primary body
             if (body === groundsState.bodies.firstOrNull() && bgParts.isNotEmpty()) {
               for (bgPart in bgParts) {
                 val tl =
@@ -436,9 +480,9 @@ fun GroundsScreen(
                 )
               }
             }
-            // Draw base body parts first
+            // Draw base body parts (not controlled by Servo / Revolute / Prismatic joints)
             for (partId in body.partIds) {
-              if (partId in controlledToServo) continue
+              if (partId in controlledToServo || partId in controlledToRevolute || partId in controlledToPrismatic) continue
               val part = partsById[partId] ?: continue
               val tl =
                 Offset(
@@ -455,6 +499,11 @@ fun GroundsScreen(
                 partHeat = body.partHeat[partId] ?: 0f,
                 alphaMultiplier = vehicleAlpha,
                 suspensionCompression = groundsState.suspensionCompressions[partId] ?: 0f,
+                casterFlipDir = body.casterFlipDir[partId] ?: 1f,
+                brakeActive = groundsState.brakeActiveByPart[partId] == true,
+                clutchEngaged = groundsState.clutchEngagedByPart[partId] ?: part.clutchEngaged,
+                rotationalSupply = body.rotationalSupplyByPart[partId] ?: 0f,
+                showAutoLayer2Backing = true,
               )
               if (isHuedOut) {
                 drawRect(
@@ -462,6 +511,50 @@ fun GroundsScreen(
                   topLeft = tl,
                   size = Size(part.width * pxPerUnit, part.height * pxPerUnit),
                 )
+              }
+            }
+            // Draw Prismatic-only child groups translated along slide axis
+            if (cluster != null) {
+              for (pMeta in cluster.prismaticGroups) {
+                val offset = body.prismaticOffsets[pMeta.jointPartId] ?: 0f
+                val dxPx = pMeta.slideAxisGridX * offset * pxPerUnit
+                val dyPx = pMeta.slideAxisGridY * offset * pxPerUnit
+                withTransform({
+                  translate(left = dxPx, top = dyPx)
+                }) {
+                  for (cid in pMeta.controlledPartIds) {
+                    if (cid in controlledToServo || cid in controlledToRevolute) continue
+                    val part = partsById[cid] ?: continue
+                    val tl =
+                      Offset(
+                        x = comScreen.x + (part.gridX - body.comGridX) * pxPerUnit,
+                        y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit,
+                      )
+                    drawVehiclePartVisual(
+                      part = part,
+                      topLeft = tl,
+                      partSize = Size(part.width * pxPerUnit, part.height * pxPerUnit),
+                      isSelected = false,
+                      wheelAngleRad = body.wheelAngleRad,
+                      scratchPath = scratchPartPath,
+                      partHeat = body.partHeat[cid] ?: 0f,
+                      alphaMultiplier = vehicleAlpha,
+                      suspensionCompression = groundsState.suspensionCompressions[cid] ?: 0f,
+                      casterFlipDir = body.casterFlipDir[cid] ?: 1f,
+                      brakeActive = groundsState.brakeActiveByPart[cid] == true,
+                      clutchEngaged = groundsState.clutchEngagedByPart[cid] ?: part.clutchEngaged,
+                      rotationalSupply = body.rotationalSupplyByPart[cid] ?: 0f,
+                      showAutoLayer2Backing = true,
+                    )
+                    if (isHuedOut) {
+                      drawRect(
+                        color = LayerMismatchHue.copy(alpha = 0.24f),
+                        topLeft = tl,
+                        size = Size(part.width * pxPerUnit, part.height * pxPerUnit),
+                      )
+                    }
+                  }
+                }
               }
             }
             // Draw Servo-controlled welded child groups rotated around each Servo pivot
@@ -478,10 +571,12 @@ fun GroundsScreen(
               }) {
                 for (cid in sState.controlledPartIds) {
                   val part = partsById[cid] ?: continue
+                  val pMeta = controlledToPrismatic[cid]
+                  val pOff = if (pMeta != null) body.prismaticOffsets[pMeta.jointPartId] ?: 0f else 0f
                   val tl =
                     Offset(
-                      x = comScreen.x + (part.gridX - body.comGridX) * pxPerUnit,
-                      y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit,
+                      x = comScreen.x + (part.gridX - body.comGridX + (pMeta?.slideAxisGridX ?: 0f) * pOff) * pxPerUnit,
+                      y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit + (pMeta?.slideAxisGridY ?: 0f) * pOff * pxPerUnit,
                     )
                   drawVehiclePartVisual(
                     part = part,
@@ -493,6 +588,11 @@ fun GroundsScreen(
                     partHeat = body.partHeat[cid] ?: 0f,
                     alphaMultiplier = vehicleAlpha,
                     suspensionCompression = groundsState.suspensionCompressions[cid] ?: 0f,
+                    casterFlipDir = body.casterFlipDir[cid] ?: 1f,
+                    brakeActive = groundsState.brakeActiveByPart[cid] == true,
+                    clutchEngaged = groundsState.clutchEngagedByPart[cid] ?: part.clutchEngaged,
+                    rotationalSupply = body.rotationalSupplyByPart[cid] ?: 0f,
+                    showAutoLayer2Backing = true,
                   )
                   if (isHuedOut) {
                     drawRect(
@@ -504,6 +604,74 @@ fun GroundsScreen(
                 }
               }
             }
+            // Draw Revolute Joint free-will child groups rotated around each Revolute pivot
+            if (cluster != null) {
+              for (rMeta in cluster.revoluteGroups) {
+                val pivotScreen =
+                  Offset(
+                    x = comScreen.x + (rMeta.pivotGridX - body.comGridX) * pxPerUnit,
+                    y = comScreen.y - (body.comGridY - rMeta.pivotGridY) * pxPerUnit,
+                  )
+                val revRad = body.revoluteAnglesRad[rMeta.servoPartId] ?: 0f
+                val revDeg = Math.toDegrees(revRad.toDouble()).toFloat()
+                withTransform({
+                  rotate(degrees = revDeg, pivot = pivotScreen)
+                }) {
+                  for (cid in rMeta.controlledPartIds) {
+                    if (cid in controlledToServo) continue
+                    val part = partsById[cid] ?: continue
+                    val pMeta = controlledToPrismatic[cid]
+                    val pOff = if (pMeta != null) body.prismaticOffsets[pMeta.jointPartId] ?: 0f else 0f
+                    val tl =
+                      Offset(
+                        x = comScreen.x + (part.gridX - body.comGridX + (pMeta?.slideAxisGridX ?: 0f) * pOff) * pxPerUnit,
+                        y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit + (pMeta?.slideAxisGridY ?: 0f) * pOff * pxPerUnit,
+                      )
+                    drawVehiclePartVisual(
+                      part = part,
+                      topLeft = tl,
+                      partSize = Size(part.width * pxPerUnit, part.height * pxPerUnit),
+                      isSelected = false,
+                      wheelAngleRad = body.wheelAngleRad,
+                      scratchPath = scratchPartPath,
+                      partHeat = body.partHeat[cid] ?: 0f,
+                      alphaMultiplier = vehicleAlpha,
+                      suspensionCompression = groundsState.suspensionCompressions[cid] ?: 0f,
+                      casterFlipDir = body.casterFlipDir[cid] ?: 1f,
+                      brakeActive = groundsState.brakeActiveByPart[cid] == true,
+                      clutchEngaged = groundsState.clutchEngagedByPart[cid] ?: part.clutchEngaged,
+                      rotationalSupply = body.rotationalSupplyByPart[cid] ?: 0f,
+                      showAutoLayer2Backing = true,
+                    )
+                    if (isHuedOut) {
+                      drawRect(
+                        color = LayerMismatchHue.copy(alpha = 0.24f),
+                        topLeft = tl,
+                        size = Size(part.width * pxPerUnit, part.height * pxPerUnit),
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        // Render rotational Pulley drive belts between world-transformed part centers
+        if (vehiclePulleys.isNotEmpty() && groundsState.partWorldCenters.isNotEmpty()) {
+          for (pulley in vehiclePulleys) {
+            val partA = partsById[pulley.fromPartId] ?: continue
+            val partB = partsById[pulley.toPartId] ?: continue
+            val wcA = groundsState.partWorldCenters[pulley.fromPartId] ?: continue
+            val wcB = groundsState.partWorldCenters[pulley.toPartId] ?: continue
+            if (wcA.first < minVisibleX - 14f && wcB.first < minVisibleX - 14f) continue
+            if (wcA.first > maxVisibleX + 14f && wcB.first > maxVisibleX + 14f) continue
+            drawPulleyBeltPair(
+              centerA = worldToScreen(wcA.first, wcA.second),
+              centerB = worldToScreen(wcB.first, wcB.second),
+              radiusA = partA.pulleyRadius * pxPerUnit * 0.65f,
+              radiusB = partB.pulleyRadius * pxPerUnit * 0.65f,
+              alphaMultiplier = vehicleAlpha,
+            )
           }
         }
       } else if (vehicleParts.isNotEmpty()) {
@@ -528,6 +696,7 @@ fun GroundsScreen(
               wheelAngleRad = groundsState.wheelAngleRad,
               scratchPath = scratchPartPath,
               alphaMultiplier = (if (part.buildLayer == 2) 0.62f else 1f) * vehicleAlpha,
+              showAutoLayer2Backing = part.buildLayer == 1,
             )
             if (isHuedOut) {
               drawRect(
@@ -850,17 +1019,8 @@ fun GroundsScreen(
         val leftPx = (placement.normX * screenW - wPx * 0.5f).coerceIn(0f, (screenW - wPx).coerceAtLeast(0f))
         val topPx = (placement.normY * screenH - hPx * 0.5f).coerceIn(0f, (screenH - hPx).coerceAtLeast(0f))
         val active = group.groupKey in activeKeybindGroupKeys
-        val accent =
-          when (group.role) {
-            KeybindActionRole.IONEX_THRUST -> IonTrailBlue
-            KeybindActionRole.WHEEL_REVERSE, KeybindActionRole.WHEEL_FORWARD -> ActionConfirmGreen
-          }
-        val roleSubLabel =
-          when (group.role) {
-            KeybindActionRole.WHEEL_REVERSE -> "REV"
-            KeybindActionRole.WHEEL_FORWARD -> "FWD"
-            KeybindActionRole.IONEX_THRUST -> "HOLD"
-          }
+        val accent = keybindAccentColor(group.role)
+        val roleSubLabel = keybindRoleSubLabel(group.role)
 
         Box(
           modifier =
@@ -1005,7 +1165,7 @@ fun GroundsScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
           ) {
             Text(
-              text = "Add Wheels or Ionex in Build to preload Easy Mode keybinds.",
+              text = "Add controllable parts (Wheel, Tracks, Ionex, Propeller, Separator, Brakes, Motor, Clutch) in Build to preload keybinds.",
               style = MaterialTheme.typography.labelMedium,
               color = TextSecondary,
             )
@@ -1062,11 +1222,7 @@ fun GroundsScreen(
           val topPx = centerY - hPx * 0.5f
           val arrowSizePx = with(density) { 48.dp.toPx() }
           val gapPx = with(density) { 6.dp.toPx() }
-          val accent =
-            when (selectedGroup.role) {
-              KeybindActionRole.IONEX_THRUST -> IonTrailBlue
-              KeybindActionRole.WHEEL_REVERSE, KeybindActionRole.WHEEL_FORWARD -> ActionConfirmGreen
-            }
+          val accent = keybindAccentColor(selectedGroup.role)
 
           // Small hovering name + tag(s) pill directly above (or below if near top edge)
           val pillAboveY = (topPx - arrowSizePx - gapPx - with(density) { 26.dp.toPx() })
@@ -1646,3 +1802,34 @@ private fun PlacementResizeArrow(
     }
   }
 }
+
+private fun keybindAccentColor(role: KeybindActionRole): Color =
+  when (role) {
+    KeybindActionRole.WHEEL_REVERSE,
+    KeybindActionRole.WHEEL_FORWARD,
+    -> ActionConfirmGreen
+    KeybindActionRole.TRACK_REVERSE,
+    KeybindActionRole.TRACK_FORWARD,
+    -> TrackLinkHighlight
+    KeybindActionRole.IONEX_THRUST -> IonTrailBlue
+    KeybindActionRole.PROPELLER_A,
+    KeybindActionRole.PROPELLER_B,
+    -> PropellerBladeSilver
+    KeybindActionRole.SEPARATOR_TRIGGER -> SeparatorAccentAmber
+    KeybindActionRole.BRAKE_HOLD -> BrakeCaliperRed
+    KeybindActionRole.MOTOR_RUN -> MotorElectricBlue
+    KeybindActionRole.CLUTCH_TOGGLE -> ClutchViolet
+  }
+
+private fun keybindRoleSubLabel(role: KeybindActionRole): String =
+  when (role) {
+    KeybindActionRole.WHEEL_REVERSE, KeybindActionRole.TRACK_REVERSE -> "REV"
+    KeybindActionRole.WHEEL_FORWARD, KeybindActionRole.TRACK_FORWARD -> "FWD"
+    KeybindActionRole.IONEX_THRUST -> "HOLD"
+    KeybindActionRole.PROPELLER_A -> "SPIN A"
+    KeybindActionRole.PROPELLER_B -> "SPIN B"
+    KeybindActionRole.SEPARATOR_TRIGGER -> "SPLIT"
+    KeybindActionRole.BRAKE_HOLD -> "BRAKE"
+    KeybindActionRole.MOTOR_RUN -> "RUN"
+    KeybindActionRole.CLUTCH_TOGGLE -> "TGL"
+  }
