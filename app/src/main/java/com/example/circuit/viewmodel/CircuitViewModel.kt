@@ -113,6 +113,7 @@ data class CircuitUiState(
   val isManualOpen: Boolean = false,
   val isSavesOpen: Boolean = false,
   val isSettingsOpen: Boolean = false,
+  val isAdvertisementOpen: Boolean = false,
   val categoryUiStyle: CategoryUiStyle = CategoryUiStyle.VERTICAL_BAR,
   val controlMode: VehicleControlMode = VehicleControlMode.STANDARD,
   val keybindLayouts: Map<String, KeybindPlacement> = emptyMap(),
@@ -201,6 +202,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
             state.isManualOpen ||
             state.isSavesOpen ||
             state.isSettingsOpen ||
+            state.isAdvertisementOpen ||
             state.isBugTesterOpen ||
             state.isConnectionsOpen
         val activeGrounds =
@@ -385,6 +387,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
           state.isManualOpen ||
           state.isSavesOpen ||
           state.isSettingsOpen ||
+          state.isAdvertisementOpen ||
           state.isBugTesterOpen ||
           state.isConnectionsOpen
       val nextGrounds =
@@ -1840,6 +1843,24 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   fun closeSettings() {
     _uiState.update { it.copy(isSettingsOpen = false) }
+  }
+
+  fun openAdvertisement() {
+    _uiState.update {
+      it.copy(
+        isAdvertisementOpen = true,
+        isSettingsOpen = false,
+        isManualOpen = false,
+        isSavesOpen = false,
+        isBugTesterOpen = false,
+        isUpdateLogOpen = false,
+        isConnectionsOpen = false,
+      )
+    }
+  }
+
+  fun closeAdvertisement() {
+    _uiState.update { it.copy(isAdvertisementOpen = false) }
   }
 
   fun setCategoryUiStyle(style: CategoryUiStyle) {

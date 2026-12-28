@@ -11,9 +11,21 @@ object UpdateLogsRepository {
   val versions: List<UpdateLogVersion> =
     listOf(
       UpdateLogVersion(
+        version = "2.95",
+        title = "Advertisement",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Added Advertisement in Settings: fullscreen minimalistic 7-slide showcase with a tiny top-right close button and animated vector logos.",
+            "Slide 1 (Orange): \"Meet Circuitry\" with an animated sketched Component Chip logo, \"Now with Ingrounds\" with an animated black sketched World globe, and \"Build beyond boundaries\" in custom display & mono typography.",
+            "Slide 2 (Black): \"Space exploration exists with a reason to extend everything to what you want.\" with an animated sketched rocket launching off with an exhaust trail and stopping mid-flight.",
+            "Slides 3–7 are reserved in the 7-slide indicator strip for upcoming reveals.",
+          ),
+      ),
+      UpdateLogVersion(
         version = "2.9",
         title = "Pressure, Depth, Durability & Armament",
-        isPresent = true,
+        isPresent = false,
         highlights =
           listOf(
             "Model & category updates: Flywheel now has a solid square block backing; Rotation moved under Movement as a subcategory visible only in Pre-Hardmode / Hardmode; Armament category unlocked.",

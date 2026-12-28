@@ -54,6 +54,7 @@ import com.example.circuit.ui.OverviewTipsModal
 import com.example.circuit.ui.RightBuildControls
 import com.example.circuit.ui.RightVerticalCategoriesRail
 import com.example.circuit.ui.SavesOverlay
+import com.example.circuit.ui.AdvertisementOverlay
 import com.example.circuit.ui.SettingsOverlay
 import com.example.circuit.ui.TopComponentInfoBar
 import com.example.circuit.ui.TopLeftModeNavigationBar
@@ -176,7 +177,8 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         !uiState.isManualOpen &&
         !uiState.isSavesOpen &&
         !uiState.isBugTesterOpen &&
-        (uiState.isSettingsOpen ||
+        (uiState.isAdvertisementOpen ||
+          uiState.isSettingsOpen ||
           uiState.isGroundsLayerPickerOpen ||
           uiState.isConnectionsOpen ||
           uiState.placingUiComponentId != null ||
@@ -188,6 +190,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           (uiState.appMode == AppMode.LOGICS && uiState.activeTool != ToolMode.INTERACT)),
   ) {
     when {
+      uiState.isAdvertisementOpen -> viewModel.closeAdvertisement()
       uiState.isSettingsOpen -> viewModel.closeSettings()
       uiState.isGroundsLayerPickerOpen -> viewModel.dismissGroundsLayerPicker()
       uiState.isConnectionsOpen -> viewModel.toggleConnectionsPanel(false)
@@ -666,6 +669,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
         onSelectControlMode = viewModel::setControlMode,
         onOpenBugTester = viewModel::openBugTester,
         onOpenUpdateLogs = viewModel::openUpdateLogs,
+        onOpenAdvertisement = viewModel::openAdvertisement,
         onClose = viewModel::closeSettings,
       )
     }
@@ -677,6 +681,18 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
       exit = fadeOut(),
     ) {
       UpdateLogsOverlay(onDismiss = viewModel::dismissUpdateLogs)
+    }
+
+    // 9. V2.95 Fullscreen Advertisement Showcase
+    AnimatedVisibility(
+      visible = uiState.isAdvertisementOpen,
+      enter = fadeIn(),
+      exit = fadeOut(),
+    ) {
+      AdvertisementOverlay(
+        onClose = viewModel::closeAdvertisement,
+        modifier = Modifier.fillMaxSize(),
+      )
     }
   }
 }

@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -50,6 +51,7 @@ import com.example.circuit.model.CategoryUiStyle
 import com.example.circuit.model.VehicleControlMode
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ActionConfirmGreen
+import com.example.ui.theme.AdOrangeBg
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.BorderActive
 import com.example.ui.theme.BorderSubtle
@@ -81,6 +83,7 @@ fun SettingsOverlay(
   },
   onOpenBugTester: () -> Unit,
   onOpenUpdateLogs: () -> Unit,
+  onOpenAdvertisement: () -> Unit = {},
   onClose: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -270,6 +273,51 @@ fun SettingsOverlay(
               modifier = Modifier.weight(1f),
             )
           }
+        }
+
+        // V2.95 Advertisement showcase card
+        Row(
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .heightIn(min = 56.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(AdOrangeBg.copy(alpha = 0.16f))
+              .border(1.dp, AdOrangeBg.copy(alpha = 0.78f), RoundedCornerShape(14.dp))
+              .clickable(onClick = onOpenAdvertisement)
+              .padding(horizontal = 12.dp, vertical = 10.dp)
+              .testTag("settings_advertisement_button"),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Campaign,
+            contentDescription = "Advertisement",
+            tint = AdOrangeBg,
+            modifier = Modifier.size(22.dp),
+          )
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Advertisement",
+              style = MaterialTheme.typography.titleSmall,
+              color = TextPrimary,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = "7-slide animated showcase • 2 slides ready",
+              style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+              color = AdOrangeBg,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          Text(
+            text = "01–07",
+            style = MaterialTheme.typography.labelSmall,
+            fontFamily = JetBrainsMonoFontFamily,
+            color = AdOrangeBg,
+            fontWeight = FontWeight.Bold,
+          )
         }
 
         // Category UI Style

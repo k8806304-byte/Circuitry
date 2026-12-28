@@ -21,6 +21,14 @@ val JetBrainsMonoFontFamily = FontFamily(
   Font(R.font.jetbrains_mono, FontWeight.Bold),
 )
 
+val SyneFontFamily = FontFamily(
+  Font(R.font.syne, FontWeight.Normal),
+  Font(R.font.syne, FontWeight.Medium),
+  Font(R.font.syne, FontWeight.SemiBold),
+  Font(R.font.syne, FontWeight.Bold),
+  Font(R.font.syne, FontWeight.ExtraBold),
+)
+
 val Typography =
   Typography(
     titleMedium =
