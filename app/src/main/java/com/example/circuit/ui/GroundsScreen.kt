@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.PathEffect
 import com.example.circuit.engine.GroundsPhysicsEngine
+import com.example.circuit.engine.physics.PistonGroupMeta
 import com.example.circuit.engine.physics.PrismaticGroupMeta
 import com.example.circuit.engine.physics.ServoGroupMeta
 import com.example.circuit.model.CircuitComponent
@@ -220,6 +221,7 @@ fun GroundsScreen(
   val controlledToServoScratch = remember { HashMap<String, com.example.circuit.model.ServoGroupState>(8) }
   val controlledToRevoluteScratch = remember { HashMap<String, ServoGroupMeta>(8) }
   val controlledToPrismaticScratch = remember { HashMap<String, PrismaticGroupMeta>(8) }
+  val controlledToPistonScratch = remember { HashMap<String, PistonGroupMeta>(8) }
   val trajectoryDash = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 7f), 0f) }
   val pebbleColor = remember { GroundsDirtPebble.copy(alpha = 0.56f) }
 
@@ -466,9 +468,18 @@ fun GroundsScreen(
               }
             }
           }
+          controlledToPistonScratch.clear()
+          if (cluster != null && cluster.pistonGroups.isNotEmpty()) {
+            for (pstMeta in cluster.pistonGroups) {
+              for (cid in pstMeta.controlledPartIds) {
+                controlledToPistonScratch[cid] = pstMeta
+              }
+            }
+          }
           val controlledToServo = controlledToServoScratch
           val controlledToRevolute = controlledToRevoluteScratch
           val controlledToPrismatic = controlledToPrismaticScratch
+          val controlledToPiston = controlledToPistonScratch
 
           withTransform({
             rotate(degrees = angleDeg, pivot = comScreen)
@@ -498,10 +509,12 @@ fun GroundsScreen(
               if (partId in groundsState.brokenPartIds) continue
               if (partId in controlledToServo || partId in controlledToRevolute || partId in controlledToPrismatic) continue
               val part = partsById[partId] ?: continue
+              val pstMeta = controlledToPiston[partId]
+              val pstExt = if (pstMeta != null) groundsState.pistonExtensions[pstMeta.pistonPartId] ?: 0f else 0f
               val tl =
                 Offset(
-                  x = comScreen.x + (part.gridX - body.comGridX) * pxPerUnit,
-                  y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit,
+                  x = comScreen.x + (part.gridX - body.comGridX + (pstMeta?.topDirGridX ?: 0f) * pstExt) * pxPerUnit,
+                  y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit + (pstMeta?.topDirGridY ?: 0f) * pstExt * pxPerUnit,
                 )
               val prisRatio =
                 if (part.type == VehiclePartType.PRISMATIC_JOINT) {
@@ -564,10 +577,12 @@ fun GroundsScreen(
                     if (cid in groundsState.brokenPartIds) continue
                     if (cid in controlledToServo || cid in controlledToRevolute) continue
                     val part = partsById[cid] ?: continue
+                    val pstMeta = controlledToPiston[cid]
+                    val pstExt = if (pstMeta != null) groundsState.pistonExtensions[pstMeta.pistonPartId] ?: 0f else 0f
                     val tl =
                       Offset(
-                        x = comScreen.x + (part.gridX - body.comGridX) * pxPerUnit,
-                        y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit,
+                        x = comScreen.x + (part.gridX - body.comGridX + (pstMeta?.topDirGridX ?: 0f) * pstExt) * pxPerUnit,
+                        y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit + (pstMeta?.topDirGridY ?: 0f) * pstExt * pxPerUnit,
                       )
                     val prisRatio =
                       if (part.type == VehiclePartType.PRISMATIC_JOINT) {
@@ -637,10 +652,12 @@ fun GroundsScreen(
                   val part = partsById[cid] ?: continue
                   val pMeta = controlledToPrismatic[cid]
                   val pOff = if (pMeta != null) body.prismaticOffsets[pMeta.jointPartId] ?: 0f else 0f
+                  val pstMeta = controlledToPiston[cid]
+                  val pstExt = if (pstMeta != null) groundsState.pistonExtensions[pstMeta.pistonPartId] ?: 0f else 0f
                   val tl =
                     Offset(
-                      x = comScreen.x + (part.gridX - body.comGridX + (pMeta?.slideAxisGridX ?: 0f) * pOff) * pxPerUnit,
-                      y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit + (pMeta?.slideAxisGridY ?: 0f) * pOff * pxPerUnit,
+                      x = comScreen.x + (part.gridX - body.comGridX + (pMeta?.slideAxisGridX ?: 0f) * pOff + (pstMeta?.topDirGridX ?: 0f) * pstExt) * pxPerUnit,
+                      y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit + ((pMeta?.slideAxisGridY ?: 0f) * pOff + (pstMeta?.topDirGridY ?: 0f) * pstExt) * pxPerUnit,
                     )
                   val prisRatio =
                     if (part.type == VehiclePartType.PRISMATIC_JOINT) {
@@ -711,10 +728,12 @@ fun GroundsScreen(
                     val part = partsById[cid] ?: continue
                     val pMeta = controlledToPrismatic[cid]
                     val pOff = if (pMeta != null) body.prismaticOffsets[pMeta.jointPartId] ?: 0f else 0f
+                    val pstMeta = controlledToPiston[cid]
+                    val pstExt = if (pstMeta != null) groundsState.pistonExtensions[pstMeta.pistonPartId] ?: 0f else 0f
                     val tl =
                       Offset(
-                        x = comScreen.x + (part.gridX - body.comGridX + (pMeta?.slideAxisGridX ?: 0f) * pOff) * pxPerUnit,
-                        y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit + (pMeta?.slideAxisGridY ?: 0f) * pOff * pxPerUnit,
+                        x = comScreen.x + (part.gridX - body.comGridX + (pMeta?.slideAxisGridX ?: 0f) * pOff + (pstMeta?.topDirGridX ?: 0f) * pstExt) * pxPerUnit,
+                        y = comScreen.y - (body.comGridY - part.gridY) * pxPerUnit + ((pMeta?.slideAxisGridY ?: 0f) * pOff + (pstMeta?.topDirGridY ?: 0f) * pstExt) * pxPerUnit,
                       )
                     val prisRatio =
                       if (part.type == VehiclePartType.PRISMATIC_JOINT) {

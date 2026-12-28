@@ -80,8 +80,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1326,11 +1328,14 @@ fun DrawScope.drawVehiclePartVisual(
   val scaleY = if (part.height > 0.001f) partSize.height / part.height else 1f
   val rot = ((part.rotationSteps % 4) + 4) % 4
   val customDeg = part.rotationAngleDeg
+  val isUpwardRotatableModel =
+    part.type == VehiclePartType.SPRING_LOADED || part.type == VehiclePartType.PNEUMATIC_PISTON
   val needsCustomRotate =
-    customDeg != null &&
-      part.type != VehiclePartType.WEDGE_1X1 &&
-      part.type != VehiclePartType.WHEEL_2X2 &&
-      kotlin.math.abs(customDeg - rot * 90f) > 0.1f
+    (isUpwardRotatableModel && (rot != 0 || customDeg != null)) ||
+      (customDeg != null &&
+        part.type != VehiclePartType.WEDGE_1X1 &&
+        part.type != VehiclePartType.WHEEL_2X2 &&
+        kotlin.math.abs(customDeg - rot * 90f) > 0.1f)
   val centerPivot = Offset(topLeft.x + partSize.width * 0.5f, topLeft.y + partSize.height * 0.5f)
   val drawBody: DrawScope.() -> Unit = {
   // V2.8: Automatic Layer 2 structural backing rendered behind Layer 1 contents
@@ -1748,19 +1753,20 @@ fun DrawScope.drawVehiclePartVisual(
           )
         }
       }
-      // Center opposing chevrons indicating separation force
-      val cx = topLeft.x + partSize.width * 0.5f
-      val cy = topLeft.y + partSize.height * 0.54f
+      // Center chevron rotated to match the hazard split-seam bar on all 4 facings
+      val chevPivot = Offset(topLeft.x + partSize.width * 0.5f, topLeft.y + partSize.height * 0.5f)
       val half = minOf(partSize.width, partSize.height) * 0.16f
       val chevPath = scratchPath?.apply { reset() } ?: Path()
-      chevPath.moveTo(cx - half, cy + half * 0.5f)
-      chevPath.lineTo(cx, cy - half * 0.5f)
-      chevPath.lineTo(cx + half, cy + half * 0.5f)
-      drawPath(
-        path = chevPath,
-        color = SeparatorAccentAmber.copy(alpha = fillAlpha),
-        style = Stroke(width = 2.4f),
-      )
+      chevPath.moveTo(chevPivot.x - half, chevPivot.y + half * 0.5f)
+      chevPath.lineTo(chevPivot.x, chevPivot.y - half * 0.5f)
+      chevPath.lineTo(chevPivot.x + half, chevPivot.y + half * 0.5f)
+      rotate(degrees = rot * 90f, pivot = chevPivot) {
+        drawPath(
+          path = chevPath,
+          color = SeparatorAccentAmber.copy(alpha = fillAlpha),
+          style = Stroke(width = 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+      }
     }
 
     VehiclePartType.SUSPENSION -> {
@@ -1942,6 +1948,16 @@ fun DrawScope.drawVehiclePartVisual(
         style = Stroke(width = 2f),
       )
       drawCircle(color = VehicleWheelRim.copy(alpha = fillAlpha), radius = wheelR * 0.32f, center = wheelCenter)
+      // V3.0: Distinct gray swivel circle centered on the Caster middle
+      val midR = minOf(partSize.width, partSize.height) * 0.18f
+      val midCenter = Offset(cx, topLeft.y + partSize.height * 0.5f)
+      drawCircle(color = CasterForkSteel.copy(alpha = fillAlpha), radius = midR, center = midCenter)
+      drawCircle(
+        color = (if (isSelected) AccentCyan else VehicleBlockStroke).copy(alpha = fillAlpha),
+        radius = midR,
+        center = midCenter,
+        style = Stroke(width = 1.6f),
+      )
     }
 
     VehiclePartType.TRACKS -> {
@@ -2255,46 +2271,77 @@ fun DrawScope.drawVehiclePartVisual(
       val fillAlpha = alphaMultiplier
       val ext = springExtension.coerceIn(0f, 1f)
       val extPx = ext * partSize.height
-      // Base plate
+      // V3.0: Gray block base housing with recessed spring coil & crisp white top panel
       drawRoundRect(
-        color = VehicleBlockFill.copy(alpha = fillAlpha),
-        topLeft = Offset(topLeft.x + partSize.width * 0.08f, topLeft.y + partSize.height * 0.72f),
-        size = Size(partSize.width * 0.84f, partSize.height * 0.26f),
+        color = VehicleWheelFender.copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x, topLeft.y + partSize.height * 0.18f),
+        size = Size(partSize.width, partSize.height * 0.82f),
+        cornerRadius = CornerRadius(4f),
+      )
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else CasterForkSteel).copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x, topLeft.y + partSize.height * 0.18f),
+        size = Size(partSize.width, partSize.height * 0.82f),
+        cornerRadius = CornerRadius(4f),
+        style = Stroke(width = strokeWidth),
+      )
+      // Subtle recessed seam lines on gray housing
+      val seamCol = AmoledBlack.copy(alpha = 0.28f * fillAlpha)
+      drawLine(
+        color = seamCol,
+        start = Offset(topLeft.x + partSize.width * 0.16f, topLeft.y + partSize.height * 0.56f),
+        end = Offset(topLeft.x + partSize.width * 0.84f, topLeft.y + partSize.height * 0.56f),
+        strokeWidth = 1.4f,
+      )
+      // Extending spring shaft/coil visible as the white panel launches outward (1 -> 2 blocks)
+      if (ext > 0.02f) {
+        val coilTop = topLeft.y + partSize.height * 0.20f - extPx
+        val coilBot = topLeft.y + partSize.height * 0.34f
+        val springPath = scratchPath?.apply { reset() } ?: Path()
+        val zigs = 4
+        springPath.moveTo(topLeft.x + partSize.width * 0.5f, coilBot)
+        for (i in 1..zigs) {
+          val t = i.toFloat() / zigs.toFloat()
+          val y = coilBot + (coilTop - coilBot) * t
+          val x = if (i % 2 == 1) topLeft.x + partSize.width * 0.26f else topLeft.x + partSize.width * 0.74f
+          springPath.lineTo(x, y)
+        }
+        springPath.lineTo(topLeft.x + partSize.width * 0.5f, coilTop)
+        drawPath(
+          path = springPath,
+          color = PropellerBladeSilver.copy(alpha = fillAlpha),
+          style = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+      }
+      // Crisp white panel sitting flush on top (extends straight out along rotated top face)
+      val panelH = (partSize.height * 0.22f).coerceAtLeast(4f)
+      val panelTop = topLeft.y - extPx
+      drawRoundRect(
+        color = TntBandWhite.copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x + partSize.width * 0.03f, panelTop),
+        size = Size(partSize.width * 0.94f, panelH),
         cornerRadius = CornerRadius(3f),
       )
-      // Zigzag spring coil stretching with springExtension (1 -> 2 blocks)
-      val coilTop = topLeft.y + partSize.height * 0.24f - extPx
-      val coilBot = topLeft.y + partSize.height * 0.74f
-      val springPath = scratchPath?.apply { reset() } ?: Path()
-      val zigs = 4
-      springPath.moveTo(topLeft.x + partSize.width * 0.5f, coilBot)
-      for (i in 1..zigs) {
-        val t = i.toFloat() / zigs.toFloat()
-        val y = coilBot + (coilTop - coilBot) * t
-        val x = if (i % 2 == 1) topLeft.x + partSize.width * 0.22f else topLeft.x + partSize.width * 0.78f
-        springPath.lineTo(x, y)
-      }
-      springPath.lineTo(topLeft.x + partSize.width * 0.5f, coilTop)
-      drawPath(
-        path = springPath,
-        color = (if (ext > 0.1f) SpringLoadedLime else SpringLoadedGold).copy(alpha = fillAlpha),
-        style = Stroke(width = 3f, cap = StrokeCap.Round),
-      )
-      // Top arrow plate pointing up (unloads toward arrow)
-      val headY = topLeft.y - extPx
-      val arrowPath = Path().apply {
-        moveTo(topLeft.x + partSize.width * 0.5f, headY)
-        lineTo(topLeft.x + partSize.width * 0.86f, headY + partSize.height * 0.26f)
-        lineTo(topLeft.x + partSize.width * 0.14f, headY + partSize.height * 0.26f)
-        close()
-      }
-      drawPath(arrowPath, color = (if (ext > 0.1f) SpringLoadedLime else SpringLoadedGold).copy(alpha = fillAlpha))
       drawRoundRect(
-        color = (if (isSelected) AccentCyan else SpringLoadedGold).copy(alpha = fillAlpha),
-        topLeft = topLeft,
-        size = partSize,
-        cornerRadius = CornerRadius(4f),
+        color = (if (isSelected) AccentCyan else VehicleBlockStroke).copy(alpha = fillAlpha),
+        topLeft = Offset(topLeft.x + partSize.width * 0.03f, panelTop),
+        size = Size(partSize.width * 0.94f, panelH),
+        cornerRadius = CornerRadius(3f),
         style = Stroke(width = if (isSelected) strokeWidth else 1.2f),
+      )
+      // Tiny upward direction chevron inside gray block pointing to the white launch panel
+      val cx = topLeft.x + partSize.width * 0.5f
+      val cy = topLeft.y + partSize.height * 0.62f
+      val chev = minOf(partSize.width, partSize.height) * 0.13f
+      val dirPath = Path().apply {
+        moveTo(cx - chev, cy + chev * 0.5f)
+        lineTo(cx, cy - chev * 0.5f)
+        lineTo(cx + chev, cy + chev * 0.5f)
+      }
+      drawPath(
+        path = dirPath,
+        color = (if (ext > 0.1f) SpringLoadedLime else TntBandWhite).copy(alpha = 0.85f * fillAlpha),
+        style = Stroke(width = 2.0f, cap = StrokeCap.Round, join = StrokeJoin.Round),
       )
     }
 
@@ -2640,9 +2687,12 @@ fun DrawScope.drawVehiclePartVisual(
     )
   }
   }
-  if (needsCustomRotate && customDeg != null) {
+  if (needsCustomRotate) {
+    val rotDeg =
+      if (isUpwardRotatableModel) part.effectiveRotationDeg
+      else (customDeg ?: (rot * 90f)) - rot * 90f
     withTransform({
-      rotate(degrees = customDeg - rot * 90f, pivot = centerPivot)
+      rotate(degrees = rotDeg, pivot = centerPivot)
     }) {
       drawBody()
     }

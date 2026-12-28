@@ -11,9 +11,23 @@ object UpdateLogsRepository {
   val versions: List<UpdateLogVersion> =
     listOf(
       UpdateLogVersion(
+        version = "3.0",
+        title = "Models, Strict Welding, Physics Fix & Full Showcase",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Model improvements: Spring Launcher redesigned as a gray block with a crisp white top panel; Caster now features a centered gray swivel circle.",
+            "Rotation fixes: Spring Launcher and Pneumatic Piston now rotate properly at all angles; Separator center chevron arrow now rotates to match its hazard split-seam face.",
+            "Strict Welding Tool rules: Servo, Separator, and Pneumatic Piston top faces require explicit welds; non-welded touching parts are excluded for seamless movement, and manual welds enforce touching & applicable parts.",
+            "Pneumatic Piston extends freely without Air in Easy and Normal modes and translates its welded top assembly.",
+            "Physics stability fix: symmetric contact impulse sweeps, precomputed restitution, and tighter resting sleep eliminate random sudden CCW rotation and leftward drift.",
+            "Completed Advertisement Slides 3–7: Ocean Depth, Four Realms (blended circles), Stats & Version Journey (1.0 → 3.0), 2D Sideswipe Fingertip, and Development & Production finale.",
+          ),
+      ),
+      UpdateLogVersion(
         version = "2.95",
         title = "Advertisement",
-        isPresent = true,
+        isPresent = false,
         highlights =
           listOf(
             "Added Advertisement in Settings: fullscreen minimalistic 7-slide showcase with a tiny top-right close button and animated vector logos.",

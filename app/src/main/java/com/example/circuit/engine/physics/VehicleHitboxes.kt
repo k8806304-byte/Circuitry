@@ -35,6 +35,13 @@ data class PrismaticGroupMeta(
   val maxStroke: Float,
 )
 
+data class PistonGroupMeta(
+  val pistonPartId: String,
+  val controlledPartIds: Set<String>,
+  val topDirGridX: Float,
+  val topDirGridY: Float,
+)
+
 data class PartHitbox(
   val part: VehiclePart,
   val localVertices: List<Vec2f>, // In CoM-relative Y-up local physics space
@@ -55,6 +62,7 @@ data class BodyCluster(
   val servoGroups: List<ServoGroupMeta> = emptyList(),
   val revoluteGroups: List<ServoGroupMeta> = emptyList(),
   val prismaticGroups: List<PrismaticGroupMeta> = emptyList(),
+  val pistonGroups: List<PistonGroupMeta> = emptyList(),
   val isWeldToolGroup: Boolean = false,
 )
 
@@ -90,8 +98,22 @@ object VehicleHitboxes {
   private fun isTopActuatedPart(type: VehiclePartType): Boolean =
     type == VehiclePartType.SERVO ||
       type == VehiclePartType.SEPARATOR ||
+      type == VehiclePartType.PNEUMATIC_PISTON ||
       type == VehiclePartType.REVOLUTE_JOINT ||
       type == VehiclePartType.PRISMATIC_JOINT
+
+  fun partsSpatiallyTouch(a: VehiclePart, b: VehiclePart, margin: Float = 0.22f): Boolean {
+    val ax1 = a.gridX + a.width
+    val ay1 = a.gridY + a.height
+    val bx1 = b.gridX + b.width
+    val by1 = b.gridY + b.height
+    val overlapX = a.gridX - margin <= bx1 && ax1 + margin >= b.gridX
+    val overlapY = a.gridY - margin <= by1 && ay1 + margin >= b.gridY
+    if (!overlapX || !overlapY) return false
+    val strictOverlapX = min(ax1, bx1) - max(a.gridX, b.gridX)
+    val strictOverlapY = min(ay1, by1) - max(a.gridY, b.gridY)
+    return strictOverlapX > 0.04f || strictOverlapY > 0.04f
+  }
 
   /**
    * Returns normalized grid-space (Y-down) polygon vertices for a part's exact visual shape,
@@ -283,19 +305,6 @@ object VehicleHitboxes {
       return topProj > 0.15f && topProj >= perpProj * 0.55f
     }
 
-    fun partsSpatiallyTouch(a: VehiclePart, b: VehiclePart, margin: Float = 0.22f): Boolean {
-      val ax1 = a.gridX + a.width
-      val ay1 = a.gridY + a.height
-      val bx1 = b.gridX + b.width
-      val by1 = b.gridY + b.height
-      val overlapX = a.gridX - margin <= bx1 && ax1 + margin >= b.gridX
-      val overlapY = a.gridY - margin <= by1 && ay1 + margin >= b.gridY
-      if (!overlapX || !overlapY) return false
-      val strictOverlapX = min(ax1, bx1) - max(a.gridX, b.gridX)
-      val strictOverlapY = min(ay1, by1) - max(a.gridY, b.gridY)
-      return strictOverlapX > 0.04f || strictOverlapY > 0.04f
-    }
-
     fun shouldSeverForSeparator(a: VehiclePart, b: VehiclePart): Boolean {
       if (detachedSeparatorIds.isEmpty()) return false
       if (a.type == VehiclePartType.SEPARATOR && a.id in detachedSeparatorIds && isOnPartTopSide(a, b)) return true
@@ -310,57 +319,17 @@ object VehicleHitboxes {
         w.partAId != w.partBId && pa != null && pb != null && !shouldSeverForSeparator(pa, pb)
       }
 
-    // Build adjacency map for Type 2 (Weld tool)
+    // Build adjacency map for Type 2 (Weld tool) — strictly explicit welds only!
     val weldAdj = HashMap<String, MutableSet<String>>()
     for (w in validWelds) {
       weldAdj.getOrPut(w.partAId) { LinkedHashSet() }.add(w.partBId)
       weldAdj.getOrPut(w.partBId) { LinkedHashSet() }.add(w.partAId)
     }
 
-    val explicitWeldToolIds = weldAdj.keys.toSet()
-
-    // V2.8: Sides and bottoms of Servo / Separator / Revolute / Prismatic joints weld automatically!
-    // If a top-actuated part is inside a Weld-tool group, auto-link touching non-top parts that aren't explicitly welded elsewhere.
-    for (host in parts) {
-      if (!isTopActuatedPart(host.type)) continue
-      if (host.id !in explicitWeldToolIds) continue
-      for (other in parts) {
-        if (other.id == host.id) continue
-        if (!partsSpatiallyTouch(host, other, margin = 0.24f)) continue
-        if (isOnPartTopSide(host, other)) continue
-        if (shouldSeverForSeparator(host, other)) continue
-        if (other.id !in explicitWeldToolIds || other.id in weldAdj[host.id].orEmpty()) {
-          weldAdj.getOrPut(host.id) { LinkedHashSet() }.add(other.id)
-          weldAdj.getOrPut(other.id) { LinkedHashSet() }.add(host.id)
-        }
-      }
-    }
-
-    // Also pull in Type-1 proximity chain connected to those auto-welded side/bottom neighbors so chassis stays whole
-    val sideSeedQueue = ArrayDeque<String>()
-    for (id in weldAdj.keys) {
-      if (id !in explicitWeldToolIds) sideSeedQueue.add(id)
-    }
-    while (sideSeedQueue.isNotEmpty()) {
-      val curId = sideSeedQueue.removeFirst()
-      val cur = partById[curId] ?: continue
-      for (other in parts) {
-        if (other.id == curId) continue
-        if (other.id in explicitWeldToolIds) continue
-        if (!partsSpatiallyTouch(cur, other)) continue
-        if (shouldSeverForSeparator(cur, other)) continue
-        // Never bypass a separator or joint's top face via Type-1 side bridging
-        if (isTopActuatedPart(other.type) && isOnPartTopSide(other, cur)) continue
-        if (isTopActuatedPart(cur.type) && isOnPartTopSide(cur, other)) continue
-        val already = weldAdj[curId]?.contains(other.id) == true
-        if (!already) {
-          weldAdj.getOrPut(curId) { LinkedHashSet() }.add(other.id)
-          weldAdj.getOrPut(other.id) { LinkedHashSet() }.add(curId)
-          sideSeedQueue.add(other.id)
-        }
-      }
-    }
-
+    // V3.0 Strict Welding Rule:
+    // Parts explicitly welded to a MUST-BE-assigned top-actuated host (Servo / Separator / Pneumatic Piston /
+    // Revolute / Prismatic) cancel EVERY non-welded part, even ones touching them.
+    // Users chain additional objects explicitly with the Weld tool.
     val weldGroupMemberIds = weldAdj.keys
     val resultClusters = mutableListOf<BodyCluster>()
 
@@ -510,7 +479,7 @@ object VehicleHitboxes {
       }
     }
 
-    // --- Type 2: Explicit Weld-tool groups (+ auto side/bottom welded neighbors) ---
+    // --- Type 2: Explicit Weld-tool groups (strictly explicit welds only) ---
     if (weldGroupMemberIds.isNotEmpty()) {
       val visited = HashSet<String>()
       for (seedId in weldGroupMemberIds) {
@@ -551,6 +520,16 @@ object VehicleHitboxes {
               maxStroke = ownTrackSize * 0.5f,
             )
           }
+        val pistonMetas =
+          groupParts.filter { it.type == VehiclePartType.PNEUMATIC_PISTON }.map { piston ->
+            val m = extractJointMeta(piston, compIds, weldAdj)
+            PistonGroupMeta(
+              pistonPartId = piston.id,
+              controlledPartIds = m.controlledPartIds,
+              topDirGridX = m.topDirGridX,
+              topDirGridY = m.topDirGridY,
+            )
+          }
 
         resultClusters.add(
           buildCluster(
@@ -558,6 +537,7 @@ object VehicleHitboxes {
             servoGroups = servoMetas,
             revoluteGroups = revMetas,
             prismaticGroups = prisMetas,
+            pistonGroups = pistonMetas,
             isWeldToolGroup = true,
           ),
         )
@@ -576,6 +556,7 @@ object VehicleHitboxes {
     servoGroups: List<ServoGroupMeta>,
     revoluteGroups: List<ServoGroupMeta>,
     prismaticGroups: List<PrismaticGroupMeta>,
+    pistonGroups: List<PistonGroupMeta> = emptyList(),
     isWeldToolGroup: Boolean,
   ): BodyCluster {
     val sortedIds = group.map { it.id }.sorted()
@@ -643,6 +624,7 @@ object VehicleHitboxes {
       servoGroups = servoGroups,
       revoluteGroups = revoluteGroups,
       prismaticGroups = prismaticGroups,
+      pistonGroups = pistonGroups,
       isWeldToolGroup = isWeldToolGroup,
     )
   }

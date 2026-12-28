@@ -40,7 +40,7 @@ import kotlin.math.sqrt
  */
 object RigidBodySolver {
   private const val SUBSTEPS = 2
-  private const val VELOCITY_ITERATIONS = 4
+  private const val VELOCITY_ITERATIONS = 6
   private const val PENETRATION_SLOP = 0.012f
   private const val POS_CORRECTION_PERCENT = 0.52f
   private const val AIR_LINEAR_DRAG = 0.09f
@@ -91,6 +91,7 @@ object RigidBodySolver {
     val wheelRadius: Float = 0f,
     val suspensionPart: VehiclePart? = null,
     var normalImpulseSum: Float = 0f,
+    var restitutionBias: Float = 0f,
   )
 
   private data class MutableBody(
@@ -118,6 +119,7 @@ object RigidBodySolver {
     var revoluteAngularVel: MutableMap<String, Float> = HashMap(),
     var prismaticOffsets: MutableMap<String, Float> = HashMap(),
     var prismaticVelocities: MutableMap<String, Float> = HashMap(),
+    var pistonExtensions: MutableMap<String, Float> = HashMap(),
     var casterFlipDir: MutableMap<String, Float> = HashMap(),
     var flywheelEnergy: MutableMap<String, Float> = HashMap(),
     var flywheelAnglesRad: MutableMap<String, Float> = HashMap(),
@@ -639,11 +641,19 @@ object RigidBodySolver {
                 makeKeybindGroupKey(part.type, part.pistonKeybind) in activeKeybindGroupKeys
             if (keyActive || wireSig == true) {
               pistonRequestedIds.add(part.id)
+              val pMeta = cluster.pistonGroups.find { it.pistonPartId == part.id }
               val topGroupWeight =
-                cluster.parts
-                  .filter { it.id != part.id && it.centerY <= part.centerY }
-                  .sumOf { (it.mass * 22f).toDouble() }
-                  .toFloat()
+                if (pMeta != null && pMeta.controlledPartIds.isNotEmpty()) {
+                  cluster.parts
+                    .filter { it.id in pMeta.controlledPartIds }
+                    .sumOf { (it.mass * 22f).toDouble() }
+                    .toFloat()
+                } else {
+                  cluster.parts
+                    .filter { it.id != part.id && it.centerY <= part.centerY }
+                    .sumOf { (it.mass * 22f).toDouble() }
+                    .toFloat()
+                }
               pistonAttachedWeights[part.id] = max(part.mass * 22f, topGroupWeight)
             }
           }
@@ -882,6 +892,11 @@ object RigidBodySolver {
           initialPrismaticVel[pm.jointPartId] =
             sanitize(prev?.prismaticVelocities?.get(pm.jointPartId) ?: 0f)
         }
+        val initialPistonExt = HashMap<String, Float>()
+        for (pst in cluster.pistonGroups) {
+          initialPistonExt[pst.pistonPartId] =
+            sanitize(state.pistonExtensions[pst.pistonPartId] ?: 0f).coerceIn(0f, 6f)
+        }
         val initialCasterFlip = HashMap<String, Float>()
         val bodyFlywheel = HashMap<String, Float>()
         val bodyFlywheelAngles = HashMap<String, Float>()
@@ -950,6 +965,7 @@ object RigidBodySolver {
             revoluteAngularVel = initialRevoluteVel,
             prismaticOffsets = initialPrismaticOff,
             prismaticVelocities = initialPrismaticVel,
+            pistonExtensions = initialPistonExt,
             casterFlipDir = initialCasterFlip,
             flywheelEnergy = bodyFlywheel,
             flywheelAnglesRad = bodyFlywheelAngles,
@@ -991,6 +1007,7 @@ object RigidBodySolver {
             revoluteAngularVel = initialRevoluteVel,
             prismaticOffsets = initialPrismaticOff,
             prismaticVelocities = initialPrismaticVel,
+            pistonExtensions = initialPistonExt,
             casterFlipDir = initialCasterFlip,
             flywheelEnergy = bodyFlywheel,
             flywheelAnglesRad = bodyFlywheelAngles,
@@ -1036,6 +1053,7 @@ object RigidBodySolver {
             revoluteAngularVel = initialRevoluteVel,
             prismaticOffsets = initialPrismaticOff,
             prismaticVelocities = initialPrismaticVel,
+            pistonExtensions = initialPistonExt,
             casterFlipDir = initialCasterFlip,
             flywheelEnergy = bodyFlywheel,
             flywheelAnglesRad = bodyFlywheelAngles,
@@ -1258,6 +1276,7 @@ object RigidBodySolver {
               else -> curExt
             }
           nextPistonExtensions[part.id] = round3(nextExt)
+          body.pistonExtensions[part.id] = round3(nextExt)
         } else if (part.type == VehiclePartType.SPRING_LOADED) {
           if (part.id in springRequestedIds && part.id !in nextSpringUnloaded) {
             nextSpringUnloaded.add(part.id)
@@ -1671,6 +1690,8 @@ object RigidBodySolver {
           revoluteAnglesRad = body.revoluteAnglesRad,
           prismaticGroups = body.cluster.prismaticGroups,
           prismaticOffsets = body.prismaticOffsets,
+          pistonGroups = body.cluster.pistonGroups,
+          pistonExtensions = body.pistonExtensions,
         )
       }
   }
@@ -2374,10 +2395,20 @@ object RigidBodySolver {
       body.suspensionCompressions = nextCompressions
     }
 
-    // 5. Sequential Impulse Solver (Normal + Coulomb Friction + Wheel Traction)
+    // 5. Symmetric Sequential Impulse Solver (precomputed restitutionBias + alternating sweep
+    // eliminates Gauss-Seidel right-to-left CCW spin & leftward creep bias on flat/resting bodies)
     if (contacts.isNotEmpty()) {
+      for (c in contacts) {
+        val vpx0 = body.vx - body.angularVelocity * c.ry
+        val vpy0 = body.vy + body.angularVelocity * c.rx
+        val vn0 = vpx0 * c.nx + vpy0 * c.ny
+        c.restitutionBias = if (vn0 < -RESTING_BOUNCE_THRESHOLD) -c.restitution * vn0 else 0f
+      }
+      val cCount = contacts.size
       repeat(VELOCITY_ITERATIONS) { iter ->
-        for (c in contacts) {
+        val forward = iter % 2 == 0
+        for (stepIdx in 0 until cCount) {
+          val c = contacts[if (forward) stepIdx else cCount - 1 - stepIdx]
           val vpx = body.vx - body.angularVelocity * c.ry
           val vpy = body.vy + body.angularVelocity * c.rx
           val vn = vpx * c.nx + vpy * c.ny
@@ -2386,8 +2417,7 @@ object RigidBodySolver {
           val effMassN = invMass + rCrossN * rCrossN * invInertia
           if (effMassN <= 1e-6f) continue
 
-          val e = if (vn < -RESTING_BOUNCE_THRESHOLD && iter == 0) c.restitution else 0f
-          val rawJn = -(1f + e) * vn / effMassN
+          val rawJn = -(vn - c.restitutionBias) / effMassN
           val oldSum = c.normalImpulseSum
           val newSum = max(oldSum + rawJn, 0f)
           val jn = newSum - oldSum
@@ -2482,12 +2512,12 @@ object RigidBodySolver {
         body.comY += pushNy * corr
       }
 
-      // Micro-sleep damp when settled motionless on terrain
-      if (drivenCount == 0 && abs(body.vx) < 0.03f && abs(body.vy) < 0.04f && abs(body.angularVelocity) < 0.04f) {
+      // Micro-sleep damp & deadband snap when settled motionless on terrain
+      if (drivenCount == 0 && abs(body.vx) < 0.045f && abs(body.vy) < 0.06f && abs(body.angularVelocity) < 0.055f) {
         val slope = abs(GroundsTerrain.terrainSlopeAngleAt(body.comX))
         if (slope < 0.14f || contacts.size >= 2) {
-          body.vx *= 0.65f
-          body.angularVelocity *= 0.65f
+          body.vx = if (abs(body.vx) < 0.012f) 0f else body.vx * 0.25f
+          body.angularVelocity = if (abs(body.angularVelocity) < 0.015f) 0f else body.angularVelocity * 0.25f
         }
       }
     }
@@ -2584,8 +2614,11 @@ object RigidBodySolver {
       c.restitutionBias = if (vn0 < -RESTING_BOUNCE_THRESHOLD) -c.restitution * vn0 else 0f
     }
 
-    repeat(VELOCITY_ITERATIONS) {
-      for (c in bodyContacts) {
+    val bcCount = bodyContacts.size
+    repeat(VELOCITY_ITERATIONS) { iter ->
+      val forward = iter % 2 == 0
+      for (stepIdx in 0 until bcCount) {
+        val c = bodyContacts[if (forward) stepIdx else bcCount - 1 - stepIdx]
         val a = bodies[c.bodyAIdx]
         val b = bodies[c.bodyBIdx]
         val invMassA = 1f / a.cluster.massProps.totalMass

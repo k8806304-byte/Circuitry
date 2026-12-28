@@ -89,7 +89,7 @@ import kotlin.math.sin
 
 object AdvertisementConfig {
   const val TOTAL_SLIDES = 7
-  const val READY_SLIDES = 2
+  const val READY_SLIDES = 7
 }
 
 @Composable
@@ -99,7 +99,7 @@ fun AdvertisementOverlay(
 ) {
   val pagerState = rememberPagerState(initialPage = 0, pageCount = { AdvertisementConfig.READY_SLIDES })
   val scope = rememberCoroutineScope()
-  val isLightSlide = pagerState.currentPage == 0
+  val isLightSlide = pagerState.currentPage == 0 || pagerState.currentPage == 4
   val chromeInk by animateColorAsState(
     targetValue = if (isLightSlide) AdInkBlack else AdSpaceStar,
     animationSpec = tween(260),
@@ -120,6 +120,11 @@ fun AdvertisementOverlay(
       when (page) {
         0 -> AdSlideMeetCircuitry(isActive = pagerState.currentPage == 0)
         1 -> AdSlideSpaceExploration(isActive = pagerState.currentPage == 1)
+        2 -> AdSlideOceanDepth(isActive = pagerState.currentPage == 2)
+        3 -> AdSlideFourRealms(isActive = pagerState.currentPage == 3)
+        4 -> AdSlideStatsAndJourney(isActive = pagerState.currentPage == 4)
+        5 -> AdSlideFingertipChoice(isActive = pagerState.currentPage == 5)
+        6 -> AdSlideDevelopmentProduction(isActive = pagerState.currentPage == 6)
       }
     }
 
@@ -350,7 +355,7 @@ private fun AdSlideMeetCircuitry(isActive: Boolean) {
       ) {
         Box(modifier = Modifier.width(22.dp).height(1.5.dp).background(AdInkBlack))
         Text(
-          text = "CIRCUITRY  •  EDITION 2.95",
+          text = "CIRCUITRY  •  EDITION 3.0",
           fontFamily = JetBrainsMonoFontFamily,
           fontSize = 11.sp,
           fontWeight = FontWeight.Bold,

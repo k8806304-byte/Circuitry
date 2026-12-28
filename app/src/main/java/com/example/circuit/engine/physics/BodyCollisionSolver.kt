@@ -67,6 +67,8 @@ object BodyCollisionSolver {
     revoluteAnglesRad: Map<String, Float> = emptyMap(),
     prismaticGroups: List<PrismaticGroupMeta> = emptyList(),
     prismaticOffsets: Map<String, Float> = emptyMap(),
+    pistonGroups: List<PistonGroupMeta> = emptyList(),
+    pistonExtensions: Map<String, Float> = emptyMap(),
   ): WorldPartShape {
     // 1. Check rotational joint owner (Servo or free-will Revolute Joint)
     var owningPivot: ServoGroupMeta? = null
@@ -94,15 +96,24 @@ object BodyCollisionSolver {
       }
     }
 
-    // 2. Check Prismatic Joint linear slide offset
-    var prismShiftX = 0f
-    var prismShiftY = 0f
+    // 2. Check Prismatic Joint & Pneumatic Piston linear slide offsets
+    var linearShiftX = 0f
+    var linearShiftY = 0f
     for (pMeta in prismaticGroups) {
       if (hb.part.id in pMeta.controlledPartIds) {
         val offset = prismaticOffsets[pMeta.jointPartId] ?: 0f
         if (abs(offset) > 1e-4f) {
-          prismShiftX += pMeta.slideAxisGridX * offset
-          prismShiftY += -pMeta.slideAxisGridY * offset
+          linearShiftX += pMeta.slideAxisGridX * offset
+          linearShiftY += -pMeta.slideAxisGridY * offset
+        }
+      }
+    }
+    for (pstMeta in pistonGroups) {
+      if (hb.part.id in pstMeta.controlledPartIds) {
+        val ext = pistonExtensions[pstMeta.pistonPartId] ?: 0f
+        if (abs(ext) > 1e-4f) {
+          linearShiftX += pstMeta.topDirGridX * ext
+          linearShiftY += -pstMeta.topDirGridY * ext
         }
       }
     }
@@ -114,8 +125,8 @@ object BodyCollisionSolver {
     val sinS = if (owningPivot != null) sin(localDeltaRad) else 0f
 
     fun transformLocal(pt: Vec2f): Vec2f {
-      var localX = pt.x + prismShiftX
-      var localY = pt.y + prismShiftY
+      var localX = pt.x + linearShiftX
+      var localY = pt.y + linearShiftY
       if (pivotLocal != null) {
         val dx = localX - pivotLocal.x
         val dy = localY - pivotLocal.y

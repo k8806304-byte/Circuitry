@@ -17,6 +17,7 @@ import com.example.circuit.engine.DebuggerCategory
 import com.example.circuit.engine.GroundsPhysicsEngine
 import com.example.circuit.engine.WireValidationResult
 import com.example.circuit.engine.physics.BodyCluster
+import com.example.circuit.engine.physics.VehicleHitboxes
 import com.example.circuit.model.AppMode
 import com.example.circuit.model.BuildToolMode
 import com.example.circuit.model.CategoryUiStyle
@@ -1329,22 +1330,48 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
 
   fun handleWeldTap(partId: String) {
     _uiState.update { state ->
-      if (state.vehicleParts.none { it.id == partId }) return@update state
+      val tapped = state.vehicleParts.find { it.id == partId } ?: return@update state
+      if (tapped.buildLayer != 1) {
+        return@update state.copy(
+          statusHint = "Weld failed: part is not weldable",
+          statusHintIsError = true,
+        )
+      }
       val first = state.pendingWeldPartId
       when {
-        first == null -> state.copy(pendingWeldPartId = partId)
-        first == partId -> state.copy(pendingWeldPartId = null)
+        first == null -> state.copy(pendingWeldPartId = partId, statusHint = null, statusHintIsError = false)
+        first == partId -> state.copy(pendingWeldPartId = null, statusHint = null, statusHintIsError = false)
         else -> {
           val existing = state.vehicleWelds.find { it.connects(first, partId) }
-          val nextWelds =
-            if (existing != null) {
-              state.vehicleWelds.filterNot { it.id == existing.id }
-            } else {
-              state.vehicleWelds + VehicleWeld(partAId = first, partBId = partId)
-            }
+          if (existing != null) {
+            return@update state.copy(
+              vehicleWelds = state.vehicleWelds.filterNot { it.id == existing.id },
+              pendingWeldPartId = null,
+              statusHint = "Weld removed",
+              statusHintIsError = false,
+            )
+          }
+          val firstPart = state.vehicleParts.find { it.id == first }
+            ?: return@update state.copy(pendingWeldPartId = null)
+          if (firstPart.buildLayer != 1 || tapped.buildLayer != 1) {
+            return@update state.copy(
+              pendingWeldPartId = null,
+              statusHint = "Weld failed: parts must be applicable",
+              statusHintIsError = true,
+            )
+          }
+          if (!VehicleHitboxes.partsSpatiallyTouch(firstPart, tapped, margin = 0.25f)) {
+            return@update state.copy(
+              pendingWeldPartId = null,
+              statusHint = "Weld failed: parts must be touching",
+              statusHintIsError = true,
+            )
+          }
           state.copy(
-            vehicleWelds = nextWelds,
+            vehicleWelds = state.vehicleWelds + VehicleWeld(partAId = first, partBId = partId),
             pendingWeldPartId = null,
+            statusHint = "Welded: ${firstPart.type.shortLabel} ↔ ${tapped.type.shortLabel}",
+            statusHintIsError = false,
           )
         }
       }
@@ -1354,19 +1381,36 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   fun toggleWeldPair(partAId: String, partBId: String) {
     if (partAId == partBId) return
     _uiState.update { state ->
-      if (state.vehicleParts.none { it.id == partAId } || state.vehicleParts.none { it.id == partBId }) {
-        return@update state
-      }
+      val partA = state.vehicleParts.find { it.id == partAId } ?: return@update state
+      val partB = state.vehicleParts.find { it.id == partBId } ?: return@update state
       val existing = state.vehicleWelds.find { it.connects(partAId, partBId) }
-      val nextWelds =
-        if (existing != null) {
-          state.vehicleWelds.filterNot { it.id == existing.id }
-        } else {
-          state.vehicleWelds + VehicleWeld(partAId = partAId, partBId = partBId)
-        }
+      if (existing != null) {
+        return@update state.copy(
+          vehicleWelds = state.vehicleWelds.filterNot { it.id == existing.id },
+          pendingWeldPartId = null,
+          statusHint = "Weld removed",
+          statusHintIsError = false,
+        )
+      }
+      if (partA.buildLayer != 1 || partB.buildLayer != 1) {
+        return@update state.copy(
+          pendingWeldPartId = null,
+          statusHint = "Weld failed: parts must be applicable",
+          statusHintIsError = true,
+        )
+      }
+      if (!VehicleHitboxes.partsSpatiallyTouch(partA, partB, margin = 0.25f)) {
+        return@update state.copy(
+          pendingWeldPartId = null,
+          statusHint = "Weld failed: parts must be touching",
+          statusHintIsError = true,
+        )
+      }
       state.copy(
-        vehicleWelds = nextWelds,
+        vehicleWelds = state.vehicleWelds + VehicleWeld(partAId = partAId, partBId = partBId),
         pendingWeldPartId = null,
+        statusHint = "Welded: ${partA.type.shortLabel} ↔ ${partB.type.shortLabel}",
+        statusHintIsError = false,
       )
     }
   }

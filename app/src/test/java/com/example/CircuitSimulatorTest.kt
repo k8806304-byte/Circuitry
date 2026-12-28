@@ -1025,7 +1025,7 @@ class CircuitSimulatorTest {
     val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
 
-    assertEquals("2.95", decoded.appVersion)
+    assertEquals("3.0", decoded.appVersion)
     val decTouch = decoded.components.first { it.id == "t1" }
     val decSplit = decoded.components.first { it.id == "v1" }
     val decMem = decoded.components.first { it.id == "m1" }
@@ -1413,7 +1413,7 @@ class CircuitSimulatorTest {
         "V1.8 Color & 8MEM",
       )
     val dec = CircuitSaveCodec.decode(json).getOrThrow()
-    assertEquals("2.95", dec.appVersion)
+    assertEquals("3.0", dec.appVersion)
     assertEquals("#A855F7", dec.components.first { it.id == "rgb1" }.config.rgbSourceHex)
     assertEquals(22, dec.components.first { it.id == "hex1" }.config.hexEncoderG)
     assertEquals("#22D3EE", dec.components.first { it.id == "lamp1" }.config.lampDefaultHex)
@@ -1456,7 +1456,7 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals("2.95", report.appVersion)
+      assertEquals("3.0", report.appVersion)
       assertEquals(63, ComponentType.entries.size)
       val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 252 = 267
       assertEquals(ComponentType.entries.size * expectedPerComponent, expectedCombos)
@@ -1486,7 +1486,7 @@ class CircuitSimulatorTest {
 
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V2.95 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V3.0 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("CATEGORY: COLOR"))
       assertTrue(logText.contains("CATEGORY: UI"))
@@ -1674,7 +1674,8 @@ class CircuitSimulatorTest {
   @Test
   fun `v2_0 update logs expose present and historical versions and open on build mode`() {
     val versions = com.example.circuit.data.UpdateLogsRepository.versions
-    assertTrue(versions.any { it.isPresent && it.version.contains("2.95") && it.title == "Advertisement" })
+    assertTrue(versions.any { it.isPresent && it.version.contains("3.0") })
+    assertTrue(versions.any { !it.isPresent && it.version == "2.95" && it.title == "Advertisement" })
     assertTrue(versions.any { !it.isPresent && it.version == "2.9" })
     assertTrue(versions.any { !it.isPresent && it.version == "2.85" })
     assertTrue(versions.any { !it.isPresent && it.version == "2.8" })
@@ -2469,7 +2470,7 @@ class CircuitSimulatorTest {
     assertEquals(SignalValue.NumberVal(77.5), steppedSui.first { it.id == "sui1" }.runtime.inputs["value"])
     val enc = CircuitSaveCodec.encode(SavedCircuitSnapshot(appVersion = CircuitSaveCodec.CURRENT_APP_VERSION, components = steppedSui, wires = emptyList()))
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("2.95", dec.appVersion)
+    assertEquals("3.0", dec.appVersion)
     assertEquals("#10B981", dec.components.first { it.id == "sui1" }.config.screenUiDefaultHex)
     assertEquals(false, dec.components.first { it.id == "btn_hold" }.config.uiPlacerHoldable)
   }
@@ -2578,7 +2579,7 @@ class CircuitSimulatorTest {
         ),
       )
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("2.95", dec.appVersion)
+    assertEquals("3.0", dec.appVersion)
     assertEquals(95f, dec.vehicleParts.first { it.id == "rdr" }.radarVisionDegrees, 0.01f)
     assertEquals(42f, dec.vehicleParts.first { it.id == "hsr" }.radarVisionDegrees, 0.01f)
   }
@@ -2715,7 +2716,7 @@ class CircuitSimulatorTest {
         ),
       )
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("2.95", dec.appVersion)
+    assertEquals("3.0", dec.appVersion)
     val decodedRot = dec.vehicleParts.first { it.id == "rot1" }
     assertEquals(1, decodedRot.buildLayer)
     assertEquals(30f, decodedRot.rotationAngleDeg ?: -1f, 0.01f)
@@ -3097,7 +3098,7 @@ class CircuitSimulatorTest {
         "Performance Update Rover",
       )
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
-    assertEquals("2.95", decoded.appVersion)
+    assertEquals("3.0", decoded.appVersion)
     val decIon = decoded.vehicleParts.first { it.id == "ionA" }
     assertEquals(120f, decIon.ionexThrustPreset, 0.01f)
     assertEquals(50f, decIon.ionexPowerPreset, 0.01f)
@@ -3271,7 +3272,7 @@ class CircuitSimulatorTest {
         "V2.9 Mechanical",
       )
     val dec28 = CircuitSaveCodec.decode(enc28).getOrThrow()
-    assertEquals("2.95", dec28.appVersion)
+    assertEquals("3.0", dec28.appVersion)
     assertEquals(com.example.circuit.model.VehicleControlMode.PRE_HARDMODE, dec28.controlMode)
     assertEquals(3, dec28.vehiclePulleys.size)
     assertEquals(95f, dec28.vehicleParts.first { it.id == "prp1" }.propellerThrustPreset, 0.01f)
@@ -3283,8 +3284,8 @@ class CircuitSimulatorTest {
 
   @Test
   fun v2_85_models_flywheel_persistence_propeller_spin_and_prismatic_size() {
-    assertEquals("2.95", CircuitSaveCodec.CURRENT_APP_VERSION)
-    assertEquals("2.95", SavedCircuitSnapshot(components = emptyList(), wires = emptyList()).appVersion)
+    assertEquals("3.0", CircuitSaveCodec.CURRENT_APP_VERSION)
+    assertEquals("3.0", SavedCircuitSnapshot(components = emptyList(), wires = emptyList()).appVersion)
 
     // 1. Prismatic Joint strictly uses its own size (no 1.35x overshoot, matches width/height by orientation)
     for (w in listOf(0.5f, 1f, 3f, 4f)) {
@@ -3636,7 +3637,7 @@ class CircuitSimulatorTest {
         controlMode = com.example.circuit.model.VehicleControlMode.PRE_HARDMODE,
       )
     val dec = CircuitSaveCodec.decode(CircuitSaveCodec.encode(saveSnap, "V2.9 Test")).getOrThrow()
-    assertEquals("2.95", dec.appVersion)
+    assertEquals("3.0", dec.appVersion)
     assertEquals(3, dec.vehiclePipes.size)
     assertFalse(dec.vehicleParts.first { it.id == "wn" }.isControllable)
     assertEquals(900f, dec.vehicleParts.first { it.id == "tnt9" }.tntForce, 0.01f)
@@ -3645,16 +3646,127 @@ class CircuitSimulatorTest {
 
   @Test
   fun v2_95_advertisement_settings_and_slides() {
-    assertEquals("2.95", CircuitSaveCodec.CURRENT_APP_VERSION)
+    assertEquals("3.0", CircuitSaveCodec.CURRENT_APP_VERSION)
     assertEquals(7, com.example.circuit.ui.AdvertisementConfig.TOTAL_SLIDES)
-    assertEquals(2, com.example.circuit.ui.AdvertisementConfig.READY_SLIDES)
+    assertEquals(7, com.example.circuit.ui.AdvertisementConfig.READY_SLIDES)
 
     val state = com.example.circuit.viewmodel.CircuitUiState()
     assertFalse(state.isAdvertisementOpen)
     assertTrue(state.copy(isAdvertisementOpen = true).isAdvertisementOpen)
 
-    val v295 = com.example.circuit.data.UpdateLogsRepository.versions.first { it.isPresent }
-    assertEquals("2.95", v295.version)
-    assertEquals("Advertisement", v295.title)
+    val latest = com.example.circuit.data.UpdateLogsRepository.versions.first { it.isPresent }
+    assertEquals("3.0", latest.version)
+    assertTrue(com.example.circuit.data.UpdateLogsRepository.versions.any { it.version == "2.95" && it.title == "Advertisement" && !it.isPresent })
+  }
+
+  @Test
+  fun v3_0_strict_welding_piston_airless_resting_stability_and_rotation() {
+    // 1. Strict V3.0 Weld-tool rules:
+    // - Non-welded part touching an explicitly welded top child (or host top) is EXCLUDED from the weld group
+    // - Explicitly welded chain IS included
+    val base = com.example.circuit.model.VehiclePart(id = "base3", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = 2f)
+    val piston = com.example.circuit.model.VehiclePart(id = "pst3", type = com.example.circuit.model.VehiclePartType.PNEUMATIC_PISTON, gridX = 0f, gridY = 1f, rotationSteps = 0, pistonTargetHeight = 2f)
+    val topPlate = com.example.circuit.model.VehiclePart(id = "top3", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = 0f)
+    val chainTop = com.example.circuit.model.VehiclePart(id = "chn3", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 1f, gridY = 0f)
+    val bystanderTouching = com.example.circuit.model.VehiclePart(id = "bys3", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = -1f, gridY = 0f)
+    val strictWelds =
+      listOf(
+        com.example.circuit.model.VehicleWeld(partAId = "base3", partBId = "pst3"),
+        com.example.circuit.model.VehicleWeld(partAId = "pst3", partBId = "top3"),
+        com.example.circuit.model.VehicleWeld(partAId = "top3", partBId = "chn3"),
+      )
+    val strictClusters =
+      com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(
+        listOf(base, piston, topPlate, chainTop, bystanderTouching),
+        strictWelds,
+      )
+    assertEquals("Touching non-welded bystander must NOT be pulled into explicit weld group", 2, strictClusters.size)
+    val weldCluster = strictClusters.first { it.isWeldToolGroup }
+    assertTrue("pst3" in weldCluster.parts.map { it.id })
+    assertTrue("bys3" !in weldCluster.parts.map { it.id })
+    val pstMeta = weldCluster.pistonGroups.first()
+    assertTrue("top3" in pstMeta.controlledPartIds)
+    assertTrue("chn3" in pstMeta.controlledPartIds)
+    assertTrue("base3" !in pstMeta.controlledPartIds)
+
+    // 2. Manual weld rule helper: touching vs far apart
+    assertTrue(com.example.circuit.engine.physics.VehicleHitboxes.partsSpatiallyTouch(piston, topPlate))
+    assertFalse(
+      com.example.circuit.engine.physics.VehicleHitboxes.partsSpatiallyTouch(
+        piston,
+        topPlate.copy(gridX = 10f, gridY = 10f),
+      ),
+    )
+
+    // 3. Pneumatic Piston does NOT need Air in Easy (keybind) and Normal/STANDARD (Logics wire) modes
+    val pushKey = com.example.circuit.model.buildKeybindGroups(listOf(piston), com.example.circuit.model.VehicleControlMode.EASY)
+      .first { it.role == com.example.circuit.model.KeybindActionRole.PISTON_PUSH }.groupKey
+    val pushConst =
+      CircuitComponent(
+        id = "push_const",
+        type = ComponentType.CONSTANT,
+        gridX = 0,
+        gridY = 0,
+        runtime = ComponentRuntime(outputs = mapOf("out" to SignalValue.BoolVal(true))),
+      )
+    val pushWire =
+      com.example.circuit.model.VehicleConnection(
+        id = "vc_push",
+        direction = com.example.circuit.model.VehicleConnectionDirection.LOGICS_TO_VEHICLE,
+        fromComponentId = "push_const",
+        fromPortId = "out",
+        toVehiclePartId = "pst3",
+        toInputId = "push",
+      )
+    for (mode in listOf(com.example.circuit.model.VehicleControlMode.EASY, com.example.circuit.model.VehicleControlMode.STANDARD)) {
+      var st = com.example.circuit.model.GroundsPhysicsState(vehicleY = 2f)
+      val useWire = mode == com.example.circuit.model.VehicleControlMode.STANDARD
+      repeat(18) {
+        st =
+          com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+            state = st,
+            parts = listOf(base, piston, topPlate, chainTop),
+            welds = strictWelds,
+            connections = if (useWire) listOf(pushWire) else emptyList(),
+            components = if (useWire) listOf(pushConst) else emptyList(),
+            dtSec = 0.04f,
+            controlMode = mode,
+            activeKeybindGroupKeys = if (useWire) emptySet() else setOf(pushKey),
+          )
+      }
+      assertTrue(
+        "Piston must extend without air in $mode mode (ext=${st.pistonExtensions["pst3"]})",
+        (st.pistonExtensions["pst3"] ?: 0f) > 0.3f,
+      )
+    }
+
+    // 4. Resting flat block stability: zero random rotation & zero leftward creep over 60 ticks
+    val restBlock = com.example.circuit.model.VehiclePart(id = "rb3", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = 0f, width = 2f, height = 1f)
+    val restClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(restBlock))
+    var restState = com.example.circuit.model.GroundsPhysicsState(vehicleX = 0f, vehicleY = 0f)
+    repeat(60) {
+      restState =
+        com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+          state = restState,
+          parts = listOf(restBlock),
+          connections = emptyList(),
+          components = emptyList(),
+          dtSec = 0.03f,
+          cachedClusters = restClusters,
+        )
+    }
+    assertEquals("Resting flat block must not rotate randomly", 0f, restState.angleRad, 0.02f)
+    assertEquals("Resting flat block must not creep left randomly", 0f, restState.vehicleX, 0.02f)
+
+    // 5. Spring Loaded & Separator rotation directions match all 4 steps
+    val dirRight = com.example.circuit.engine.physics.VehicleHitboxes.partTopDirectionGridDeg(90f)
+    val dirDown = com.example.circuit.engine.physics.VehicleHitboxes.partTopDirectionGridDeg(180f)
+    assertEquals(1f, dirRight.x, 0.01f)
+    assertEquals(0f, dirRight.y, 0.01f)
+    assertEquals(0f, dirDown.x, 0.01f)
+    assertEquals(1f, dirDown.y, 0.01f)
+
+    // 6. All 7 Advertisement slides are active
+    assertEquals(7, com.example.circuit.ui.AdvertisementConfig.READY_SLIDES)
   }
 }
