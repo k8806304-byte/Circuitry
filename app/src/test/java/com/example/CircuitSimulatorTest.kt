@@ -1025,7 +1025,7 @@ class CircuitSimulatorTest {
     val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
 
-    assertEquals("3.05", decoded.appVersion)
+    assertEquals("3.06", decoded.appVersion)
     val decTouch = decoded.components.first { it.id == "t1" }
     val decSplit = decoded.components.first { it.id == "v1" }
     val decMem = decoded.components.first { it.id == "m1" }
@@ -1413,7 +1413,7 @@ class CircuitSimulatorTest {
         "V1.8 Color & 8MEM",
       )
     val dec = CircuitSaveCodec.decode(json).getOrThrow()
-    assertEquals("3.05", dec.appVersion)
+    assertEquals("3.06", dec.appVersion)
     assertEquals("#A855F7", dec.components.first { it.id == "rgb1" }.config.rgbSourceHex)
     assertEquals(22, dec.components.first { it.id == "hex1" }.config.hexEncoderG)
     assertEquals("#22D3EE", dec.components.first { it.id == "lamp1" }.config.lampDefaultHex)
@@ -1456,7 +1456,7 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals("3.05", report.appVersion)
+      assertEquals("3.06", report.appVersion)
       assertEquals(65, ComponentType.entries.size)
       val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 260 = 275
       assertEquals(ComponentType.entries.size * expectedPerComponent, expectedCombos)
@@ -1486,7 +1486,7 @@ class CircuitSimulatorTest {
 
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V3.05 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V3.06 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("CATEGORY: COLOR"))
       assertTrue(logText.contains("CATEGORY: UI"))
@@ -1674,7 +1674,7 @@ class CircuitSimulatorTest {
   @Test
   fun `v2_0 update logs expose present and historical versions and open on build mode`() {
     val versions = com.example.circuit.data.UpdateLogsRepository.versions
-    assertTrue(versions.any { it.isPresent && it.version.contains("3.05") })
+    assertTrue(versions.any { it.isPresent && it.version.contains("3.06") })
     assertTrue(versions.any { !it.isPresent && it.version == "2.95" && it.title == "Advertisement" })
     assertTrue(versions.any { !it.isPresent && it.version == "2.9" })
     assertTrue(versions.any { !it.isPresent && it.version == "2.85" })
@@ -2234,7 +2234,7 @@ class CircuitSimulatorTest {
           dtSec = 0.05f,
         )
     }
-    assertTrue("Expected positive mass, weight & inertia", tipState.totalMass > 15f && tipState.totalWeight > 300f && tipState.inertia > 0f)
+    assertTrue("Expected positive mass, weight & inertia", tipState.totalMass > 14f && tipState.totalWeight > 300f && tipState.inertia > 0f)
     assertTrue("Expected unbalanced vehicle to tip or rotate", tipState.isTipping || kotlin.math.abs(tipState.angleRad) > 0.01f)
 
     // Powered wheel with both Speed & Torque connections moves forward
@@ -2470,7 +2470,7 @@ class CircuitSimulatorTest {
     assertEquals(SignalValue.NumberVal(77.5), steppedSui.first { it.id == "sui1" }.runtime.inputs["value"])
     val enc = CircuitSaveCodec.encode(SavedCircuitSnapshot(appVersion = CircuitSaveCodec.CURRENT_APP_VERSION, components = steppedSui, wires = emptyList()))
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("3.05", dec.appVersion)
+    assertEquals("3.06", dec.appVersion)
     assertEquals("#10B981", dec.components.first { it.id == "sui1" }.config.screenUiDefaultHex)
     assertEquals(false, dec.components.first { it.id == "btn_hold" }.config.uiPlacerHoldable)
   }
@@ -2579,7 +2579,7 @@ class CircuitSimulatorTest {
         ),
       )
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("3.05", dec.appVersion)
+    assertEquals("3.06", dec.appVersion)
     assertEquals(95f, dec.vehicleParts.first { it.id == "rdr" }.radarVisionDegrees, 0.01f)
     assertEquals(42f, dec.vehicleParts.first { it.id == "hsr" }.radarVisionDegrees, 0.01f)
   }
@@ -2716,7 +2716,7 @@ class CircuitSimulatorTest {
         ),
       )
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("3.05", dec.appVersion)
+    assertEquals("3.06", dec.appVersion)
     val decodedRot = dec.vehicleParts.first { it.id == "rot1" }
     assertEquals(1, decodedRot.buildLayer)
     assertEquals(30f, decodedRot.rotationAngleDeg ?: -1f, 0.01f)
@@ -3098,7 +3098,7 @@ class CircuitSimulatorTest {
         "Performance Update Rover",
       )
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
-    assertEquals("3.05", decoded.appVersion)
+    assertEquals("3.06", decoded.appVersion)
     val decIon = decoded.vehicleParts.first { it.id == "ionA" }
     assertEquals(120f, decIon.ionexThrustPreset, 0.01f)
     assertEquals(50f, decIon.ionexPowerPreset, 0.01f)
@@ -3272,7 +3272,7 @@ class CircuitSimulatorTest {
         "V2.9 Mechanical",
       )
     val dec28 = CircuitSaveCodec.decode(enc28).getOrThrow()
-    assertEquals("3.05", dec28.appVersion)
+    assertEquals("3.06", dec28.appVersion)
     assertEquals(com.example.circuit.model.VehicleControlMode.PRE_HARDMODE, dec28.controlMode)
     assertEquals(3, dec28.vehiclePulleys.size)
     assertEquals(95f, dec28.vehicleParts.first { it.id == "prp1" }.propellerThrustPreset, 0.01f)
@@ -3284,8 +3284,8 @@ class CircuitSimulatorTest {
 
   @Test
   fun v2_85_models_flywheel_persistence_propeller_spin_and_prismatic_size() {
-    assertEquals("3.05", CircuitSaveCodec.CURRENT_APP_VERSION)
-    assertEquals("3.05", SavedCircuitSnapshot(components = emptyList(), wires = emptyList()).appVersion)
+    assertEquals("3.06", CircuitSaveCodec.CURRENT_APP_VERSION)
+    assertEquals("3.06", SavedCircuitSnapshot(components = emptyList(), wires = emptyList()).appVersion)
 
     // 1. Prismatic Joint strictly uses its own size (no 1.35x overshoot, matches width/height by orientation)
     for (w in listOf(0.5f, 1f, 3f, 4f)) {
@@ -3637,7 +3637,7 @@ class CircuitSimulatorTest {
         controlMode = com.example.circuit.model.VehicleControlMode.PRE_HARDMODE,
       )
     val dec = CircuitSaveCodec.decode(CircuitSaveCodec.encode(saveSnap, "V2.9 Test")).getOrThrow()
-    assertEquals("3.05", dec.appVersion)
+    assertEquals("3.06", dec.appVersion)
     assertEquals(3, dec.vehiclePipes.size)
     assertFalse(dec.vehicleParts.first { it.id == "wn" }.isControllable)
     assertEquals(900f, dec.vehicleParts.first { it.id == "tnt9" }.tntForce, 0.01f)
@@ -3646,7 +3646,7 @@ class CircuitSimulatorTest {
 
   @Test
   fun v2_95_advertisement_settings_and_slides() {
-    assertEquals("3.05", CircuitSaveCodec.CURRENT_APP_VERSION)
+    assertEquals("3.06", CircuitSaveCodec.CURRENT_APP_VERSION)
     assertEquals(7, com.example.circuit.ui.AdvertisementConfig.TOTAL_SLIDES)
     assertEquals(7, com.example.circuit.ui.AdvertisementConfig.READY_SLIDES)
 
@@ -3655,7 +3655,7 @@ class CircuitSimulatorTest {
     assertTrue(state.copy(isAdvertisementOpen = true).isAdvertisementOpen)
 
     val latest = com.example.circuit.data.UpdateLogsRepository.versions.first { it.isPresent }
-    assertEquals("3.05", latest.version)
+    assertEquals("3.06", latest.version)
     assertTrue(com.example.circuit.data.UpdateLogsRepository.versions.any { it.version == "2.95" && it.title == "Advertisement" && !it.isPresent })
   }
 
@@ -4034,11 +4034,158 @@ class CircuitSimulatorTest {
         vehiclePipes = gasPipes,
       )
     val dec35 = CircuitSaveCodec.decode(CircuitSaveCodec.encode(snap35, "V3.05 Test")).getOrThrow()
-    assertEquals("3.05", dec35.appVersion)
+    assertEquals("3.06", dec35.appVersion)
     assertEquals(40f, dec35.vehicleParts.first { it.id == "rv35" }.reliefPsuLimit, 0.01f)
     assertEquals(100f, dec35.vehicleParts.first { it.id == "fr35" }.flowPercent, 0.01f)
     assertEquals(45f, dec35.vehicleParts.first { it.id == "g35" }.governorTargetRpm, 0.01f)
     assertEquals("w35", dec35.vehicleParts.first { it.id == "t35" }.tachometerTargetId)
     assertTrue(dec35.components.first { it.id == "pn35" }.config.hexParserAsNumeral)
+  }
+
+  @Test
+  fun v3_06_side_welding_gas_output_rotation_sync_tracks_and_mass() {
+    // 1. Side/bottom welding: functional parts touching the SIDE/BOTTOM of a top-actuated host
+    //    auto-weld to the host vehicle body while top-face bystander stays strictly excluded
+    val base = com.example.circuit.model.VehiclePart(id = "base36", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = 2f)
+    val servo = com.example.circuit.model.VehiclePart(id = "srv36", type = com.example.circuit.model.VehiclePartType.SERVO, gridX = 0f, gridY = 1f, rotationSteps = 0)
+    val topPlate = com.example.circuit.model.VehiclePart(id = "top36", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = 0f)
+    val sideIonex = com.example.circuit.model.VehiclePart(id = "ion36", type = com.example.circuit.model.VehiclePartType.IONEX, gridX = 1f, gridY = 1f)
+    val sideWheel = com.example.circuit.model.VehiclePart(id = "whl36", type = com.example.circuit.model.VehiclePartType.WHEEL_2X2, gridX = -2f, gridY = 1f)
+    val topBystander = com.example.circuit.model.VehiclePart(id = "bys36", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = -1f, gridY = 0f)
+    val welds =
+      listOf(
+        com.example.circuit.model.VehicleWeld(partAId = "base36", partBId = "srv36"),
+        com.example.circuit.model.VehicleWeld(partAId = "srv36", partBId = "top36"),
+      )
+    val clusters =
+      com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(
+        listOf(base, servo, topPlate, sideIonex, sideWheel, topBystander),
+        welds,
+      )
+    val mainCluster = clusters.first { it.isWeldToolGroup }
+    val mainIds = mainCluster.parts.map { it.id }.toSet()
+    assertTrue("Side Ionex must weld to host vehicle body", "ion36" in mainIds)
+    assertTrue("Side Wheel must weld to host vehicle body", "whl36" in mainIds)
+    assertTrue("Top bystander must stay excluded", "bys36" !in mainIds)
+    val srvMeta = mainCluster.servoGroups.first()
+    assertTrue("top36" in srvMeta.controlledPartIds)
+    assertTrue("Side Ionex must NOT be top-controlled", "ion36" !in srvMeta.controlledPartIds)
+    assertTrue("Side Wheel must NOT be top-controlled", "whl36" !in srvMeta.controlledPartIds)
+
+    // 2. Gas Output: no control keybind, no keybind group, constantly vents incoming gas pressure
+    val gasOut =
+      com.example.circuit.model.VehiclePart(
+        id = "go36",
+        type = com.example.circuit.model.VehiclePartType.GAS_OUTPUT,
+        gridX = 2f,
+        gridY = 0f,
+      )
+    val tank =
+      com.example.circuit.model.VehiclePart(
+        id = "tnk36",
+        type = com.example.circuit.model.VehiclePartType.AIR_TANK,
+        gridX = 0f,
+        gridY = 0f,
+      )
+    assertFalse("GAS_OUTPUT must not be keybindable", gasOut.type.isKeybindable)
+    assertFalse("GAS_OUTPUT must not have keybind support", gasOut.hasKeybindSupport)
+    assertTrue(
+      "GAS_OUTPUT must generate zero keybind groups",
+      com.example.circuit.model.buildKeybindGroups(listOf(gasOut)).isEmpty(),
+    )
+    val gasPipe = listOf(com.example.circuit.model.PipeConnection(fromPartId = "tnk36", toPartId = "go36"))
+    val gasState =
+      com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+        state =
+          com.example.circuit.model.GroundsPhysicsState(
+            partAirStored = mapOf("tnk36" to 400f),
+          ),
+        parts = listOf(tank, gasOut),
+        connections = emptyList(),
+        components = emptyList(),
+        dtSec = 0.05f,
+        pipeConnections = gasPipe,
+        controlMode = com.example.circuit.model.VehicleControlMode.PRE_HARDMODE,
+        activeKeybindGroupKeys = emptySet(),
+      )
+    assertTrue(
+      "Gas Output constantly vents incoming gas with no keybind pressed",
+      (gasState.gasOutputActiveThrust["go36"] ?: 0f) > 5f,
+    )
+    assertTrue(
+      "Tank air drains automatically when connected to Gas Output",
+      (gasState.partAirStored["tnk36"] ?: 400f) < 400f,
+    )
+
+    // 3. Rotation sync: faster motor RPM produces proportionally faster driven wheel speed
+    fun runWithMotorForce(motorForce: Float): Float {
+      val motor =
+        com.example.circuit.model.VehiclePart(
+          id = "mtr36",
+          type = com.example.circuit.model.VehiclePartType.ELECTRICAL_MOTOR,
+          gridX = 0f,
+          gridY = 0f,
+          motorForce = motorForce,
+          isControllable = false,
+        )
+      val wheel =
+        com.example.circuit.model.VehiclePart(
+          id = "wh36",
+          type = com.example.circuit.model.VehiclePartType.WHEEL_2X2,
+          gridX = 2f,
+          gridY = 0f,
+          wheelMaxSpeedPreset = 60f,
+          wheelTorquePreset = 80f,
+        )
+      val fwdKey =
+        com.example.circuit.model.buildKeybindGroups(listOf(wheel), com.example.circuit.model.VehicleControlMode.PRE_HARDMODE)
+          .first { it.role == com.example.circuit.model.KeybindActionRole.WHEEL_FORWARD }.groupKey
+      val pul = listOf(com.example.circuit.model.PulleyConnection(fromPartId = "mtr36", toPartId = "wh36"))
+      val cl = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(motor, wheel))
+      var st = com.example.circuit.model.GroundsPhysicsState(vehicleY = 0f)
+      repeat(10) {
+        st =
+          com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+            state = st,
+            parts = listOf(motor, wheel),
+            connections = emptyList(),
+            components = emptyList(),
+            dtSec = 0.04f,
+            cachedClusters = cl,
+            pulleyConnections = pul,
+            controlMode = com.example.circuit.model.VehicleControlMode.PRE_HARDMODE,
+            activeKeybindGroupKeys = setOf(fwdKey),
+          )
+      }
+      return st.activeSpeedCmd
+    }
+    val slowCmd = runWithMotorForce(30f)
+    val fastCmd = runWithMotorForce(120f)
+    assertTrue("Faster RPM must increase driven speed ($slowCmd -> $fastCmd)", fastCmd > slowCmd * 2.5f)
+
+    // 4. Tracks resizing adds extra wheel models and physics rollers
+    val w3 = com.example.circuit.engine.physics.VehicleHitboxes.trackIntermediateWheelCount(3f, 1f)
+    val w5 = com.example.circuit.engine.physics.VehicleHitboxes.trackIntermediateWheelCount(5f, 1f)
+    val w7 = com.example.circuit.engine.physics.VehicleHitboxes.trackIntermediateWheelCount(7f, 1f)
+    assertTrue("Resizing Tracks longer must add extra wheels ($w3 -> $w5 -> $w7)", w5 > w3 && w7 > w5)
+    val trk3 = com.example.circuit.model.VehiclePart(id = "t3", type = com.example.circuit.model.VehiclePartType.TRACKS, gridX = 0f, gridY = 0f, width = 3f, height = 1f)
+    val trk6 = trk3.copy(id = "t6", width = 6f)
+    val rollers3 = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(trk3)).first().hitboxes.first().extraWheelCentersLocal.size
+    val rollers6 = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(trk6)).first().hitboxes.first().extraWheelCentersLocal.size
+    assertTrue("Physics rollers grow when Tracks are resized ($rollers3 -> $rollers6)", rollers6 > rollers3)
+
+    // 5. Resizing stacks weight additively unit-for-unit (W, W+W, W+W+W, W+W+W+W)
+    val b1 = com.example.circuit.model.VehiclePart(id = "m1", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = 0f, width = 1f, height = 1f)
+    val b2 = b1.copy(width = 2f)
+    val b3 = b1.copy(width = 3f)
+    val b4 = b1.copy(width = 4f)
+    assertEquals(b1.mass * 2f, b2.mass, 0.001f)
+    assertEquals(b1.mass * 3f, b3.mass, 0.001f)
+    assertEquals(b1.mass * 4f, b4.mass, 0.001f)
+    val wh2 = com.example.circuit.model.VehiclePart(id = "wm2", type = com.example.circuit.model.VehiclePartType.WHEEL_2X2, gridX = 0f, gridY = 0f, width = 2f, height = 2f)
+    val wh3 = wh2.copy(width = 3f, height = 3f)
+    val wh4 = wh2.copy(width = 4f, height = 4f)
+    assertEquals(wh2.mass * 2f, wh3.mass, 0.001f)
+    assertEquals(wh2.mass * 3f, wh4.mass, 0.001f)
   }
 }

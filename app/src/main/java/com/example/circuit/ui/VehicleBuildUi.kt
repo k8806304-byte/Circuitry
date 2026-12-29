@@ -2029,9 +2029,9 @@ fun DrawScope.drawVehiclePartVisual(
         cornerRadius = CornerRadius((cornerR - frameInset).coerceAtLeast(2f)),
       )
 
-      // Animated tread link cleats moving along the belt with wheelAngleRad
+      // Animated tread link cleats moving along the belt with wheelAngleRad (scales with length)
       val phase = ((wheelAngleRad / (2f * PI.toFloat())) % 1f + 1f) % 1f
-      val cleatCount = 6
+      val cleatCount = ((maxDim / (minDim * 0.42f)).toInt()).coerceIn(6, 28)
       val runSpan = (maxDim - cornerR * 1.6f).coerceAtLeast(4f)
       for (i in 0 until cleatCount) {
         val frac = (i.toFloat() / cleatCount + phase) % 1f
@@ -2073,9 +2073,9 @@ fun DrawScope.drawVehiclePartVisual(
         }
       }
 
-      // Central structural rail bar connecting the wheels
-      val endWheelR = minDim * 0.25f
-      val endSpan = (maxDim * 0.5f - endWheelR * 1.45f).coerceAtLeast(3f)
+      // Central structural rail bar connecting the end sprockets & road wheels
+      val endWheelR = minDim * 0.22f
+      val endSpan = (maxDim * 0.5f - minDim * 0.32f).coerceAtLeast(3f)
       if (horizontal) {
         drawLine(
           color = CasterForkSteel.copy(alpha = 0.55f * fillAlpha),
@@ -2092,8 +2092,8 @@ fun DrawScope.drawVehiclePartVisual(
         )
       }
 
-      // Smaller sprocket / idler wheels at BOTH ends + larger road wheel(s) in the middle
-      val midWheelR = minDim * 0.30f
+      // Small tank sprocket / idler wheels at BOTH ends + dynamic road wheels when resized
+      val midWheelR = minDim * 0.29f
       val drawTrackWheel: (Offset, Float, Boolean) -> Unit = { wc, r, isSprocket ->
         drawCircle(color = VehicleWheelFender.copy(alpha = fillAlpha), radius = r, center = wc)
         drawCircle(color = CasterForkSteel.copy(alpha = fillAlpha), radius = r, center = wc, style = Stroke(width = if (isSprocket) 1.5f else 1.8f))
@@ -2110,23 +2110,26 @@ fun DrawScope.drawVehiclePartVisual(
         drawCircle(color = VehicleWheelRim.copy(alpha = fillAlpha), radius = r * 0.34f, center = wc)
       }
 
-      // Both end smaller wheels
+      // Both end small little sprocket/idler wheels
       val leftEnd = if (horizontal) Offset(cx - endSpan, cy) else Offset(cx, cy - endSpan)
       val rightEnd = if (horizontal) Offset(cx + endSpan, cy) else Offset(cx, cy + endSpan)
       drawTrackWheel(leftEnd, endWheelR, true)
       drawTrackWheel(rightEnd, endWheelR, true)
 
-      // Inner road wheels between the small end wheels
-      val innerSpan = (endSpan - endWheelR - midWheelR * 0.8f).coerceAtLeast(0f)
-      val midCount = if (innerSpan > midWheelR * 1.4f) 2 else 1
-      if (midCount == 1) {
-        drawTrackWheel(Offset(cx, cy), midWheelR, false)
-      } else {
-        val mOff = innerSpan * 0.48f
-        val m1 = if (horizontal) Offset(cx - mOff, cy) else Offset(cx, cy - mOff)
-        val m2 = if (horizontal) Offset(cx + mOff, cy) else Offset(cx, cy + mOff)
-        drawTrackWheel(m1, midWheelR, false)
-        drawTrackWheel(m2, midWheelR, false)
+      // Dynamic inner road wheels — resizing adds extra wheel models evenly between both end wheels
+      val midCount = VehicleHitboxes.trackIntermediateWheelCount(part.width, part.height)
+      if (midCount > 0) {
+        val innerHalfSpan = (endSpan - endWheelR * 1.15f - midWheelR * 0.9f).coerceAtLeast(0f)
+        if (midCount == 1) {
+          drawTrackWheel(Offset(cx, cy), midWheelR, false)
+        } else {
+          for (idx in 0 until midCount) {
+            val frac = (idx.toFloat() / (midCount - 1)) * 2f - 1f
+            val offsetAlong = frac * innerHalfSpan
+            val wc = if (horizontal) Offset(cx + offsetAlong, cy) else Offset(cx, cy + offsetAlong)
+            drawTrackWheel(wc, midWheelR, false)
+          }
+        }
       }
     }
 
@@ -3505,21 +3508,12 @@ private fun VehicleConfigCornerPanel(
       }
 
       if (selectedPart.type == VehiclePartType.GAS_OUTPUT) {
-        ConfigBooleanCheckboxRow(
-          label = "Toggle",
-          checked = selectedPart.gasOutputToggle,
-          testTag = "config_gas_output_toggle_checkbox",
-          onToggle = { onUpdateGasOutputToggle(!selectedPart.gasOutputToggle) },
+        Text(
+          text = "Constantly vents incoming gas pressure",
+          style = MaterialTheme.typography.labelSmall,
+          color = PipeHighlight,
+          modifier = Modifier.testTag("config_gas_output_constant_label"),
         )
-        if (selectedPart.isControllable) {
-          CompactKeybindField(
-            label = "Vent Key",
-            value = selectedPart.gasOutputKeybind,
-            accentColor = PipeHighlight,
-            testTag = "config_gas_output_keybind_input",
-            onValueChange = onUpdateGasOutputKeybind,
-          )
-        }
       }
 
       if (selectedPart.type == VehiclePartType.SERVO) {

@@ -22,7 +22,7 @@ import com.example.circuit.model.rgbToHex
 
 object CircuitSaveCodecImpl {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "3.05"
+  const val CURRENT_APP_VERSION = "3.06"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)

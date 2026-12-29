@@ -628,17 +628,7 @@ enum class VehiclePartType(
     buoyancyFactor = 0.9f,
     defaultDurability = 110f,
     gasRole = GasPortRole.CONSUMER,
-    isKeybindable = true,
-    connectionPorts =
-      listOf(
-        ContentConnectionPortSpec(
-          id = "vent",
-          label = "Vent",
-          signalType = SignalType.BOOL,
-          direction = NodeDirection.INPUT,
-          description = "Releases gas to drop pressure and generate propulsion thrust",
-        ),
-      ),
+    isKeybindable = false,
   ),
   SEPARATOR(
     displayName = "Seperator",
@@ -867,11 +857,33 @@ data class VehiclePart(
   val hasConnections: Boolean
     get() = type.connectionPorts.isNotEmpty()
 
+  /**
+   * V3.06: Resizing stacks weight additively unit-for-unit (e.g., W, W+W, W+W+W, ...):
+   * - Default size weighs `baseUnitMass = defaultWidth * defaultHeight * baseDensity`.
+   * - Growing by 1 grid step along either axis (or 1 uniform scale step) adds +1x `baseUnitMass` identically.
+   * - Shrinking below default size scales down proportionally.
+   */
   val mass: Float
     get() {
-      val area = (width * height).coerceAtLeast(0.1f)
+      val defaultArea = (type.defaultWidth * type.defaultHeight).coerceAtLeast(0.25f)
+      val baseUnitMass = defaultArea * type.baseDensity
+      val rawArea = (width * height).coerceAtLeast(0.1f)
       val wedgeFactor = if (type == VehiclePartType.WHEEL_2X2 && wedged) 0.9f else 1.0f
-      return area * type.baseDensity * wedgeFactor
+      val stackedMass =
+        if (type.uniformScale) {
+          val delta = width - type.defaultWidth
+          if (delta >= 0f) baseUnitMass * (1f + delta)
+          else (rawArea / defaultArea) * baseUnitMass
+        } else {
+          val dw = width - type.defaultWidth
+          val dh = height - type.defaultHeight
+          if (dw >= 0f && dh >= 0f) {
+            baseUnitMass * (1f + dw + dh)
+          } else {
+            (rawArea / defaultArea) * baseUnitMass
+          }
+        }
+      return (stackedMass * wedgeFactor).coerceAtLeast(0.1f)
     }
 
   val buoyancyWeightForce: Float
@@ -1320,7 +1332,6 @@ enum class KeybindActionRole {
   SERVO_RIGHT,
   FLOW_INCREASE,
   FLOW_DECREASE,
-  GAS_OUTPUT_VENT,
 }
 
 /** Persisted normalized position and dp size for a grouped keybind HUD button. */
@@ -1367,7 +1378,6 @@ fun makeKeybindGroupKey(partType: VehiclePartType, rawKey: String): String {
       VehiclePartType.SPRING_LOADED -> "UNLOAD"
       VehiclePartType.SERVO -> "Q"
       VehiclePartType.FLOW_RESTRICTOR -> "FLOW+"
-      VehiclePartType.GAS_OUTPUT -> "VENT"
       else -> "KEY"
     }
   }
@@ -1410,7 +1420,6 @@ fun buildKeybindGroups(
         KeybindActionRole.SERVO_RIGHT -> "E"
         KeybindActionRole.FLOW_INCREASE -> "FLOW+"
         KeybindActionRole.FLOW_DECREASE -> "FLOW-"
-        KeybindActionRole.GAS_OUTPUT_VENT -> "VENT"
       }
     }
     val groupKey = makeKeybindGroupKey(part.type, label)
@@ -1471,9 +1480,6 @@ fun buildKeybindGroups(
       VehiclePartType.FLOW_RESTRICTOR -> {
         addPart(part, part.flowIncreaseKeybind, KeybindActionRole.FLOW_INCREASE)
         addPart(part, part.flowDecreaseKeybind, KeybindActionRole.FLOW_DECREASE)
-      }
-      VehiclePartType.GAS_OUTPUT -> {
-        addPart(part, part.gasOutputKeybind, KeybindActionRole.GAS_OUTPUT_VENT)
       }
       else -> Unit
     }
@@ -1596,14 +1602,6 @@ fun defaultKeybindPlacement(group: KeybindGroup, indexInRole: Int = 0): KeybindP
         normY = 0.36f,
         widthDp = 84f,
         heightDp = 54f,
-      )
-    KeybindActionRole.GAS_OUTPUT_VENT ->
-      KeybindPlacement(
-        groupKey = group.groupKey,
-        normX = (0.86f - indexInRole * 0.14f).coerceIn(0.08f, 0.92f),
-        normY = 0.64f,
-        widthDp = 84f,
-        heightDp = 56f,
       )
   }
 

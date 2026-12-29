@@ -2104,7 +2104,6 @@ private fun keybindAccentColor(role: KeybindActionRole): Color =
     -> JointPivotTeal
     KeybindActionRole.FLOW_INCREASE,
     KeybindActionRole.FLOW_DECREASE,
-    KeybindActionRole.GAS_OUTPUT_VENT,
     -> PipeHighlight
   }
 
@@ -2125,5 +2124,4 @@ private fun keybindRoleSubLabel(role: KeybindActionRole): String =
     KeybindActionRole.SERVO_RIGHT -> "RIGHT"
     KeybindActionRole.FLOW_INCREASE -> "FLOW+"
     KeybindActionRole.FLOW_DECREASE -> "FLOW-"
-    KeybindActionRole.GAS_OUTPUT_VENT -> "VENT"
   }

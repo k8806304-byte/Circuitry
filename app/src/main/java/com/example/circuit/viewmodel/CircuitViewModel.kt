@@ -2150,8 +2150,6 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
               part.pistonToggle && makeKeybindGroupKey(part.type, part.pistonKeybind) == groupKey
             VehiclePartType.VALVE ->
               part.valveToggle && makeKeybindGroupKey(part.type, part.valveKeybind) == groupKey
-            VehiclePartType.GAS_OUTPUT ->
-              part.gasOutputToggle && makeKeybindGroupKey(part.type, part.gasOutputKeybind) == groupKey
             else -> false
           }
         }

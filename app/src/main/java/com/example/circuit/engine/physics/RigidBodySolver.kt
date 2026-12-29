@@ -421,7 +421,7 @@ object RigidBodySolver {
             if (fromP.type == VehiclePartType.RPM_GOVERNOR) {
               min(rawSrcSupply, fromP.governorTargetRpm.coerceIn(5f, 300f))
             } else {
-              rawSrcSupply
+              rawSrcSupply * pulleyGear
             }
 
           if (fromP.type == VehiclePartType.FLYWHEEL &&
@@ -442,9 +442,15 @@ object RigidBodySolver {
             } else {
               effectiveOutRpm
             }
+          val clampedSupply =
+            if (toP.type == VehiclePartType.RPM_GOVERNOR) {
+              min(effectiveOutSupply, toP.governorTargetRpm.coerceIn(5f, 300f))
+            } else {
+              effectiveOutSupply
+            }
           val existingRpm = rpmMap[toP.id] ?: 0f
-          if (clampedRpm > existingRpm || effectiveOutSupply > (supply[toP.id] ?: 0f)) {
-            supply[toP.id] = if (toP.type == VehiclePartType.RPM_GOVERNOR) min(effectiveOutSupply, toP.governorTargetRpm.coerceIn(5f, 300f)) else effectiveOutSupply
+          if (clampedRpm > existingRpm || clampedSupply > (supply[toP.id] ?: 0f)) {
+            supply[toP.id] = clampedSupply
             rpmMap[toP.id] = clampedRpm
             speedRatio[toP.id] = (srcSpd * pulleyGear).coerceIn(0.35f, 2.8f)
             torqueRatio[toP.id] = (srcTrq / pulleyGear).coerceIn(0.35f, 2.8f)
@@ -690,14 +696,8 @@ object RigidBodySolver {
             nextFlowPercent[part.id] = round3(curFlow)
           }
           VehiclePartType.GAS_OUTPUT -> {
-            val wireSig = resolvePartBoolSignal(part, "vent", connections, componentsById)
-            val keyActive =
-              part.isControllable &&
-                checkKeybinds &&
-                makeKeybindGroupKey(part.type, part.gasOutputKeybind) in activeKeybindGroupKeys
-            if (wireSig == true || keyActive || (connections.none { it.toVehiclePartId == part.id } && !checkKeybinds)) {
-              gasOutputRequestedIds.add(part.id)
-            }
+            // V3.06: Gas Output constantly vents whatever gas/pressure enters it (no control key)
+            gasOutputRequestedIds.add(part.id)
           }
           VehiclePartType.PNEUMATIC_PISTON -> {
             val wireSig = resolvePartBoolSignal(part, "push", connections, componentsById)
@@ -788,11 +788,14 @@ object RigidBodySolver {
           VehiclePartType.WHEEL_2X2, VehiclePartType.TRACKS -> {
             val radius = (min(part.width, part.height).coerceIn(0.5f, 5f) * 0.5f)
             val rotSupply = rotNet.supplyByPart[part.id] ?: 0f
-            if (requiresRotation && rotSupply <= 0.5f) continue
-            val spdMult = if (rotSupply > 0.5f) (rotNet.speedRatioByPart[part.id] ?: 1f) else 1f
+            val rotRpm = rotNet.rpmByPart[part.id] ?: rotSupply
+            val hasRotInput = rotRpm > 0.5f || rotSupply > 0.5f
+            if (requiresRotation && !hasRotInput) continue
+            // V3.06: Speed directly tracks live rotational speed (RPM) 1:1 (60 RPM = 1.0x nominal speed)
+            val rpmSpeedScale = if (hasRotInput) (rotRpm / 60f).coerceIn(0.05f, 4.0f) else 1f
             val trqMult =
-              if (rotSupply > 0.5f) {
-                (rotNet.torqueRatioByPart[part.id] ?: 1f) * (rotSupply / 60f).coerceIn(0.45f, 2.2f)
+              if (hasRotInput) {
+                (rotNet.torqueRatioByPart[part.id] ?: 1f) * (rotRpm / 60f).coerceIn(0.35f, 3.0f)
               } else {
                 1f
               }
@@ -807,7 +810,7 @@ object RigidBodySolver {
                 val dir = (if (fwdActive) 1f else 0f) + (if (revActive) -1f else 0f)
                 val baseFactor = if (part.type == VehiclePartType.TRACKS) 0.46f else 0.52f
                 val linearTarget =
-                  dir * part.wheelMaxSpeedPreset.coerceIn(5f, 140f) * baseFactor * sqrt(radius) * spdMult * meltMult
+                  dir * part.wheelMaxSpeedPreset.coerceIn(5f, 140f) * baseFactor * sqrt(radius) * rpmSpeedScale * meltMult
                 val torque = part.wheelTorquePreset.coerceIn(5f, 200f) * trqMult * meltMult
                 wheelCommands[part.id] = linearTarget to torque
                 continue
@@ -817,7 +820,7 @@ object RigidBodySolver {
               val spd = resolveWheelSpeedSignal(part, connections, componentsById)
               if (spd != null) {
                 val baseFactor = if (part.type == VehiclePartType.TRACKS) 0.46f else 0.52f
-                val linearTarget = spd.toFloat().coerceIn(-140f, 140f) * baseFactor * sqrt(radius) * spdMult * meltMult
+                val linearTarget = spd.toFloat().coerceIn(-140f, 140f) * baseFactor * sqrt(radius) * rpmSpeedScale * meltMult
                 val trqSig = resolveWheelTorqueSignal(part, connections, componentsById)
                 val torque =
                   (trqSig?.toFloat() ?: part.wheelTorquePreset.coerceIn(5f, 200f)).coerceIn(0f, 320f) * trqMult * meltMult
@@ -827,8 +830,10 @@ object RigidBodySolver {
           }
           VehiclePartType.IONEX -> {
             val rotSupply = rotNet.supplyByPart[part.id] ?: 0f
-            if (requiresRotation && rotSupply <= 0.5f) continue
-            val rotScale = if (rotSupply > 0.5f) (rotSupply / 60f).coerceIn(0.55f, 2.0f) else 1f
+            val rotRpm = rotNet.rpmByPart[part.id] ?: rotSupply
+            val hasRotInput = rotRpm > 0.5f || rotSupply > 0.5f
+            if (requiresRotation && !hasRotInput) continue
+            val rotScale = if (hasRotInput) (rotRpm / 60f).coerceIn(0.05f, 4.0f) else 1f
             if (part.isControllable && checkKeybinds && makeKeybindGroupKey(part.type, part.ionexKeybind) in activeKeybindGroupKeys) {
               val rawT = part.ionexThrustPreset.coerceIn(0f, 500f) * rotScale
               val pct = part.ionexPowerPreset.coerceIn(0f, 100f)
@@ -853,13 +858,10 @@ object RigidBodySolver {
           }
           VehiclePartType.PROPELLER -> {
             val rotSupply = rotNet.supplyByPart[part.id] ?: 0f
-            if (requiresRotation && rotSupply <= 0.5f) continue
-            val rotScale =
-              if (rotSupply > 0.5f) {
-                ((rotNet.speedRatioByPart[part.id] ?: 1f) * (rotSupply / 60f)).coerceIn(0.5f, 2.4f)
-              } else {
-                1f
-              }
+            val rotRpm = rotNet.rpmByPart[part.id] ?: rotSupply
+            val hasRotInput = rotRpm > 0.5f || rotSupply > 0.5f
+            if (requiresRotation && !hasRotInput) continue
+            val rotScale = if (hasRotInput) (rotRpm / 60f).coerceIn(0.05f, 4.0f) else 1f
             if (part.isControllable && checkKeybinds) {
               val aActive = makeKeybindGroupKey(part.type, part.propellerKeybindA) in activeKeybindGroupKeys
               val bActive = makeKeybindGroupKey(part.type, part.propellerKeybindB) in activeKeybindGroupKeys

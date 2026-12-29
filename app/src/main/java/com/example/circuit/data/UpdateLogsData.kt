@@ -11,9 +11,22 @@ object UpdateLogsRepository {
   val versions: List<UpdateLogVersion> =
     listOf(
       UpdateLogVersion(
+        version = "3.06",
+        title = "Side Welding, Constant Gas Output, RPM Sync & Tank Tracks",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Welding fix: functional and structural parts touching the sides or bottom of a top-actuated joint host (Servo, Separator, Pneumatic Piston, Revolute, Prismatic) now weld to the vehicle body during run while keeping the must-be-welded top face isolated.",
+            "Gas Output fix: removed its control keybind, toggle, and wire gate so Gas Output constantly vents whatever gas pressure is piped into it.",
+            "Rotation sync fix: Wheel, Tracks, Ionex, and Propeller speed now directly scales 1:1 with live rotational RPM (speeding up as rotation climbs and slowing smoothly as a Flywheel drains).",
+            "Tracks model upgrade: crisp small sprocket/idler wheels at both ends, and resizing longer dynamically adds extra road wheels and tread cleats (plus matching ground-contact rollers).",
+            "Stacking resize weight: each resize unit adds weight additively (e.g. W, W+W, W+W+W, ...).",
+          ),
+      ),
+      UpdateLogVersion(
         version = "3.05",
         title = "Rotation Sync, Pressure Valves, Physics Stability & Color Tools",
-        isPresent = true,
+        isPresent = false,
         highlights =
           listOf(
             "Rotation synchronization: RPM transfers directly across pulleys; Flywheel stores and drains speed slowly in lockstep with consuming parts.",
