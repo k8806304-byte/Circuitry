@@ -36,6 +36,7 @@ import com.example.circuit.model.PipeConnection
 import com.example.circuit.model.PipePairResult
 import com.example.circuit.model.PulleyConnection
 import com.example.circuit.model.PulleyPairResult
+import com.example.circuit.model.RotationPortRole
 import com.example.circuit.model.SignalType
 import com.example.circuit.model.SignalValue
 import com.example.circuit.model.ToolMode
@@ -1189,8 +1190,149 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       state.copy(
         vehicleParts =
           state.vehicleParts.map { part ->
-            if (part.id == id && part.type == VehiclePartType.PRESSURE_METER) {
+            if (part.id == id && part.type == VehiclePartType.PRESSURE_METER &&
+              (targetId.isEmpty() || state.vehicleParts.any { it.id == targetId && it.type.gasRole == GasPortRole.STORAGE })
+            ) {
               part.copy(pressureMeterTargetId = targetId)
+            } else part
+          },
+      )
+    }
+  }
+
+  fun updateSelectedReliefPsuLimit(limit: Float) {
+    val clamped = limit.coerceIn(5f, 150f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.RELIEF_VALVE) {
+              part.copy(reliefPsuLimit = clamped)
+            } else part
+          },
+      )
+    }
+  }
+
+  fun updateSelectedFlowPercent(percent: Float) {
+    val clamped = percent.coerceIn(0f, 100f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.FLOW_RESTRICTOR) {
+              part.copy(flowPercent = clamped)
+            } else part
+          },
+      )
+    }
+  }
+
+  fun updateSelectedFlowKeybinds(incKey: String? = null, decKey: String? = null) {
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.FLOW_RESTRICTOR) {
+              part.copy(
+                flowIncreaseKeybind = incKey?.take(12) ?: part.flowIncreaseKeybind,
+                flowDecreaseKeybind = decKey?.take(12) ?: part.flowDecreaseKeybind,
+              )
+            } else part
+          },
+      )
+    }
+  }
+
+  fun updateSelectedGasOutputKeybind(rawKey: String) {
+    val cleaned = rawKey.take(12)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.GAS_OUTPUT) {
+              part.copy(gasOutputKeybind = cleaned)
+            } else part
+          },
+      )
+    }
+  }
+
+  fun updateSelectedGasOutputToggle(toggle: Boolean) {
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.GAS_OUTPUT) {
+              part.copy(gasOutputToggle = toggle)
+            } else part
+          },
+      )
+    }
+  }
+
+  fun updateSelectedServoKeybinds(leftKey: String? = null, rightKey: String? = null) {
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.SERVO) {
+              part.copy(
+                servoKeybindLeft = leftKey?.take(12) ?: part.servoKeybindLeft,
+                servoKeybindRight = rightKey?.take(12) ?: part.servoKeybindRight,
+              )
+            } else part
+          },
+      )
+    }
+  }
+
+  fun updateSelectedServoKeyAngleStep(stepDeg: Float) {
+    val clamped = stepDeg.coerceIn(5f, 180f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.SERVO) {
+              part.copy(servoKeyAngleStep = clamped)
+            } else part
+          },
+      )
+    }
+  }
+
+  fun updateSelectedGovernorTargetRpm(rpm: Float) {
+    val clamped = rpm.coerceIn(5f, 200f)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.RPM_GOVERNOR) {
+              part.copy(governorTargetRpm = clamped)
+            } else part
+          },
+      )
+    }
+  }
+
+  fun updateSelectedTachometerTarget(targetId: String) {
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.TACHOMETER &&
+              (targetId.isEmpty() || state.vehicleParts.any { it.id == targetId && it.type.rotationRole != RotationPortRole.NONE })
+            ) {
+              part.copy(tachometerTargetId = targetId)
             } else part
           },
       )
@@ -2008,6 +2150,8 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
               part.pistonToggle && makeKeybindGroupKey(part.type, part.pistonKeybind) == groupKey
             VehiclePartType.VALVE ->
               part.valveToggle && makeKeybindGroupKey(part.type, part.valveKeybind) == groupKey
+            VehiclePartType.GAS_OUTPUT ->
+              part.gasOutputToggle && makeKeybindGroupKey(part.type, part.gasOutputKeybind) == groupKey
             else -> false
           }
         }
@@ -3050,6 +3194,12 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
         hexEncoderG = g.coerceIn(0, 255),
         hexEncoderB = b.coerceIn(0, 255),
       )
+    }
+  }
+
+  fun updateHexParserAsNumeral(componentId: String, asNumeral: Boolean) {
+    updateComponentConfig(componentId) { current ->
+      current.copy(hexParserAsNumeral = asNumeral)
     }
   }
 

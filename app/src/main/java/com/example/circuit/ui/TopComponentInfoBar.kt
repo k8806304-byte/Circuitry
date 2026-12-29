@@ -469,6 +469,17 @@ private fun buildStatusSummary(comp: CircuitComponent, hasInputWire: Boolean): S
       (comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()
     ComponentType.HEX_ENCODER ->
       (comp.runtime.outputs["out"] ?: SignalValue.Unconnected).formatShort()
+    ComponentType.COLOR_MIXER -> {
+      val hexOut = (comp.runtime.outputs["hex"] ?: SignalValue.Unconnected).formatShort()
+      val rgbOut = (comp.runtime.outputs["color"] ?: SignalValue.Unconnected).formatShort()
+      "$hexOut | $rgbOut"
+    }
+    ComponentType.HEX_PARSER -> {
+      val r = (comp.runtime.outputs["r"] ?: SignalValue.Unconnected).formatShort()
+      val g = (comp.runtime.outputs["g"] ?: SignalValue.Unconnected).formatShort()
+      val b = (comp.runtime.outputs["b"] ?: SignalValue.Unconnected).formatShort()
+      "R:$r G:$g B:$b"
+    }
     ComponentType.MUX -> {
       val act = (comp.runtime.inputs["action"] as? SignalValue.BoolVal)?.value == true
       val branch = if (act) "T" else "F"

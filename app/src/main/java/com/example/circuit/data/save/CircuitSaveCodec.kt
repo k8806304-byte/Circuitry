@@ -22,7 +22,7 @@ import com.example.circuit.model.rgbToHex
 
 object CircuitSaveCodecImpl {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "3.0"
+  const val CURRENT_APP_VERSION = "3.05"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)
@@ -122,7 +122,18 @@ object CircuitSaveCodecImpl {
       sb.append("\"tntForce\": ").append(safeJsonNumber(part.tntForce.toDouble())).append(", ")
       sb.append("\"tntRange\": ").append(safeJsonNumber(part.tntRange.toDouble())).append(", ")
       sb.append("\"tntPower\": ").append(safeJsonNumber(part.tntPower.toDouble())).append(", ")
-      sb.append("\"pressureMeterTargetId\": ").append(encodeJsonString(part.pressureMeterTargetId))
+      sb.append("\"pressureMeterTargetId\": ").append(encodeJsonString(part.pressureMeterTargetId)).append(", ")
+      sb.append("\"reliefPsuLimit\": ").append(safeJsonNumber(part.reliefPsuLimit.toDouble())).append(", ")
+      sb.append("\"flowPercent\": ").append(safeJsonNumber(part.flowPercent.toDouble())).append(", ")
+      sb.append("\"flowIncreaseKeybind\": ").append(encodeJsonString(part.flowIncreaseKeybind)).append(", ")
+      sb.append("\"flowDecreaseKeybind\": ").append(encodeJsonString(part.flowDecreaseKeybind)).append(", ")
+      sb.append("\"gasOutputKeybind\": ").append(encodeJsonString(part.gasOutputKeybind)).append(", ")
+      sb.append("\"gasOutputToggle\": ").append(part.gasOutputToggle).append(", ")
+      sb.append("\"servoKeybindLeft\": ").append(encodeJsonString(part.servoKeybindLeft)).append(", ")
+      sb.append("\"servoKeybindRight\": ").append(encodeJsonString(part.servoKeybindRight)).append(", ")
+      sb.append("\"servoKeyAngleStep\": ").append(safeJsonNumber(part.servoKeyAngleStep.toDouble())).append(", ")
+      sb.append("\"governorTargetRpm\": ").append(safeJsonNumber(part.governorTargetRpm.toDouble())).append(", ")
+      sb.append("\"tachometerTargetId\": ").append(encodeJsonString(part.tachometerTargetId))
       if (part.rotationAngleDeg != null) {
         sb.append(", \"rotationAngleDeg\": ").append(safeJsonNumber(part.rotationAngleDeg.toDouble()))
       }
@@ -339,6 +350,17 @@ object CircuitSaveCodecImpl {
           val tntRange = ((map["tntRange"] as? Number)?.toFloat() ?: 6f).coerceIn(1f, 24f)
           val tntPower = ((map["tntPower"] as? Number)?.toFloat() ?: 120f).coerceIn(10f, 1000f)
           val pressureMeterTargetId = (map["pressureMeterTargetId"] as? String).orEmpty()
+          val reliefPsuLimit = (map["reliefPsuLimit"] as? Number)?.toFloat() ?: 60f
+          val flowPercent = (map["flowPercent"] as? Number)?.toFloat() ?: 50f
+          val flowIncreaseKeybind = (map["flowIncreaseKeybind"] as? String)?.ifBlank { "FLOW+" } ?: "FLOW+"
+          val flowDecreaseKeybind = (map["flowDecreaseKeybind"] as? String)?.ifBlank { "FLOW-" } ?: "FLOW-"
+          val gasOutputKeybind = (map["gasOutputKeybind"] as? String)?.ifBlank { "VENT" } ?: "VENT"
+          val gasOutputToggle = (map["gasOutputToggle"] as? Boolean) ?: false
+          val servoKeybindLeft = (map["servoKeybindLeft"] as? String)?.ifBlank { "Q" } ?: "Q"
+          val servoKeybindRight = (map["servoKeybindRight"] as? String)?.ifBlank { "E" } ?: "E"
+          val servoKeyAngleStep = (map["servoKeyAngleStep"] as? Number)?.toFloat() ?: 90f
+          val governorTargetRpm = (map["governorTargetRpm"] as? Number)?.toFloat() ?: 50f
+          val tachometerTargetId = (map["tachometerTargetId"] as? String).orEmpty()
           VehiclePart(
             id = id,
             type = type,
@@ -391,6 +413,17 @@ object CircuitSaveCodecImpl {
             tntRange = tntRange,
             tntPower = tntPower,
             pressureMeterTargetId = pressureMeterTargetId,
+            reliefPsuLimit = reliefPsuLimit,
+            flowPercent = flowPercent,
+            flowIncreaseKeybind = flowIncreaseKeybind,
+            flowDecreaseKeybind = flowDecreaseKeybind,
+            gasOutputKeybind = gasOutputKeybind,
+            gasOutputToggle = gasOutputToggle,
+            servoKeybindLeft = servoKeybindLeft,
+            servoKeybindRight = servoKeybindRight,
+            servoKeyAngleStep = servoKeyAngleStep,
+            governorTargetRpm = governorTargetRpm,
+            tachometerTargetId = tachometerTargetId,
           )
         }
       val partIds = vehicleParts.map { it.id }.toSet()
@@ -554,6 +587,7 @@ object CircuitSaveCodecImpl {
     sb.append("\"hexEncoderR\": ").append(cfg.hexEncoderR.coerceIn(0, 255)).append(", ")
     sb.append("\"hexEncoderG\": ").append(cfg.hexEncoderG.coerceIn(0, 255)).append(", ")
     sb.append("\"hexEncoderB\": ").append(cfg.hexEncoderB.coerceIn(0, 255)).append(", ")
+    sb.append("\"hexParserAsNumeral\": ").append(cfg.hexParserAsNumeral).append(", ")
     sb.append("\"lampDefaultHex\": ").append(encodeJsonString(normalizeHexColor(cfg.lampDefaultHex))).append(", ")
     sb.append("\"uiPlacerToggleable\": ").append(cfg.uiPlacerToggleable).append(", ")
     sb.append("\"uiPlacerHoldable\": ").append(cfg.uiPlacerHoldable).append(", ")
@@ -620,6 +654,7 @@ object CircuitSaveCodecImpl {
       hexEncoderR = ((map["hexEncoderR"] as? Number)?.toInt() ?: 255).coerceIn(0, 255),
       hexEncoderG = ((map["hexEncoderG"] as? Number)?.toInt() ?: 145).coerceIn(0, 255),
       hexEncoderB = ((map["hexEncoderB"] as? Number)?.toInt() ?: 0).coerceIn(0, 255),
+      hexParserAsNumeral = (map["hexParserAsNumeral"] as? Boolean) ?: false,
       lampDefaultHex = normalizeHexColor(map["lampDefaultHex"] as? String ?: "#FF9100"),
       uiPlacerToggleable = map["uiPlacerToggleable"] as? Boolean ?: false,
       uiPlacerHoldable =
@@ -734,6 +769,14 @@ object CircuitSaveCodecImpl {
           }
           type == ComponentType.HEX_ENCODER ->
             mapOf("out" to SignalValue.HexColorVal(rgbToHex(config.hexEncoderR, config.hexEncoderG, config.hexEncoderB)))
+          type == ComponentType.COLOR_MIXER ->
+            mapOf("hex" to SignalValue.HexColorVal("#9C9C9C"), "color" to SignalValue.RgbVal(156, 156, 156))
+          type == ComponentType.HEX_PARSER ->
+            if (config.hexParserAsNumeral) {
+              mapOf("r" to SignalValue.NumberVal(0.0), "g" to SignalValue.NumberVal(0.0), "b" to SignalValue.NumberVal(0.0))
+            } else {
+              mapOf("r" to SignalValue.StringVal("00"), "g" to SignalValue.StringVal("00"), "b" to SignalValue.StringVal("00"))
+            }
           type == ComponentType.TOUCHSCREEN || type == ComponentType.TOUCHSCREEN_COMPONENT ->
             mapOf("out" to SignalValue.Vector2Val(touchX, touchY))
           type == ComponentType.UI_PLACER ->

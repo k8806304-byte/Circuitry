@@ -383,6 +383,8 @@ fun describeComponentBackend(
       ComponentType.MEMORY_8BIT -> "Addr(1..8) | Set->Store | Clr->Clear Slot"
       ComponentType.RGB_SOURCE -> "Wheel Hex -> RGB(R, G, B) output"
       ComponentType.HEX_ENCODER -> "RGB(R, G, B) -> #RRGGBB Hex Color"
+      ComponentType.COLOR_MIXER -> "Mix A & B -> Hex + RGB blended color"
+      ComponentType.HEX_PARSER -> "Hex -> R, G, B (${if (comp.config.hexParserAsNumeral) "0–255 Num" else "2-char Hex"})"
       ComponentType.VECTOR2_COMBINER -> "Out = Vector2(X, Y)"
       ComponentType.VECTOR2_SPLIT -> "X = Vec.x, Y = Vec.y"
       ComponentType.VECTOR2_DIST_DIAGONAL -> "Out = hypot(Bx - Ax, By - Ay) = √(ΔX²+ΔY²)"
@@ -461,6 +463,8 @@ fun describeComponentBackend(
       ComponentType.RGB_SOURCE -> add("Hex=${normalizeHexColor(comp.config.rgbSourceHex, "#38BDF8")}")
       ComponentType.HEX_ENCODER ->
         add("RGB=(${comp.config.hexEncoderR},${comp.config.hexEncoderG},${comp.config.hexEncoderB})")
+      ComponentType.HEX_PARSER ->
+        add("Numeral=${if (comp.config.hexParserAsNumeral) "TRUE" else "FALSE"}")
       ComponentType.STRING_CONCAT,
       ComponentType.STRING_COMPARE_BOOL,
       ComponentType.STRING_COMPARE_STR -> {

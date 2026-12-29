@@ -881,6 +881,34 @@ object ManualRepository {
           futureUseRecipe = "Place HEX Encoder after RGB Source or 8-Bit Memory to tint Screen text, 8x8 pixels, or Lamp glow.",
         )
 
+      ComponentType.COLOR_MIXER ->
+        ManualEntry(
+          type = type,
+          explanation = "Blends two color inputs A and B (Hex Color or RGB) by averaging their channels, outputting both a #RRGGBB Hex tag and an RGB visual signal.",
+          formula = "Out = Avg(A, B) -> Hex & RGB",
+          computations =
+            listOf(
+              ComputationRow("#FF0000 + #0000FF", "#800080 | RGB(128, 0, 128)"),
+              ComputationRow("RGB(255,255,0) + #0000FF", "#808080 | RGB(128, 128, 128)"),
+            ),
+          futureUseTitle = "Dynamic Color Blending",
+          futureUseRecipe = "Blend two RGB Sources or status colors before driving Lamps, Screens, or 8x8 Displays.",
+        )
+
+      ComponentType.HEX_PARSER ->
+        ManualEntry(
+          type = type,
+          explanation = "Splits a Hex Color, RGB, or hex string input into separate R, G, and B channels as 2-char uppercase hex strings or 0–255 numerals when Numeral is checked.",
+          formula = "In(#RRGGBB) -> R, G, B",
+          computations =
+            listOf(
+              ComputationRow("#1A80FF (Numeral=OFF)", "R=\"1A\", G=\"80\", B=\"FF\""),
+              ComputationRow("#1A80FF (Numeral=ON)", "R=26, G=128, B=255"),
+            ),
+          futureUseTitle = "Per-Channel Logic Control",
+          futureUseRecipe = "Enable Numeral to feed parsed Red, Green, or Blue brightness into Math blocks or Gauges.",
+        )
+
       ComponentType.VECTOR2_COMBINER ->
         ManualEntry(
           type = type,

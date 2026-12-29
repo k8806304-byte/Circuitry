@@ -542,6 +542,56 @@ object CircuitSimulator {
         mapOf("out" to SignalValue.HexColorVal(rgbToHex(rgb.r, rgb.g, rgb.b))) to false
       }
 
+      ComponentType.COLOR_MIXER -> {
+        fun resolveRgb(sig: SignalValue?, fallback: Triple<Int, Int, Int>): Triple<Int, Int, Int> =
+          when (sig) {
+            is SignalValue.RgbVal -> {
+              val c = sig.clamped()
+              Triple(c.r, c.g, c.b)
+            }
+            is SignalValue.HexColorVal -> parseHexToRgb(sig.hex) ?: fallback
+            else -> fallback
+          }
+        val aSig = inputs["a"]
+        val bSig = inputs["b"]
+        val rgbA = resolveRgb(aSig, Triple(255, 145, 0))
+        val rgbB = resolveRgb(bSig, Triple(56, 189, 248))
+        val mixedR = kotlin.math.round((rgbA.first + rgbB.first) / 2.0).toInt().coerceIn(0, 255)
+        val mixedG = kotlin.math.round((rgbA.second + rgbB.second) / 2.0).toInt().coerceIn(0, 255)
+        val mixedB = kotlin.math.round((rgbA.third + rgbB.third) / 2.0).toInt().coerceIn(0, 255)
+        val hex = rgbToHex(mixedR, mixedG, mixedB)
+        mapOf(
+          "hex" to SignalValue.HexColorVal(hex),
+          "color" to SignalValue.RgbVal(mixedR, mixedG, mixedB),
+        ) to false
+      }
+
+      ComponentType.HEX_PARSER -> {
+        val (r, g, b) =
+          when (val sig = inputs["in"]) {
+            is SignalValue.HexColorVal -> parseHexToRgb(sig.hex) ?: Triple(0, 0, 0)
+            is SignalValue.RgbVal -> {
+              val c = sig.clamped()
+              Triple(c.r, c.g, c.b)
+            }
+            is SignalValue.StringVal -> parseHexToRgb(sig.value) ?: Triple(0, 0, 0)
+            else -> parseHexToRgb(comp.config.rgbSourceHex) ?: Triple(0, 0, 0)
+          }
+        if (comp.config.hexParserAsNumeral) {
+          mapOf(
+            "r" to SignalValue.NumberVal(r.toDouble()),
+            "g" to SignalValue.NumberVal(g.toDouble()),
+            "b" to SignalValue.NumberVal(b.toDouble()),
+          ) to false
+        } else {
+          mapOf(
+            "r" to SignalValue.StringVal(r.toString(16).uppercase().padStart(2, '0')),
+            "g" to SignalValue.StringVal(g.toString(16).uppercase().padStart(2, '0')),
+            "b" to SignalValue.StringVal(b.toString(16).uppercase().padStart(2, '0')),
+          ) to false
+        }
+      }
+
       ComponentType.ADD ->
         mapOf("out" to SignalValue.NumberVal(roundMax3Decimals(num("a") + num("b")))) to false
 

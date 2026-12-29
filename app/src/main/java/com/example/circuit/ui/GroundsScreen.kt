@@ -101,6 +101,7 @@ import com.example.ui.theme.GroundsSkyTop
 import com.example.ui.theme.IonTrailBlue
 import com.example.ui.theme.IonTrailCore
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.JointPivotTeal
 import com.example.ui.theme.LayerMismatchHue
 import com.example.ui.theme.LowHueUiBorder
 import com.example.ui.theme.LowHueUiSurface
@@ -555,6 +556,15 @@ fun GroundsScreen(
                 valveOpen = groundsState.valveOpenByPart[partId] ?: part.valveOpen,
                 pressureRatio = pRatio,
                 durabilityRatio = dRatio,
+                reliefValveOpen = groundsState.reliefValveOpenByPart[partId] == true,
+                flowPercent = groundsState.flowPercentByPart[partId] ?: part.flowPercent,
+                gasOutputActive = (groundsState.gasOutputActiveThrust[partId] ?: 0f) > 0.5f,
+                rpmValue =
+                  if (part.type == VehiclePartType.TACHOMETER) {
+                    groundsState.rotationalRpmByPart[part.tachometerTargetId] ?: 0f
+                  } else {
+                    groundsState.rotationalRpmByPart[partId] ?: 0f
+                  },
               )
               if (isHuedOut) {
                 drawRect(
@@ -623,6 +633,15 @@ fun GroundsScreen(
                       valveOpen = groundsState.valveOpenByPart[cid] ?: part.valveOpen,
                       pressureRatio = pRatio,
                       durabilityRatio = dRatio,
+                      reliefValveOpen = groundsState.reliefValveOpenByPart[cid] == true,
+                      flowPercent = groundsState.flowPercentByPart[cid] ?: part.flowPercent,
+                      gasOutputActive = (groundsState.gasOutputActiveThrust[cid] ?: 0f) > 0.5f,
+                      rpmValue =
+                        if (part.type == VehiclePartType.TACHOMETER) {
+                          groundsState.rotationalRpmByPart[part.tachometerTargetId] ?: 0f
+                        } else {
+                          groundsState.rotationalRpmByPart[cid] ?: 0f
+                        },
                     )
                     if (isHuedOut) {
                       drawRect(
@@ -698,6 +717,15 @@ fun GroundsScreen(
                     valveOpen = groundsState.valveOpenByPart[cid] ?: part.valveOpen,
                     pressureRatio = pRatio,
                     durabilityRatio = dRatio,
+                    reliefValveOpen = groundsState.reliefValveOpenByPart[cid] == true,
+                    flowPercent = groundsState.flowPercentByPart[cid] ?: part.flowPercent,
+                    gasOutputActive = (groundsState.gasOutputActiveThrust[cid] ?: 0f) > 0.5f,
+                    rpmValue =
+                      if (part.type == VehiclePartType.TACHOMETER) {
+                        groundsState.rotationalRpmByPart[part.tachometerTargetId] ?: 0f
+                      } else {
+                        groundsState.rotationalRpmByPart[cid] ?: 0f
+                      },
                   )
                   if (isHuedOut) {
                     drawRect(
@@ -774,6 +802,15 @@ fun GroundsScreen(
                       valveOpen = groundsState.valveOpenByPart[cid] ?: part.valveOpen,
                       pressureRatio = pRatio,
                       durabilityRatio = dRatio,
+                      reliefValveOpen = groundsState.reliefValveOpenByPart[cid] == true,
+                      flowPercent = groundsState.flowPercentByPart[cid] ?: part.flowPercent,
+                      gasOutputActive = (groundsState.gasOutputActiveThrust[cid] ?: 0f) > 0.5f,
+                      rpmValue =
+                        if (part.type == VehiclePartType.TACHOMETER) {
+                          groundsState.rotationalRpmByPart[part.tachometerTargetId] ?: 0f
+                        } else {
+                          groundsState.rotationalRpmByPart[cid] ?: 0f
+                        },
                     )
                     if (isHuedOut) {
                       drawRect(
@@ -2062,6 +2099,13 @@ private fun keybindAccentColor(role: KeybindActionRole): Color =
     KeybindActionRole.PISTON_PUSH -> PneumaticPistonRod
     KeybindActionRole.VALVE_TOGGLE -> ValveAmber
     KeybindActionRole.SPRING_UNLOAD -> SpringLoadedGold
+    KeybindActionRole.SERVO_LEFT,
+    KeybindActionRole.SERVO_RIGHT,
+    -> JointPivotTeal
+    KeybindActionRole.FLOW_INCREASE,
+    KeybindActionRole.FLOW_DECREASE,
+    KeybindActionRole.GAS_OUTPUT_VENT,
+    -> PipeHighlight
   }
 
 private fun keybindRoleSubLabel(role: KeybindActionRole): String =
@@ -2075,6 +2119,11 @@ private fun keybindRoleSubLabel(role: KeybindActionRole): String =
     KeybindActionRole.MOTOR_RUN -> "RUN"
     KeybindActionRole.CLUTCH_TOGGLE -> "TGL"
     KeybindActionRole.PISTON_PUSH -> "PUSH"
-    KeybindActionRole.VALVE_TOGGLE -> "VALVE"
+    KeybindActionRole.VALVE_TOGGLE -> "GAS"
     KeybindActionRole.SPRING_UNLOAD -> "UNLOAD"
+    KeybindActionRole.SERVO_LEFT -> "LEFT"
+    KeybindActionRole.SERVO_RIGHT -> "RIGHT"
+    KeybindActionRole.FLOW_INCREASE -> "FLOW+"
+    KeybindActionRole.FLOW_DECREASE -> "FLOW-"
+    KeybindActionRole.GAS_OUTPUT_VENT -> "VENT"
   }

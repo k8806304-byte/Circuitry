@@ -40,9 +40,9 @@ import kotlin.math.sqrt
  */
 object RigidBodySolver {
   private const val SUBSTEPS = 2
-  private const val VELOCITY_ITERATIONS = 6
-  private const val PENETRATION_SLOP = 0.012f
-  private const val POS_CORRECTION_PERCENT = 0.52f
+  private const val VELOCITY_ITERATIONS = 10
+  private const val PENETRATION_SLOP = 0.008f
+  private const val POS_CORRECTION_PERCENT = 0.62f
   private const val AIR_LINEAR_DRAG = 0.09f
   private const val AIR_ANGULAR_DRAG = 0.14f
   private const val RESTING_BOUNCE_THRESHOLD = 1.65f
@@ -284,6 +284,7 @@ object RigidBodySolver {
 
   private data class RotationalNetworkState(
     val supplyByPart: Map<String, Float>,
+    val rpmByPart: Map<String, Float>,
     val speedRatioByPart: Map<String, Float>,
     val torqueRatioByPart: Map<String, Float>,
     val clutchEngagedByPart: Map<String, Boolean>,
@@ -305,10 +306,11 @@ object RigidBodySolver {
     dt: Float,
   ): RotationalNetworkState {
     if (parts.isEmpty()) {
-      return RotationalNetworkState(emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptySet())
+      return RotationalNetworkState(emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptySet())
     }
     val partById = parts.associateBy { it.id }
     val supply = HashMap<String, Float>(parts.size)
+    val rpmMap = HashMap<String, Float>(parts.size)
     val speedRatio = HashMap<String, Float>(parts.size)
     val torqueRatio = HashMap<String, Float>(parts.size)
     val clutchEngaged = HashMap<String, Boolean>()
@@ -326,6 +328,7 @@ object RigidBodySolver {
     for (p in parts) {
       speedRatio[p.id] = 1f
       torqueRatio[p.id] = 1f
+      rpmMap[p.id] = 0f
       when (p.type) {
         VehiclePartType.ELECTRICAL_MOTOR -> {
           val wireSig = resolvePartBoolSignal(p, "run", connections, componentsById)
@@ -341,14 +344,18 @@ object RigidBodySolver {
             }
           if (isRunning) {
             val melt = hiddenMeltFactor(prevHeat[p.id] ?: 0f, 150f)
-            supply[p.id] = p.motorForce.coerceIn(5f, 200f) * melt
+            val spd = p.motorForce.coerceIn(5f, 200f) * melt
+            supply[p.id] = spd
+            rpmMap[p.id] = spd
             activeSources.add(p.id)
           }
         }
         VehiclePartType.COMBUSTION_ENGINE -> {
           // 2x constant rotational force with no configuration options
           val melt = hiddenMeltFactor(prevHeat[p.id] ?: 0f, 165f)
-          supply[p.id] = 120f * melt
+          val spd = 120f * melt
+          supply[p.id] = spd
+          rpmMap[p.id] = spd
           activeSources.add(p.id)
         }
         VehiclePartType.CLUTCH -> {
@@ -368,8 +375,10 @@ object RigidBodySolver {
           val prevE = (prevFlywheelEnergy[p.id] ?: 0f).coerceIn(0f, 320f)
           flywheelEnergy[p.id] = prevE
           flywheelAngles[p.id] = prevFlywheelAngles[p.id] ?: 0f
-          if (prevE > 0.5f) {
-            supply[p.id] = prevE * 0.72f
+          if (prevE > 0.25f) {
+            // V3.05: Flywheel transfers its exact stored speed directly to consuming parts
+            supply[p.id] = prevE
+            rpmMap[p.id] = prevE
             activeSources.add(p.id)
           }
         }
@@ -377,23 +386,43 @@ object RigidBodySolver {
       }
     }
 
-    // Propagate rotational energy along pulley connections (respecting Clutch and Flywheel)
+    // Propagate synchronized rotational speed (RPM) along pulley connections (respecting Clutch, RPM Governor & Flywheel)
     val incomingUpstreamForce = HashMap<String, Float>()
     val loadedFlywheelIds = HashSet<String>()
     if (pulleys.isNotEmpty()) {
-      repeat(4) {
+      repeat(5) {
         for (edge in pulleys) {
           val fromP = partById[edge.fromPartId] ?: continue
           val toP = partById[edge.toPartId] ?: continue
           if (fromP.id == toP.id) continue
           if (fromP.type == VehiclePartType.CLUTCH && clutchEngaged[fromP.id] != true) continue
-          val srcSupply =
+          val rawSrcSupply =
             if (fromP.type == VehiclePartType.FLYWHEEL) {
-              max(supply[fromP.id] ?: 0f, (flywheelEnergy[fromP.id] ?: 0f) * 0.72f)
+              max(supply[fromP.id] ?: 0f, flywheelEnergy[fromP.id] ?: 0f)
             } else {
               supply[fromP.id] ?: 0f
             }
-          if (srcSupply <= 0.1f) continue
+          val rawSrcRpm =
+            if (fromP.type == VehiclePartType.FLYWHEEL) {
+              max(rpmMap[fromP.id] ?: 0f, flywheelEnergy[fromP.id] ?: 0f)
+            } else {
+              rpmMap[fromP.id] ?: rawSrcSupply
+            }
+          if (rawSrcSupply <= 0.1f) continue
+
+          val pulleyGear = (fromP.pulleyRadius / toP.pulleyRadius).coerceIn(0.35f, 2.8f)
+          val effectiveOutRpm =
+            if (fromP.type == VehiclePartType.RPM_GOVERNOR) {
+              min(rawSrcRpm, fromP.governorTargetRpm.coerceIn(5f, 300f))
+            } else {
+              rawSrcRpm * pulleyGear
+            }
+          val effectiveOutSupply =
+            if (fromP.type == VehiclePartType.RPM_GOVERNOR) {
+              min(rawSrcSupply, fromP.governorTargetRpm.coerceIn(5f, 300f))
+            } else {
+              rawSrcSupply
+            }
 
           if (fromP.type == VehiclePartType.FLYWHEEL &&
             (toP.type != VehiclePartType.CLUTCH || clutchEngaged[toP.id] == true)
@@ -401,16 +430,22 @@ object RigidBodySolver {
             loadedFlywheelIds.add(fromP.id)
           }
 
-          val pulleyGear = (fromP.pulleyRadius / toP.pulleyRadius).coerceIn(0.35f, 2.8f)
           val srcSpd = speedRatio[fromP.id] ?: 1f
           val srcTrq = torqueRatio[fromP.id] ?: 1f
 
           if (toP.type == VehiclePartType.FLYWHEEL) {
-            incomingUpstreamForce[toP.id] = max(incomingUpstreamForce[toP.id] ?: 0f, srcSupply)
+            incomingUpstreamForce[toP.id] = max(incomingUpstreamForce[toP.id] ?: 0f, effectiveOutRpm)
           }
-          val existing = supply[toP.id] ?: 0f
-          if (srcSupply > existing) {
-            supply[toP.id] = srcSupply
+          val clampedRpm =
+            if (toP.type == VehiclePartType.RPM_GOVERNOR) {
+              min(effectiveOutRpm, toP.governorTargetRpm.coerceIn(5f, 300f))
+            } else {
+              effectiveOutRpm
+            }
+          val existingRpm = rpmMap[toP.id] ?: 0f
+          if (clampedRpm > existingRpm || effectiveOutSupply > (supply[toP.id] ?: 0f)) {
+            supply[toP.id] = if (toP.type == VehiclePartType.RPM_GOVERNOR) min(effectiveOutSupply, toP.governorTargetRpm.coerceIn(5f, 300f)) else effectiveOutSupply
+            rpmMap[toP.id] = clampedRpm
             speedRatio[toP.id] = (srcSpd * pulleyGear).coerceIn(0.35f, 2.8f)
             torqueRatio[toP.id] = (srcTrq / pulleyGear).coerceIn(0.35f, 2.8f)
           }
@@ -418,7 +453,7 @@ object RigidBodySolver {
       }
     }
 
-    // Update Flywheel stored kinetic energy & continuous steel-wheel spin until consumed
+    // Update Flywheel stored kinetic speed & synchronized slow drain matching consumers
     for (p in parts) {
       if (p.type != VehiclePartType.FLYWHEEL) continue
       val upstream = incomingUpstreamForce[p.id] ?: 0f
@@ -427,32 +462,40 @@ object RigidBodySolver {
       val hasActiveLoad = p.id in loadedFlywheelIds
       val nextE =
         if (upstream > 0.5f) {
-          val target = (upstream * 1.4f).coerceAtMost(sizeCap)
+          // Match incoming speed smoothly up to flywheel capacity
+          val target = upstream.coerceAtMost(sizeCap)
           when {
             curE < target -> (curE + 62f * dt).coerceAtMost(target)
-            curE > target -> (curE - 0.8f * dt).coerceAtLeast(target)
+            curE > target -> (curE - 1.2f * dt).coerceAtLeast(target)
             else -> curE
           }
         } else {
-          // V2.85: Flywheel fades gradually (small by small) while spinning until consumed
-          val decayRate = 1.4f + if (hasActiveLoad) 2.4f else 0f
+          // V3.05: Drains slowly proportional to load so both stored speed and consumer speed drop in lockstep
+          val decayRate = if (hasActiveLoad) 4.2f else 1.4f
           val cooled = (curE - decayRate * dt).coerceAtLeast(0f)
-          if (cooled <= 0.02f) 0f else cooled
+          if (cooled <= 0.05f) 0f else cooled
         }
       flywheelEnergy[p.id] = nextE
       val prevAng = prevFlywheelAngles[p.id] ?: 0f
-      if (nextE > 0.02f) {
-        val spinOmega = (2.8f + nextE * 0.20f).coerceIn(1.5f, 32f)
+      if (nextE > 0.05f) {
+        val spinOmega = (2.4f + nextE * 0.22f).coerceIn(1.2f, 36f)
         flywheelAngles[p.id] = wrapAngleRad(prevAng + spinOmega * dt)
-        supply[p.id] = max(supply[p.id] ?: 0f, nextE * 0.72f)
+        // Synchronize flywheel output directly to its live stored speed
+        supply[p.id] = nextE
+        rpmMap[p.id] = nextE
         activeSources.add(p.id)
       } else {
         flywheelAngles[p.id] = prevAng
+        if (upstream <= 0.5f) {
+          supply[p.id] = 0f
+          rpmMap[p.id] = 0f
+        }
       }
     }
 
     return RotationalNetworkState(
       supplyByPart = supply,
+      rpmByPart = rpmMap,
       speedRatioByPart = speedRatio,
       torqueRatioByPart = torqueRatio,
       clutchEngagedByPart = clutchEngaged,
@@ -610,10 +653,13 @@ object RigidBodySolver {
       return (1f - 0.72f * over).coerceIn(0.28f, 1f)
     }
 
-    // V2.9: Resolve Valve open state, Pneumatic Piston requests, Spring Loaded triggers, and Gas/Depth/Enclosed Spaces
+    // V2.9 / V3.05: Resolve Valve, Flow Restrictor, Gas Output, Pneumatic Piston, Spring Loaded, and Servo Keybinds
     val nextValveOpen = HashMap<String, Boolean>(state.valveOpenByPart)
+    val nextFlowPercent = HashMap<String, Float>(state.flowPercentByPart)
+    val nextServoKeyTargets = HashMap<String, Float>(state.servoKeyTargetAnglesRad)
     val pistonRequestedIds = HashSet<String>()
     val pistonAttachedWeights = HashMap<String, Float>()
+    val gasOutputRequestedIds = HashSet<String>()
     val springRequestedIds = HashSet<String>()
 
     for (cluster in effectiveClusters) {
@@ -632,6 +678,26 @@ object RigidBodySolver {
                 keyActive -> !part.valveOpen
                 else -> part.valveOpen
               }
+          }
+          VehiclePartType.FLOW_RESTRICTOR -> {
+            var curFlow = (nextFlowPercent[part.id] ?: part.flowPercent).coerceIn(0f, 100f)
+            if (part.isControllable && checkKeybinds) {
+              val inc = makeKeybindGroupKey(part.type, part.flowIncreaseKeybind) in activeKeybindGroupKeys
+              val dec = makeKeybindGroupKey(part.type, part.flowDecreaseKeybind) in activeKeybindGroupKeys
+              if (inc) curFlow = (curFlow + 60f * totalDt).coerceIn(0f, 100f)
+              if (dec) curFlow = (curFlow - 60f * totalDt).coerceIn(0f, 100f)
+            }
+            nextFlowPercent[part.id] = round3(curFlow)
+          }
+          VehiclePartType.GAS_OUTPUT -> {
+            val wireSig = resolvePartBoolSignal(part, "vent", connections, componentsById)
+            val keyActive =
+              part.isControllable &&
+                checkKeybinds &&
+                makeKeybindGroupKey(part.type, part.gasOutputKeybind) in activeKeybindGroupKeys
+            if (wireSig == true || keyActive || (connections.none { it.toVehiclePartId == part.id } && !checkKeybinds)) {
+              gasOutputRequestedIds.add(part.id)
+            }
           }
           VehiclePartType.PNEUMATIC_PISTON -> {
             val wireSig = resolvePartBoolSignal(part, "push", connections, componentsById)
@@ -667,6 +733,18 @@ object RigidBodySolver {
               springRequestedIds.add(part.id)
             }
           }
+          VehiclePartType.SERVO -> {
+            if (part.isControllable && checkKeybinds) {
+              val left = makeKeybindGroupKey(part.type, part.servoKeybindLeft) in activeKeybindGroupKeys
+              val right = makeKeybindGroupKey(part.type, part.servoKeybindRight) in activeKeybindGroupKeys
+              if (left || right) {
+                val curTarget = nextServoKeyTargets[part.id] ?: state.servoAnglesRad[part.id] ?: 0f
+                val stepRad = Math.toRadians((part.servoKeyAngleStep.coerceIn(15f, 180f) * 1.4f * totalDt).toDouble()).toFloat()
+                val dir = (if (right) 1f else 0f) + (if (left) -1f else 0f)
+                nextServoKeyTargets[part.id] = wrapAngleRad(curTarget + dir * stepRad)
+              }
+            }
+          }
           else -> Unit
         }
       }
@@ -689,6 +767,8 @@ object RigidBodySolver {
         pistonAttachedWeights = pistonAttachedWeights,
         previousEnclosedSpaces = state.enclosedSpaces,
         rotationalSupplyByPart = rotNet.supplyByPart,
+        flowPercentInput = nextFlowPercent,
+        gasOutputRequestedIds = gasOutputRequestedIds,
       )
 
     // Pre-resolve wheel, Tracks, Ionex, Propeller, and Servo commands once per tick
@@ -838,10 +918,18 @@ object RigidBodySolver {
           else -> Unit
         }
       }
-      if (connections.isNotEmpty()) {
-        for (meta in cluster.servoGroups) {
-          val servoPart = cluster.parts.find { it.id == meta.servoPartId } ?: continue
+      for (meta in cluster.servoGroups) {
+        val servoPart = cluster.parts.find { it.id == meta.servoPartId } ?: continue
+        val hasAngleWire =
+          connections.any {
+            it.direction == VehicleConnectionDirection.LOGICS_TO_VEHICLE &&
+              it.toVehiclePartId == meta.servoPartId &&
+              it.toInputId == "angle"
+          }
+        if (hasAngleWire) {
           servoTargets[meta.servoPartId] = resolveServoAngleSignal(servoPart, connections, componentsById)
+        } else {
+          nextServoKeyTargets[meta.servoPartId]?.let { servoTargets[meta.servoPartId] = it }
         }
       }
     }
@@ -1148,6 +1236,7 @@ object RigidBodySolver {
           wheelCommands = wheelCommands,
           ionexCommands = ionexCommands,
           propellerCommands = propellerCommands,
+          gasOutputThrusts = gasRes.gasOutputThrustByPart,
           enclosedSpaces = gasRes.enclosedSpaces,
           dt = subDt,
           contacts = contacts,
@@ -1268,7 +1357,8 @@ object RigidBodySolver {
             } else {
               0f
             }
-          val speed = 6.5f * totalDt
+          val speedScale = gasRes.pistonSpeedScaleByPart[part.id] ?: 1f
+          val speed = 6.5f * speedScale * totalDt
           val nextExt =
             when {
               curExt < target -> min(target, curExt + speed)
@@ -1570,6 +1660,7 @@ object RigidBodySolver {
           propellerAnglesRad = if (body.propellerAnglesRad.isEmpty()) emptyMap() else body.propellerAnglesRad.toMap(),
           propellerAngularVel = if (body.propellerAngularVel.isEmpty()) emptyMap() else body.propellerAngularVel.toMap(),
           rotationalSupplyByPart = if (body.rotationalSupplyByPart.isEmpty()) emptyMap() else body.rotationalSupplyByPart.toMap(),
+          rotationalRpmByPart = body.cluster.parts.associate { it.id to round3(rotNet.rpmByPart[it.id] ?: 0f) },
           partBodyAnglesRad = partAngles,
           partHeat = body.partHeat.toMap(),
           maxHeat = round3(bodyMaxHeat),
@@ -1644,8 +1735,10 @@ object RigidBodySolver {
       flywheelAnglesRad = rotNet.flywheelAnglesRad,
       propellerAnglesRad = allPropellerAngles,
       rotationalSupplyByPart = rotNet.supplyByPart,
+      rotationalRpmByPart = rotNet.rpmByPart.mapValues { round3(it.value) },
       clutchEngagedByPart = rotNet.clutchEngagedByPart,
       activeIonexThrust = activeIonexThrust,
+      gasOutputActiveThrust = gasRes.gasOutputThrustByPart.mapValues { round3(it.value) },
       triggeredSeparatorIds = nextTriggeredSeparators,
       suspensionCompressions = allSuspensionCompressions,
       seaRipples = activeRipples,
@@ -1660,6 +1753,9 @@ object RigidBodySolver {
       springExtensions = nextSpringExtensions,
       explodedTntIds = nextExplodedTnt,
       valveOpenByPart = nextValveOpen,
+      reliefValveOpenByPart = gasRes.reliefValveOpenByPart,
+      flowPercentByPart = gasRes.flowPercentByPart,
+      servoKeyTargetAnglesRad = nextServoKeyTargets,
       valveDirectionMap = gasRes.valveDirectionMap,
       enclosedSpaces = gasRes.enclosedSpaces,
       depthMeters = gasRes.depthMeters,
@@ -2086,6 +2182,7 @@ object RigidBodySolver {
     wheelCommands: Map<String, Pair<Float, Float>>,
     ionexCommands: Map<String, Pair<Float, Float>>,
     propellerCommands: Map<String, Float>,
+    gasOutputThrusts: Map<String, Float>,
     enclosedSpaces: List<EnclosedSpaceInfo>,
     dt: Float,
     contacts: MutableList<ContactPoint>,
@@ -2139,9 +2236,33 @@ object RigidBodySolver {
     var ionForceX = 0f
     var ionForceY = 0f
     var ionTorque = 0f
-    if ((body.hasIonex && ionexCommands.isNotEmpty()) || (body.hasPropeller && propellerCommands.isNotEmpty())) {
+    if ((body.hasIonex && ionexCommands.isNotEmpty()) ||
+      (body.hasPropeller && propellerCommands.isNotEmpty()) ||
+      gasOutputThrusts.isNotEmpty()
+    ) {
       for (ws in body.worldShapes) {
-        if (ws.part.type == VehiclePartType.IONEX) {
+        if (ws.part.type == VehiclePartType.GAS_OUTPUT) {
+          val gThrust = gasOutputThrusts[ws.part.id] ?: continue
+          if (gThrust <= 0.01f) continue
+          val topGrid = VehicleHitboxes.partTopDirectionGridDeg(ws.part.effectiveRotationDeg)
+          val localFwdX = topGrid.x
+          val localFwdY = -topGrid.y
+          val cosE = cos(ws.effectiveAngleRad)
+          val sinE = sin(ws.effectiveAngleRad)
+          val fwdX = localFwdX * cosE - localFwdY * sinE
+          val fwdY = localFwdX * sinE + localFwdY * cosE
+          val fx = fwdX * gThrust
+          val fy = fwdY * gThrust
+          val rx = ws.center.x - body.comX
+          val ry = ws.center.y - body.comY
+          val tq = rx * fy - ry * fx
+          body.vx += (fx * dt) * invMass
+          body.vy += (fy * dt) * invMass
+          body.angularVelocity += (tq * dt) * invInertia
+          ionForceX += fx
+          ionForceY += fy
+          ionTorque += tq
+        } else if (ws.part.type == VehiclePartType.IONEX) {
           val tp = ionexCommands[ws.part.id] ?: continue
           val effThrust = max(0f, tp.first) * (tp.second.coerceIn(0f, 100f) / 100f) * 3.0f
           if (effThrust <= 0.01f) continue
@@ -2395,8 +2516,9 @@ object RigidBodySolver {
       body.suspensionCompressions = nextCompressions
     }
 
-    // 5. Symmetric Sequential Impulse Solver (precomputed restitutionBias + alternating sweep
-    // eliminates Gauss-Seidel right-to-left CCW spin & leftward creep bias on flat/resting bodies)
+    // 5. Symmetric Sequential Impulse Solver with V3.05 flat-landing manifold stabilization:
+    // prevents falling flat bodies from kicking into sudden rotation ("almost alive") on ground touch,
+    // and locks resting bodies cleanly so angle degrees never jitter on flat ground.
     if (contacts.isNotEmpty()) {
       for (c in contacts) {
         val vpx0 = body.vx - body.angularVelocity * c.ry
@@ -2405,6 +2527,54 @@ object RigidBodySolver {
         c.restitutionBias = if (vn0 < -RESTING_BOUNCE_THRESHOLD) -c.restitution * vn0 else 0f
       }
       val cCount = contacts.size
+
+      // Pre-stabilize simultaneous flat impact straight through COM so left/right corners decelerate together
+      if (cCount >= 2 && abs(body.angularVelocity) < 0.35f) {
+        var minWy = Float.POSITIVE_INFINITY
+        var maxWy = Float.NEGATIVE_INFINITY
+        var minRx = Float.POSITIVE_INFINITY
+        var maxRx = Float.NEGATIVE_INFINITY
+        var sumNy = 0f
+        var sumVn = 0f
+        var sumBias = 0f
+        var flatCount = 0
+        for (c in contacts) {
+          if (c.ny > 0.90f) {
+            flatCount++
+            sumNy += c.ny
+            val vpx = body.vx - body.angularVelocity * c.ry
+            val vpy = body.vy + body.angularVelocity * c.rx
+            sumVn += vpx * c.nx + vpy * c.ny
+            sumBias += c.restitutionBias
+            if (c.wy < minWy) minWy = c.wy
+            if (c.wy > maxWy) maxWy = c.wy
+            if (c.rx < minRx) minRx = c.rx
+            if (c.rx > maxRx) maxRx = c.rx
+          }
+        }
+        val anyDriven = contacts.any { it.isWheel && it.wheelPart != null && wheelCommands[it.wheelPart.id] != null }
+        val spansCom = minRx < -0.05f && maxRx > 0.05f
+        val levelManifold = flatCount >= 2 && (maxWy - minWy) < 0.09f
+        if (spansCom && levelManifold && !anyDriven) {
+          val avgVn = sumVn / flatCount
+          val avgBias = sumBias / flatCount
+          if (avgVn < -0.2f) {
+            val dvN = -(avgVn - avgBias)
+            body.vy += dvN
+            // Zero any tiny asymmetric impact spin on a dead-flat landing
+            body.angularVelocity *= 0.1f
+            // Seed normal impulse share and damp residual restitution bias
+            val shareJn = if (invMass > 1e-6f) (dvN / invMass) / flatCount else 0f
+            for (c in contacts) {
+              if (c.ny > 0.90f) {
+                c.restitutionBias = 0f
+                c.normalImpulseSum = max(c.normalImpulseSum, shareJn)
+              }
+            }
+          }
+        }
+      }
+
       repeat(VELOCITY_ITERATIONS) { iter ->
         val forward = iter % 2 == 0
         for (stepIdx in 0 until cCount) {
@@ -2512,12 +2682,19 @@ object RigidBodySolver {
         body.comY += pushNy * corr
       }
 
-      // Micro-sleep damp & deadband snap when settled motionless on terrain
-      if (drivenCount == 0 && abs(body.vx) < 0.045f && abs(body.vy) < 0.06f && abs(body.angularVelocity) < 0.055f) {
-        val slope = abs(GroundsTerrain.terrainSlopeAngleAt(body.comX))
-        if (slope < 0.14f || contacts.size >= 2) {
-          body.vx = if (abs(body.vx) < 0.012f) 0f else body.vx * 0.25f
-          body.angularVelocity = if (abs(body.angularVelocity) < 0.015f) 0f else body.angularVelocity * 0.25f
+      // V3.05: Stronger resting sleep & flat slope angle settle so degrees never jitter on ground
+      if (drivenCount == 0 && abs(body.vx) < 0.08f && abs(body.vy) < 0.14f && abs(body.angularVelocity) < 0.12f) {
+        val slope = GroundsTerrain.terrainSlopeAngleAt(body.comX)
+        if (abs(slope) < 0.14f || contacts.size >= 2) {
+          body.vx = if (abs(body.vx) < 0.03f) 0f else body.vx * 0.15f
+          body.vy = if (abs(body.vy) < 0.04f) 0f else body.vy * 0.15f
+          body.angularVelocity = if (abs(body.angularVelocity) < 0.035f) 0f else body.angularVelocity * 0.15f
+          if (body.angularVelocity == 0f && contacts.size >= 2) {
+            val angleErr = wrapAngleRad(body.angleRad - slope)
+            if (abs(angleErr) < 0.035f) {
+              body.angleRad = slope
+            }
+          }
         }
       }
     }
@@ -2551,12 +2728,12 @@ object RigidBodySolver {
     val groundY =
       if (layer == GroundsLayer.SEA) GroundsTerrain.seaFloorHeightAt(v.x)
       else GroundsTerrain.terrainHeightAt(v.x)
-    if (v.y <= groundY + 0.015f) {
+    if (v.y <= groundY + 0.03f) {
       val n =
         if (layer == GroundsLayer.SEA) GroundsTerrain.seaFloorNormalAt(v.x)
         else GroundsTerrain.terrainNormalAt(v.x)
       val pen = (groundY - v.y) * n.y
-      if (pen >= -0.015f) {
+      if (pen >= -0.03f) {
         contacts.add(
           ContactPoint(
             wx = v.x,

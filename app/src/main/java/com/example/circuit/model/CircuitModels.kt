@@ -870,6 +870,36 @@ enum class ComponentType(
         PortSpec("out", "Hex", NodeDirection.OUTPUT, SignalType.HEX_COLOR, 1f, 0.50f),
       ),
   ),
+  COLOR_MIXER(
+    displayName = "Color Mixer",
+    shortLabel = "MIX",
+    category = ComponentCategory.COLOR,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Mixes two Hex or RGB colors and outputs both Hex (tag) and Color (RGB visual).",
+    ports =
+      listOf(
+        PortSpec("a", "A", NodeDirection.INPUT, SignalType.HEX_COLOR, 0f, 0.30f, extraAcceptedTypes = setOf(SignalType.RGB)),
+        PortSpec("b", "B", NodeDirection.INPUT, SignalType.HEX_COLOR, 0f, 0.70f, extraAcceptedTypes = setOf(SignalType.RGB)),
+        PortSpec("hex", "Hex", NodeDirection.OUTPUT, SignalType.HEX_COLOR, 1f, 0.30f),
+        PortSpec("color", "Clr", NodeDirection.OUTPUT, SignalType.RGB, 1f, 0.70f),
+      ),
+  ),
+  HEX_PARSER(
+    displayName = "Hex Parser",
+    shortLabel = "HXP",
+    category = ComponentCategory.COLOR,
+    miniCategory = "Basic",
+    gridSpan = 2,
+    description = "Reads a Hex color and outputs R, G, B as separate letters (or 0–255 numerals).",
+    ports =
+      listOf(
+        PortSpec("in", "Hex", NodeDirection.INPUT, SignalType.HEX_COLOR, 0f, 0.50f, extraAcceptedTypes = setOf(SignalType.RGB, SignalType.STRING)),
+        PortSpec("r", "R", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.22f),
+        PortSpec("g", "G", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.50f),
+        PortSpec("b", "B", NodeDirection.OUTPUT, SignalType.UNIVERSAL, 1f, 0.78f),
+      ),
+  ),
 
   // --- VECTOR2: (Basic) ---
   VECTOR2_COMBINER(
@@ -1060,6 +1090,7 @@ data class ComponentConfig(
   val hexEncoderR: Int = 255,
   val hexEncoderG: Int = 145,
   val hexEncoderB: Int = 0,
+  val hexParserAsNumeral: Boolean = false,
   val lampDefaultHex: String = "#FF9100",
   val uiPlacerToggleable: Boolean = false,
   val uiPlacerHoldable: Boolean = true,

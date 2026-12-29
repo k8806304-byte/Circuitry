@@ -11,9 +11,24 @@ object UpdateLogsRepository {
   val versions: List<UpdateLogVersion> =
     listOf(
       UpdateLogVersion(
+        version = "3.05",
+        title = "Rotation Sync, Pressure Valves, Physics Stability & Color Tools",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Rotation synchronization: RPM transfers directly across pulleys; Flywheel stores and drains speed slowly in lockstep with consuming parts.",
+            "New Rotation & Sensor parts: RPM Governor (caps high speed while keeping low speed unchanged) and Tachometer (numeral RPM sensor for any rotating part).",
+            "Pressure dynamics: high pressure speeds up actuators, gas releases instantaneously when used, and Air Bags / Air Tanks now feature clear sight-glass fill gauges.",
+            "New Pressure parts: Gas Output (vents pressure for propulsion thrust), Relief Valve (auto-opens above PSU limit), Shutoff Valve (on/off GAS keybind), and Flow Restrictor (Increase/Decrease Flow keybinds).",
+            "Pressure Meter config now exclusively selects gas-storage blocks (Air Tanks & Air Bags); added Left/Right keybinds for Servo.",
+            "Physics stability fixes: flat-landing manifold stabilization stops falling blocks from spinning suddenly on ground impact, and resting angle sleep prevents degree jitter on flat ground.",
+            "New Circuitry Color tools: Color Mixer (blends two Hex/RGB inputs into Hex tag + RGB visual outputs) and Hex Parser (splits Hex into separate R/G/B strings or 0–255 numerals).",
+          ),
+      ),
+      UpdateLogVersion(
         version = "3.0",
         title = "Models, Strict Welding, Physics Fix & Full Showcase",
-        isPresent = true,
+        isPresent = false,
         highlights =
           listOf(
             "Model improvements: Spring Launcher redesigned as a gray block with a crisp white top panel; Caster now features a centered gray swivel circle.",

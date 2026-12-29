@@ -113,12 +113,14 @@ object GroundsPhysicsEngine {
           } else {
             state.angleRad
           }
-        val blockDeg = Math.toDegrees(bodyAngle.toDouble()) + ((part?.rotationSteps ?: 0) * 90.0)
-        SignalValue.NumberVal(roundMax3Decimals(blockDeg))
+        val rawDeg = Math.toDegrees(bodyAngle.toDouble()) + ((part?.rotationSteps ?: 0) * 90.0)
+        val stableDeg = if (abs(rawDeg) < 0.05) 0.0 else rawDeg
+        SignalValue.NumberVal(roundMax3Decimals(stableDeg))
       }
       VehicleTelemetrySource.VEHICLE_ANGLE -> {
-        val deg = Math.toDegrees(state.angleRad.toDouble())
-        SignalValue.NumberVal(roundMax3Decimals(deg))
+        val rawDeg = Math.toDegrees(state.angleRad.toDouble())
+        val stableDeg = if (abs(rawDeg) < 0.05) 0.0 else rawDeg
+        SignalValue.NumberVal(roundMax3Decimals(stableDeg))
       }
       VehicleTelemetrySource.SENSOR_WEIGHT -> {
         val part = parts.find { it.id == conn.fromVehiclePartId }
@@ -144,8 +146,16 @@ object GroundsPhysicsEngine {
         }
       }
       VehicleTelemetrySource.PRESSURE_PSU -> {
-        val psu = state.partPressurePsu[conn.fromVehiclePartId] ?: state.ambientWaterPressurePsu
+        val psu = state.partPressurePsu[conn.fromVehiclePartId] ?: 0f
         SignalValue.NumberVal(roundMax3Decimals(psu.toDouble()))
+      }
+      VehicleTelemetrySource.TACHOMETER_RPM -> {
+        val meter = parts.find { it.id == conn.fromVehiclePartId }
+        val targetId = meter?.tachometerTargetId.orEmpty()
+        val rpm =
+          if (targetId.isNotBlank()) state.rotationalRpmByPart[targetId] ?: 0f
+          else state.rotationalRpmByPart.values.maxOrNull() ?: 0f
+        SignalValue.NumberVal(roundMax3Decimals(rpm.toDouble()))
       }
     }
   }

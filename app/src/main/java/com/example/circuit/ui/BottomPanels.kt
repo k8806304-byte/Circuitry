@@ -604,6 +604,7 @@ fun BottomCircuitDock(
   onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?, Triple<Int, Int, Int>?) -> Unit,
   onUpdateRgbSourceHex: (String, String) -> Unit,
   onUpdateHexEncoderRgb: (String, Int, Int, Int) -> Unit,
+  onUpdateHexParserAsNumeral: (String, Boolean) -> Unit = { _, _ -> },
   onUpdateLampDefaultHex: (String, String) -> Unit,
   onUpdateButtonToggleable: (String, Boolean) -> Unit,
   onUpdateDualButtonToggleable: (String, Boolean, Boolean) -> Unit,
@@ -730,6 +731,7 @@ fun BottomCircuitDock(
         onUpdateConstantConfig = onUpdateConstantConfig,
         onUpdateRgbSourceHex = onUpdateRgbSourceHex,
         onUpdateHexEncoderRgb = onUpdateHexEncoderRgb,
+        onUpdateHexParserAsNumeral = onUpdateHexParserAsNumeral,
         onUpdateLampDefaultHex = onUpdateLampDefaultHex,
         onUpdateButtonToggleable = onUpdateButtonToggleable,
         onUpdateDualButtonToggleable = onUpdateDualButtonToggleable,
@@ -1349,6 +1351,7 @@ private fun ConfigurationPartialPanel(
   onUpdateConstantConfig: (String, ConstantMode?, Double?, String?, Boolean?, Double?, Double?, String?, Triple<Int, Int, Int>?) -> Unit,
   onUpdateRgbSourceHex: (String, String) -> Unit,
   onUpdateHexEncoderRgb: (String, Int, Int, Int) -> Unit,
+  onUpdateHexParserAsNumeral: (String, Boolean) -> Unit = { _, _ -> },
   onUpdateLampDefaultHex: (String, String) -> Unit,
   onUpdateButtonToggleable: (String, Boolean) -> Unit,
   onUpdateDualButtonToggleable: (String, Boolean, Boolean) -> Unit,
@@ -1507,6 +1510,50 @@ private fun ConfigurationPartialPanel(
               isRgbWired = wiredRgb,
               onUpdateFallbackRgb = { r, g, b -> onUpdateHexEncoderRgb(comp.id, r, g, b) },
             )
+          }
+          ComponentType.COLOR_MIXER -> {
+            val hexText = (comp.runtime.outputs["hex"] ?: SignalValue.Unconnected).formatShort()
+            val rgbText = (comp.runtime.outputs["color"] ?: SignalValue.Unconnected).formatShort()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              CurrentOutputCard(outText = "HEX: $hexText", valueColor = NodeHexOrange)
+              CurrentOutputCard(outText = "RGB: $rgbText", valueColor = NodeRgbCyan)
+            }
+          }
+          ComponentType.HEX_PARSER -> {
+            val rText = (comp.runtime.outputs["r"] ?: SignalValue.Unconnected).formatShort()
+            val gText = (comp.runtime.outputs["g"] ?: SignalValue.Unconnected).formatShort()
+            val bText = (comp.runtime.outputs["b"] ?: SignalValue.Unconnected).formatShort()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(
+                modifier =
+                  Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(SurfaceCard)
+                    .border(1.dp, if (comp.config.hexParserAsNumeral) NodeNumberGreen else BorderSubtle, RoundedCornerShape(10.dp))
+                    .clickable { onUpdateHexParserAsNumeral(comp.id, !comp.config.hexParserAsNumeral) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("config_hex_parser_numeral_checkbox"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = "Numeral (0–255)",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = TextPrimary,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                androidx.compose.material3.Checkbox(
+                  checked = comp.config.hexParserAsNumeral,
+                  onCheckedChange = { onUpdateHexParserAsNumeral(comp.id, it) },
+                )
+              }
+              CurrentOutputCard(
+                outText = "R:$rText  G:$gText  B:$bText",
+                valueColor = if (comp.config.hexParserAsNumeral) NodeNumberGreen else NodeStringAmber,
+              )
+            }
           }
           ComponentType.STRING_CONCAT,
           ComponentType.STRING_COMPARE_BOOL,

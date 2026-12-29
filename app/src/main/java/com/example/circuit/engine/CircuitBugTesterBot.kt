@@ -1980,6 +1980,83 @@ object CircuitBugTesterBot {
         }
       }
 
+      ComponentType.COLOR_MIXER -> {
+        val hexA =
+          CircuitComponent(
+            id = "ha",
+            type = ComponentType.CONSTANT,
+            gridX = 0,
+            gridY = 0,
+            config = ComponentConfig(constantMode = ConstantMode.HEX_COLOR, constantHexColor = "#FF0000"),
+          )
+        val hexB =
+          CircuitComponent(
+            id = "hb",
+            type = ComponentType.CONSTANT,
+            gridX = 0,
+            gridY = 2,
+            config = ComponentConfig(constantMode = ConstantMode.HEX_COLOR, constantHexColor = "#0000FF"),
+          )
+        val dut = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0)
+        runSim(
+          "Mix #FF0000 + #0000FF -> #800080 & RGB(128,0,128)",
+          100L,
+          listOf(hexA, hexB, dut),
+          listOf(Wire("w1", "ha", "out", "dut", "a"), Wire("w2", "hb", "out", "dut", "b")),
+          "dut",
+          "hex=#800080, color=RGB(128,0,128)",
+          "Core",
+        ) {
+          val ok =
+            it.runtime.outputs["hex"] == SignalValue.HexColorVal("#800080") &&
+              it.runtime.outputs["color"] == SignalValue.RgbVal(128, 0, 128)
+          ok to "hex=${it.runtime.outputs["hex"]?.formatShort()}, color=${it.runtime.outputs["color"]?.formatShort()}"
+        }
+      }
+
+      ComponentType.HEX_PARSER -> {
+        val hexSrc =
+          CircuitComponent(
+            id = "hs",
+            type = ComponentType.CONSTANT,
+            gridX = 0,
+            gridY = 0,
+            config = ComponentConfig(constantMode = ConstantMode.HEX_COLOR, constantHexColor = "#1A80FF"),
+          )
+        val dutStr = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(hexParserAsNumeral = false))
+        runSim(
+          "Parse #1A80FF as hex strings -> 1A, 80, FF",
+          100L,
+          listOf(hexSrc, dutStr),
+          listOf(Wire("w1", "hs", "out", "dut", "in")),
+          "dut",
+          "R=1A, G=80, B=FF",
+          "Core",
+        ) {
+          val ok =
+            it.runtime.outputs["r"] == SignalValue.StringVal("1A") &&
+              it.runtime.outputs["g"] == SignalValue.StringVal("80") &&
+              it.runtime.outputs["b"] == SignalValue.StringVal("FF")
+          ok to "R=${it.runtime.outputs["r"]?.formatShort()}, G=${it.runtime.outputs["g"]?.formatShort()}, B=${it.runtime.outputs["b"]?.formatShort()}"
+        }
+        val dutNum = CircuitComponent(id = "dut", type = type, gridX = 3, gridY = 0, config = ComponentConfig(hexParserAsNumeral = true))
+        runSim(
+          "Parse #1A80FF as numerals -> 26, 128, 255",
+          200L,
+          listOf(hexSrc, dutNum),
+          listOf(Wire("w1", "hs", "out", "dut", "in")),
+          "dut",
+          "R=26, G=128, B=255",
+          "Adaptability",
+        ) {
+          val ok =
+            it.runtime.outputs["r"] == SignalValue.NumberVal(26.0) &&
+              it.runtime.outputs["g"] == SignalValue.NumberVal(128.0) &&
+              it.runtime.outputs["b"] == SignalValue.NumberVal(255.0)
+          ok to "R=${it.runtime.outputs["r"]?.formatShort()}, G=${it.runtime.outputs["g"]?.formatShort()}, B=${it.runtime.outputs["b"]?.formatShort()}"
+        }
+      }
+
       ComponentType.VECTOR2_COMBINER -> {
         val cx = numConst("cx", 1.25)
         val cy = numConst("cy", -4.75)

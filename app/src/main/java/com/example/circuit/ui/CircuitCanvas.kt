@@ -1437,6 +1437,94 @@ private fun DrawScope.drawCircuitComponent(
       )
     }
 
+    ComponentType.COLOR_MIXER -> {
+      val hexOut =
+        (comp.runtime.outputs["hex"] as? SignalValue.HexColorVal)?.let { normalizeHexColor(it.hex) }
+          ?: "#000000"
+      val mixedColor = hexToComposeColor(hexOut, NodeRgbCyan)
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color = if (isSelected) AccentCyan else NodeRgbCyan.copy(alpha = 0.85f),
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected) 2.2f else 1.5f),
+      )
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      val swatchSize = Size(rectSize.width * 0.48f, rectSize.height * 0.22f)
+      drawRoundRect(
+        color = mixedColor,
+        topLeft = Offset(center.x - swatchSize.width / 2f, center.y - rectSize.height * 0.24f),
+        size = swatchSize,
+        cornerRadius = CornerRadius(compSize * 0.04f),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = "MIX $hexOut",
+        center = Offset(center.x, center.y + rectSize.height * 0.16f),
+        maxWidth = rectSize.width * 0.92f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.105f).coerceIn(7f, 12f).sp / density,
+            color = mixedColor,
+          ),
+      )
+    }
+
+    ComponentType.HEX_PARSER -> {
+      val rStr = (comp.runtime.outputs["r"] ?: SignalValue.StringVal("00")).formatShort()
+      val gStr = (comp.runtime.outputs["g"] ?: SignalValue.StringVal("00")).formatShort()
+      val bStr = (comp.runtime.outputs["b"] ?: SignalValue.StringVal("00")).formatShort()
+      val accent = if (comp.config.hexParserAsNumeral) NodeNumberGreen else NodeHexOrange
+      drawRoundRect(
+        color = SurfacePanel,
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+      )
+      drawRoundRect(
+        color = if (isSelected) AccentCyan else accent.copy(alpha = 0.85f),
+        topLeft = rectTopLeft,
+        size = rectSize,
+        cornerRadius = corner,
+        style = Stroke(width = if (isSelected) 2.2f else 1.5f),
+      )
+      val center = Offset(rectTopLeft.x + rectSize.width / 2f, rectTopLeft.y + rectSize.height / 2f)
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = if (comp.config.hexParserAsNumeral) "HEX->DEC" else "HEX->RGB",
+        center = Offset(center.x, center.y - rectSize.height * 0.16f),
+        maxWidth = rectSize.width * 0.9f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.105f).coerceIn(7f, 12f).sp / density,
+            color = accent,
+          ),
+      )
+      drawCenteredText(
+        textMeasurer = textMeasurer,
+        text = "$rStr $gStr $bStr",
+        center = Offset(center.x, center.y + rectSize.height * 0.14f),
+        maxWidth = rectSize.width * 0.92f,
+        style =
+          TextStyle(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (compSize * 0.105f).coerceIn(7f, 12f).sp / density,
+            color = TextPrimary,
+          ),
+      )
+    }
+
     ComponentType.MUX,
     ComponentType.MUX_4,
     ComponentType.MUX_6 -> {

@@ -33,6 +33,10 @@ object PressureEnclosedSolver {
     val valveDirectionMap: Map<String, Pair<String?, String?>>,
     val poppedPartIds: Set<String>,
     val pistonHasAir: Map<String, Boolean>,
+    val pistonSpeedScaleByPart: Map<String, Float> = emptyMap(),
+    val gasOutputThrustByPart: Map<String, Float> = emptyMap(),
+    val reliefValveOpenByPart: Map<String, Boolean> = emptyMap(),
+    val flowPercentByPart: Map<String, Float> = emptyMap(),
     val enclosedSpaces: List<EnclosedSpaceInfo>,
     val depthMeters: Float,
     val ambientWaterPressurePsu: Float,
@@ -170,6 +174,7 @@ object PressureEnclosedSolver {
       type != VehiclePartType.RADAR &&
       type != VehiclePartType.HEAT_SEEKER_RADAR &&
       type != VehiclePartType.PRESSURE_METER &&
+      type != VehiclePartType.TACHOMETER &&
       type != VehiclePartType.ANGLE_SENSOR &&
       type != VehiclePartType.WEIGHT_SENSOR
 
@@ -284,12 +289,23 @@ object PressureEnclosedSolver {
     pistonAttachedWeights: Map<String, Float>,
     previousEnclosedSpaces: List<EnclosedSpaceInfo>,
     rotationalSupplyByPart: Map<String, Float>,
+    flowPercentInput: Map<String, Float> = emptyMap(),
+    gasOutputRequestedIds: Set<String> = emptySet(),
   ): GasNetworkStepResult {
     val activeById = parts.filter { it.id !in brokenPartIds }.associateBy { it.id }
     val nextAir = HashMap<String, Float>(currentAir)
     val nextPressure = HashMap<String, Float>()
     val popped = HashSet<String>()
     val pistonHasAir = HashMap<String, Boolean>()
+    val pistonSpeedScale = HashMap<String, Float>()
+    val gasOutputThrust = HashMap<String, Float>()
+    val reliefOpenMap = HashMap<String, Boolean>()
+    val nextFlowPercent = HashMap<String, Float>()
+    for (p in activeById.values) {
+      if (p.type == VehiclePartType.FLOW_RESTRICTOR) {
+        nextFlowPercent[p.id] = (flowPercentInput[p.id] ?: p.flowPercent).coerceIn(0f, 100f)
+      }
+    }
 
     // Depth, ambient water pressure, and sunlight attenuation
     val depthMeters =
@@ -311,11 +327,14 @@ object PressureEnclosedSolver {
 
     fun isValvePassable(partId: String): Boolean {
       val part = activeById[partId] ?: return false
-      if (part.type != VehiclePartType.VALVE) return true
-      return valveOpenByPart[partId] ?: part.valveOpen
+      return when (part.type) {
+        VehiclePartType.VALVE -> valveOpenByPart[partId] ?: part.valveOpen
+        VehiclePartType.FLOW_RESTRICTOR -> (nextFlowPercent[partId] ?: part.flowPercent) > 1f
+        else -> true
+      }
     }
 
-    // Group connected pipe components crossing only open valves
+    // Group connected pipe components crossing only open valves & non-zero restrictors
     fun reachableFrom(startId: String): Set<String> {
       val visited = linkedSetOf<String>()
       val q = ArrayDeque<String>()
@@ -325,12 +344,26 @@ object PressureEnclosedSolver {
         val cur = q.removeFirst()
         for (nb in adj[cur].orEmpty()) {
           if (nb in visited) continue
-          if (!isValvePassable(nb) && activeById[nb]?.type == VehiclePartType.VALVE) continue
+          val nbType = activeById[nb]?.type
+          if ((nbType == VehiclePartType.VALVE || nbType == VehiclePartType.FLOW_RESTRICTOR) && !isValvePassable(nb)) continue
           visited.add(nb)
           q.add(nb)
         }
       }
       return visited
+    }
+
+    // Minimum flow factor (0..1) across any Flow Restrictor in a reachable network
+    fun effectiveFlowFactor(reach: Set<String>): Float {
+      var factor = 1f
+      for (id in reach) {
+        val p = activeById[id] ?: continue
+        if (p.type == VehiclePartType.FLOW_RESTRICTOR) {
+          val f = ((nextFlowPercent[id] ?: p.flowPercent) / 100f).coerceIn(0f, 1f)
+          if (f < factor) factor = f
+        }
+      }
+      return factor
     }
 
     // 1. Air Pumps generate 5 air/sec (in Pre-Hardmode/Hardmode) and push to connected storage
@@ -374,11 +407,12 @@ object PressureEnclosedSolver {
       }
       if (!controlMode.requiresRotationalForce) {
         pistonHasAir[part.id] = true
+        pistonSpeedScale[part.id] = 1f
         continue
       }
       val weight = (pistonAttachedWeights[part.id] ?: part.mass * 22f).coerceAtLeast(10f)
-      val cost = (weight * PISTON_AIR_PER_WEIGHT * 0.04f) * dtSec
       val reach = reachableFrom(part.id)
+      val flowFactor = effectiveFlowFactor(reach).coerceAtLeast(0.05f)
       val storages =
         reach.mapNotNull { id ->
           val cand = activeById[id]
@@ -389,6 +423,13 @@ object PressureEnclosedSolver {
           }
         }
       val totalAvailable = storages.sumOf { (nextAir[it.id] ?: 0f).toDouble() }.toFloat()
+      val peakPsu =
+        storages.maxOfOrNull { st ->
+          val cap = st.airCapacity.coerceAtLeast(1f)
+          ((nextAir[st.id] ?: 0f) / cap) * 100f
+        } ?: 0f
+      // V3.05: Big pressure = faster actuation speed; gas releases instantaneously as used
+      val cost = (weight * PISTON_AIR_PER_WEIGHT * 0.08f) * flowFactor * dtSec
       if (totalAvailable >= cost && cost > 0f) {
         var rem = cost
         for (st in storages) {
@@ -399,9 +440,76 @@ object PressureEnclosedSolver {
           if (rem <= 1e-5f) break
         }
         pistonHasAir[part.id] = true
+        pistonSpeedScale[part.id] = ((0.35f + peakPsu / 55f) * (0.4f + flowFactor * 0.8f)).coerceIn(0.30f, 3.2f)
       } else {
         pistonHasAir[part.id] = false
+        pistonSpeedScale[part.id] = 0f
       }
+    }
+
+    // 2b. V3.05 Gas Output: vents gas instantaneously to drop pressure & produce propulsion thrust
+    for (part in activeById.values) {
+      if (part.type != VehiclePartType.GAS_OUTPUT) continue
+      if (part.id !in gasOutputRequestedIds) continue
+      val reach = reachableFrom(part.id)
+      val flowFactor = effectiveFlowFactor(reach)
+      if (flowFactor <= 0.01f) continue
+      val storages =
+        reach.mapNotNull { id ->
+          val cand = activeById[id]
+          if (cand != null && cand.type.gasRole == GasPortRole.STORAGE && (nextAir[id] ?: 0f) > 0f) {
+            cand
+          } else {
+            null
+          }
+        }
+      if (storages.isEmpty()) continue
+      val totalAvailable = storages.sumOf { (nextAir[it.id] ?: 0f).toDouble() }.toFloat()
+      val maxPsu =
+        storages.maxOfOrNull { st ->
+          val cap = st.airCapacity.coerceAtLeast(1f)
+          ((nextAir[st.id] ?: 0f) / cap) * 100f
+        } ?: 0f
+      // Instant pressure-proportional release
+      val releaseRate = (18f + maxPsu * 0.55f) * flowFactor
+      val releaseAmount = min(totalAvailable, releaseRate * dtSec)
+      if (releaseAmount > 0.001f) {
+        var rem = releaseAmount
+        for (st in storages) {
+          val cur = nextAir[st.id] ?: 0f
+          val take = min(cur, rem)
+          nextAir[st.id] = (cur - take).coerceAtLeast(0f)
+          rem -= take
+          if (rem <= 1e-5f) break
+        }
+        val thrust = (releaseRate * (1.8f + maxPsu * 0.08f)).coerceIn(0f, 900f)
+        gasOutputThrust[part.id] = thrust
+      }
+    }
+
+    // 2c. V3.05 Relief Valve: auto-opens when PSU exceeds reliefPsuLimit and vents excess pressure
+    for (part in activeById.values) {
+      if (part.type != VehiclePartType.RELIEF_VALVE) continue
+      val reach = reachableFrom(part.id)
+      val storages =
+        reach.mapNotNull { id ->
+          val cand = activeById[id]
+          if (cand != null && cand.type.gasRole == GasPortRole.STORAGE) cand else null
+        }
+      var opened = false
+      for (st in storages) {
+        val cap = st.airCapacity.coerceAtLeast(1f)
+        val air = (nextAir[st.id] ?: 0f).coerceAtLeast(0f)
+        val internalPsu = (air / cap) * 100f
+        if (internalPsu > part.reliefPsuLimit) {
+          opened = true
+          // Instantly release excess above limit (rapid bleed)
+          val targetAir = (part.reliefPsuLimit / 100f) * cap
+          val excess = (air - targetAir).coerceAtLeast(0f)
+          nextAir[st.id] = (air - excess * (8.5f * dtSec).coerceIn(0.25f, 1f)).coerceAtLeast(targetAir * 0.99f)
+        }
+      }
+      reliefOpenMap[part.id] = opened
     }
 
     // 3. Compute pressure PSU for Air Bags, Air Tanks, and Pumps + detect overpressure pop
@@ -439,7 +547,11 @@ object PressureEnclosedSolver {
           val pOut = outId?.let { nextPressure[it] } ?: 0f
           nextPressure[part.id] = max(pIn, pOut)
         }
-        VehiclePartType.PNEUMATIC_PISTON -> {
+        VehiclePartType.FLOW_RESTRICTOR,
+        VehiclePartType.RELIEF_VALVE,
+        VehiclePartType.GAS_OUTPUT,
+        VehiclePartType.PNEUMATIC_PISTON,
+        -> {
           val reach = reachableFrom(part.id)
           val maxP = reach.mapNotNull { nextPressure[it] }.maxOrNull() ?: ambientWaterPsu
           nextPressure[part.id] = maxP
@@ -473,21 +585,22 @@ object PressureEnclosedSolver {
         )
       }
 
-    // 5. Compute live Pressure Meter readings
+    // 5. Compute live Pressure Meter readings (exclusively targets gas storage blocks when selected)
     for (part in activeById.values) {
       if (part.type != VehiclePartType.PRESSURE_METER) continue
       val targetId = part.pressureMeterTargetId
+      val targetPart = if (targetId.isNotBlank()) activeById[targetId] else null
       val reading =
         when {
-          targetId.startsWith("ENCLOSED_") ->
-            updatedSpaces.find { it.id == targetId }?.pressurePsu ?: 0f
-          targetId.isNotBlank() ->
+          targetPart != null && targetPart.type.gasRole == GasPortRole.STORAGE ->
             nextPressure[targetId] ?: 0f
           else -> {
             val reach = reachableFrom(part.id)
-            reach.mapNotNull { nextPressure[it] }.maxOrNull()
-              ?: updatedSpaces.firstOrNull()?.pressurePsu
-              ?: ambientWaterPsu
+            reach
+              .filter { activeById[it]?.type?.gasRole == GasPortRole.STORAGE }
+              .mapNotNull { nextPressure[it] }
+              .maxOrNull()
+              ?: 0f
           }
         }
       nextPressure[part.id] = reading
@@ -499,6 +612,10 @@ object PressureEnclosedSolver {
       valveDirectionMap = valveDirs,
       poppedPartIds = popped,
       pistonHasAir = pistonHasAir,
+      pistonSpeedScaleByPart = pistonSpeedScale,
+      gasOutputThrustByPart = gasOutputThrust,
+      reliefValveOpenByPart = reliefOpenMap,
+      flowPercentByPart = nextFlowPercent,
       enclosedSpaces = updatedSpaces,
       depthMeters = depthMeters,
       ambientWaterPressurePsu = ambientWaterPsu,

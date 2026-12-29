@@ -359,6 +359,7 @@ enum class VehiclePartType(
     baseDensity = 1.25f,
     buoyancyFactor = 0.95f,
     defaultDurability = 110f,
+    isKeybindable = true,
     connectionPorts =
       listOf(
         ContentConnectionPortSpec(
@@ -367,6 +368,28 @@ enum class VehiclePartType(
           signalType = SignalType.NUMBER,
           direction = NodeDirection.INPUT,
           description = "Target angle (deg) for parts welded on top",
+        ),
+      ),
+  ),
+  TACHOMETER(
+    displayName = "Tachometer",
+    shortLabel = "RPM",
+    category = VehicleCategory.SENSORS,
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 3f,
+    baseDensity = 0.6f,
+    defaultDurability = 65f,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "rpm",
+          label = "RPM",
+          signalType = SignalType.NUMBER,
+          direction = NodeDirection.OUTPUT,
+          description = "Live numeral RPM of the selected rotating part",
         ),
       ),
   ),
@@ -535,7 +558,7 @@ enum class VehiclePartType(
     gasRole = GasPortRole.STORAGE,
   ),
   VALVE(
-    displayName = "Valve",
+    displayName = "Shutoff Valve",
     shortLabel = "VLV",
     category = VehicleCategory.MOVEMENT,
     subcategory = "Pressure",
@@ -553,10 +576,67 @@ enum class VehiclePartType(
       listOf(
         ContentConnectionPortSpec(
           id = "open",
-          label = "Valve",
+          label = "Gas Open",
           signalType = SignalType.BOOL,
           direction = NodeDirection.INPUT,
-          description = "Opens or closes air flow between pipe input & output",
+          description = "Opens or closes gas flow (on/off shutoff valve)",
+        ),
+      ),
+  ),
+  RELIEF_VALVE(
+    displayName = "Relief Valve",
+    shortLabel = "RLF",
+    category = VehicleCategory.MOVEMENT,
+    subcategory = "Pressure",
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 3f,
+    baseDensity = 1.05f,
+    buoyancyFactor = 0.95f,
+    defaultDurability = 125f,
+    gasRole = GasPortRole.VALVE,
+  ),
+  FLOW_RESTRICTOR(
+    displayName = "Flow Restrictor",
+    shortLabel = "FLW",
+    category = VehicleCategory.MOVEMENT,
+    subcategory = "Pressure",
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 3f,
+    baseDensity = 1.0f,
+    buoyancyFactor = 0.95f,
+    defaultDurability = 115f,
+    gasRole = GasPortRole.VALVE,
+    isKeybindable = true,
+  ),
+  GAS_OUTPUT(
+    displayName = "Gas Output",
+    shortLabel = "GAS",
+    category = VehicleCategory.MOVEMENT,
+    subcategory = "Pressure",
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 4f,
+    baseDensity = 0.95f,
+    buoyancyFactor = 0.9f,
+    defaultDurability = 110f,
+    gasRole = GasPortRole.CONSUMER,
+    isKeybindable = true,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "vent",
+          label = "Vent",
+          signalType = SignalType.BOOL,
+          direction = NodeDirection.INPUT,
+          description = "Releases gas to drop pressure and generate propulsion thrust",
         ),
       ),
   ),
@@ -680,6 +760,21 @@ enum class VehiclePartType(
     defaultDurability = 220f,
     rotationRole = RotationPortRole.RELAY,
   ),
+  RPM_GOVERNOR(
+    displayName = "RPM Governor",
+    shortLabel = "GOV",
+    category = VehicleCategory.MOVEMENT,
+    subcategory = "Rotation",
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 3f,
+    baseDensity = 1.2f,
+    buoyancyFactor = 0.85f,
+    defaultDurability = 140f,
+    rotationRole = RotationPortRole.RELAY,
+  ),
   TNT(
     displayName = "TNT",
     shortLabel = "TNT",
@@ -740,14 +835,25 @@ data class VehiclePart(
   val pistonTargetHeight: Float = 2f, // Pneumatic Piston push height (blocks)
   val pistonKeybind: String = "PUSH", // Preloaded Pneumatic Piston keybind
   val pistonToggle: Boolean = false, // Toggle mode for Pneumatic Piston
-  val valveKeybind: String = "VALVE", // Preloaded Valve keybind
-  val valveToggle: Boolean = false, // Toggle mode for Valve
-  val valveOpen: Boolean = false, // Default open state of Valve
+  val valveKeybind: String = "GAS", // Preloaded Shutoff Valve keybind
+  val valveToggle: Boolean = false, // Toggle mode for Shutoff Valve
+  val valveOpen: Boolean = false, // Default open state of Shutoff Valve
+  val reliefPsuLimit: Float = 60f, // Relief Valve opens above this PSU limit
+  val flowPercent: Float = 50f, // Flow Restrictor percentage (0..100%)
+  val flowIncreaseKeybind: String = "FLOW+", // Increase gas flow keybind
+  val flowDecreaseKeybind: String = "FLOW-", // Decrease gas flow keybind
+  val gasOutputKeybind: String = "VENT", // Gas Output vent/thrust keybind
+  val gasOutputToggle: Boolean = false, // Toggle mode for Gas Output
+  val servoKeybindLeft: String = "Q", // Servo rotate left keybind
+  val servoKeybindRight: String = "E", // Servo rotate right keybind
+  val servoKeyAngleStep: Float = 90f, // Servo step angle (deg) for left/right keybinds
+  val governorTargetRpm: Float = 50f, // RPM Governor maximum target speed
+  val tachometerTargetId: String = "", // Selected rotating part id for Tachometer
   val springKeybind: String = "UNLOAD", // Preloaded Spring Loaded keybind
   val tntForce: Float = 180f, // TNT fling force impulse
   val tntRange: Float = 6f, // TNT blast radius (world units)
   val tntPower: Float = 120f, // TNT durability damage
-  val pressureMeterTargetId: String = "", // Target Air Tank, Air Bag, or ENCLOSED_# id
+  val pressureMeterTargetId: String = "", // Target gas storage block id (Air Tank / Air Bag)
 ) {
   val effectiveRotationDeg: Float
     get() = rotationAngleDeg ?: (rotationSteps * 90f)
@@ -853,6 +959,7 @@ enum class VehicleTelemetrySource(
   RADAR_TARGET("radar_target", "Radar Target (X, Y)", "Tgt Vec2", SignalType.VECTOR2),
   HEAT_TARGET("heat_target", "Heat Target (X, Y)", "Heat Vec2", SignalType.VECTOR2),
   PRESSURE_PSU("pressure_psu", "Pressure (PSU)", "PSU", SignalType.NUMBER),
+  TACHOMETER_RPM("tach_rpm", "RPM (Numeral)", "RPM", SignalType.NUMBER),
 }
 
 data class VehicleConnection(
@@ -1097,6 +1204,7 @@ data class RigidBodyState(
   val propellerAnglesRad: Map<String, Float> = emptyMap(),
   val propellerAngularVel: Map<String, Float> = emptyMap(),
   val rotationalSupplyByPart: Map<String, Float> = emptyMap(),
+  val rotationalRpmByPart: Map<String, Float> = emptyMap(),
   val partBodyAnglesRad: Map<String, Float> = emptyMap(),
   val partHeat: Map<String, Float> = emptyMap(),
   val maxHeat: Float = 0f,
@@ -1163,8 +1271,10 @@ data class GroundsPhysicsState(
   val flywheelAnglesRad: Map<String, Float> = emptyMap(),
   val propellerAnglesRad: Map<String, Float> = emptyMap(),
   val rotationalSupplyByPart: Map<String, Float> = emptyMap(),
+  val rotationalRpmByPart: Map<String, Float> = emptyMap(),
   val clutchEngagedByPart: Map<String, Boolean> = emptyMap(),
   val activeIonexThrust: Map<String, Float> = emptyMap(),
+  val gasOutputActiveThrust: Map<String, Float> = emptyMap(),
   val triggeredSeparatorIds: Set<String> = emptySet(),
   val suspensionCompressions: Map<String, Float> = emptyMap(),
   val seaRipples: List<SeaRipple> = emptyList(),
@@ -1179,6 +1289,9 @@ data class GroundsPhysicsState(
   val springExtensions: Map<String, Float> = emptyMap(),
   val explodedTntIds: Set<String> = emptySet(),
   val valveOpenByPart: Map<String, Boolean> = emptyMap(),
+  val reliefValveOpenByPart: Map<String, Boolean> = emptyMap(),
+  val flowPercentByPart: Map<String, Float> = emptyMap(),
+  val servoKeyTargetAnglesRad: Map<String, Float> = emptyMap(),
   val valveDirectionMap: Map<String, Pair<String?, String?>> = emptyMap(),
   val enclosedSpaces: List<EnclosedSpaceInfo> = emptyList(),
   val depthMeters: Float = 0f,
@@ -1203,6 +1316,11 @@ enum class KeybindActionRole {
   PISTON_PUSH,
   VALVE_TOGGLE,
   SPRING_UNLOAD,
+  SERVO_LEFT,
+  SERVO_RIGHT,
+  FLOW_INCREASE,
+  FLOW_DECREASE,
+  GAS_OUTPUT_VENT,
 }
 
 /** Persisted normalized position and dp size for a grouped keybind HUD button. */
@@ -1245,8 +1363,11 @@ fun makeKeybindGroupKey(partType: VehiclePartType, rawKey: String): String {
       VehiclePartType.ELECTRICAL_MOTOR -> "RUN"
       VehiclePartType.CLUTCH -> "CLUTCH"
       VehiclePartType.PNEUMATIC_PISTON -> "PUSH"
-      VehiclePartType.VALVE -> "VALVE"
+      VehiclePartType.VALVE -> "GAS"
       VehiclePartType.SPRING_LOADED -> "UNLOAD"
+      VehiclePartType.SERVO -> "Q"
+      VehiclePartType.FLOW_RESTRICTOR -> "FLOW+"
+      VehiclePartType.GAS_OUTPUT -> "VENT"
       else -> "KEY"
     }
   }
@@ -1283,8 +1404,13 @@ fun buildKeybindGroups(
         KeybindActionRole.MOTOR_RUN -> "RUN"
         KeybindActionRole.CLUTCH_TOGGLE -> "CLUTCH"
         KeybindActionRole.PISTON_PUSH -> "PUSH"
-        KeybindActionRole.VALVE_TOGGLE -> "VALVE"
+        KeybindActionRole.VALVE_TOGGLE -> "GAS"
         KeybindActionRole.SPRING_UNLOAD -> "UNLOAD"
+        KeybindActionRole.SERVO_LEFT -> "Q"
+        KeybindActionRole.SERVO_RIGHT -> "E"
+        KeybindActionRole.FLOW_INCREASE -> "FLOW+"
+        KeybindActionRole.FLOW_DECREASE -> "FLOW-"
+        KeybindActionRole.GAS_OUTPUT_VENT -> "VENT"
       }
     }
     val groupKey = makeKeybindGroupKey(part.type, label)
@@ -1337,6 +1463,17 @@ fun buildKeybindGroups(
       }
       VehiclePartType.SPRING_LOADED -> {
         addPart(part, part.springKeybind, KeybindActionRole.SPRING_UNLOAD)
+      }
+      VehiclePartType.SERVO -> {
+        addPart(part, part.servoKeybindLeft, KeybindActionRole.SERVO_LEFT)
+        addPart(part, part.servoKeybindRight, KeybindActionRole.SERVO_RIGHT)
+      }
+      VehiclePartType.FLOW_RESTRICTOR -> {
+        addPart(part, part.flowIncreaseKeybind, KeybindActionRole.FLOW_INCREASE)
+        addPart(part, part.flowDecreaseKeybind, KeybindActionRole.FLOW_DECREASE)
+      }
+      VehiclePartType.GAS_OUTPUT -> {
+        addPart(part, part.gasOutputKeybind, KeybindActionRole.GAS_OUTPUT_VENT)
       }
       else -> Unit
     }
@@ -1426,6 +1563,46 @@ fun defaultKeybindPlacement(group: KeybindGroup, indexInRole: Int = 0): KeybindP
         normX = (0.72f - indexInRole * 0.12f).coerceIn(0.08f, 0.92f),
         normY = 0.50f,
         widthDp = 92f,
+        heightDp = 56f,
+      )
+    KeybindActionRole.SERVO_LEFT ->
+      KeybindPlacement(
+        groupKey = group.groupKey,
+        normX = (0.12f + indexInRole * 0.12f).coerceIn(0.08f, 0.92f),
+        normY = 0.48f,
+        widthDp = 68f,
+        heightDp = 56f,
+      )
+    KeybindActionRole.SERVO_RIGHT ->
+      KeybindPlacement(
+        groupKey = group.groupKey,
+        normX = (0.24f + indexInRole * 0.12f).coerceIn(0.08f, 0.92f),
+        normY = 0.48f,
+        widthDp = 68f,
+        heightDp = 56f,
+      )
+    KeybindActionRole.FLOW_INCREASE ->
+      KeybindPlacement(
+        groupKey = group.groupKey,
+        normX = (0.56f + indexInRole * 0.12f).coerceIn(0.08f, 0.92f),
+        normY = 0.36f,
+        widthDp = 84f,
+        heightDp = 54f,
+      )
+    KeybindActionRole.FLOW_DECREASE ->
+      KeybindPlacement(
+        groupKey = group.groupKey,
+        normX = (0.42f + indexInRole * 0.12f).coerceIn(0.08f, 0.92f),
+        normY = 0.36f,
+        widthDp = 84f,
+        heightDp = 54f,
+      )
+    KeybindActionRole.GAS_OUTPUT_VENT ->
+      KeybindPlacement(
+        groupKey = group.groupKey,
+        normX = (0.86f - indexInRole * 0.14f).coerceIn(0.08f, 0.92f),
+        normY = 0.64f,
+        widthDp = 84f,
         heightDp = 56f,
       )
   }
