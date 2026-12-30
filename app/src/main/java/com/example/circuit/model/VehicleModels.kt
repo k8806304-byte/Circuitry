@@ -613,6 +613,16 @@ enum class VehiclePartType(
     defaultDurability = 115f,
     gasRole = GasPortRole.VALVE,
     isKeybindable = true,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "flow",
+          label = "Flow %",
+          signalType = SignalType.NUMBER,
+          direction = NodeDirection.INPUT,
+          description = "Controls gas/pressure flow percentage (0-100%)",
+        ),
+      ),
   ),
   GAS_OUTPUT(
     displayName = "Gas Output",
@@ -764,6 +774,16 @@ enum class VehiclePartType(
     buoyancyFactor = 0.85f,
     defaultDurability = 140f,
     rotationRole = RotationPortRole.RELAY,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "target_rpm",
+          label = "Target RPM",
+          signalType = SignalType.NUMBER,
+          direction = NodeDirection.INPUT,
+          description = "Sets maximum governed rotational speed (RPM)",
+        ),
+      ),
   ),
   TNT(
     displayName = "TNT",
@@ -778,6 +798,41 @@ enum class VehiclePartType(
     buoyancyFactor = 0.9f,
     defaultDurability = 24f,
     isKeybindable = false,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "detonate",
+          label = "Detonate",
+          signalType = SignalType.BOOL,
+          direction = NodeDirection.INPUT,
+          description = "Detonates TNT and unleashes massive invisible pressure",
+        ),
+      ),
+  ),
+  GUNPOWDER(
+    displayName = "Gunpowder",
+    shortLabel = "GNP",
+    category = VehicleCategory.ARMAMENT,
+    subcategory = "Force",
+    defaultWidth = 1f,
+    defaultHeight = 1f,
+    uniformScale = false,
+    minSize = 0.5f,
+    maxSize = 3f,
+    baseDensity = 0.72f,
+    buoyancyFactor = 1.05f,
+    defaultDurability = 16f,
+    isKeybindable = false,
+    connectionPorts =
+      listOf(
+        ContentConnectionPortSpec(
+          id = "ignite",
+          label = "Ignite",
+          signalType = SignalType.BOOL,
+          direction = NodeDirection.INPUT,
+          description = "Ignites Gunpowder (0.5x TNT damage, high pressure x Compressed)",
+        ),
+      ),
   ),
 }
 
@@ -843,6 +898,7 @@ data class VehiclePart(
   val tntForce: Float = 180f, // TNT fling force impulse
   val tntRange: Float = 6f, // TNT blast radius (world units)
   val tntPower: Float = 120f, // TNT durability damage
+  val gunpowderCompressed: Int = 1, // V3.07 Gunpowder compression multiplier (1..5)
   val pressureMeterTargetId: String = "", // Target gas storage block id (Air Tank / Air Bag)
 ) {
   val effectiveRotationDeg: Float
@@ -903,7 +959,7 @@ data class VehiclePart(
     }
 
   val hasKeybindSupport: Boolean
-    get() = type.isKeybindable && type != VehiclePartType.TNT
+    get() = type.isKeybindable && type != VehiclePartType.TNT && type != VehiclePartType.GUNPOWDER
 
   fun containsPoint(worldX: Float, worldY: Float, padding: Float = 0.12f): Boolean =
     worldX >= gridX - padding &&
@@ -1137,6 +1193,21 @@ data class TntBlastEvent(
   val birthTimeSec: Float,
 )
 
+/**
+ * V3.07 invisible liquidic pressure pocket (1.5x thicker than standard fluid).
+ * Gas creates Pressure; Pressure applies outward Force on unanchored parts and
+ * pops weaker welded joints when crammed.
+ */
+data class HiddenPressurePocket(
+  val x: Float,
+  val y: Float,
+  val pressurePsu: Float,
+  val radius: Float,
+  val gasSourceQty: Float = 0f,
+  val ageSec: Float = 0f,
+  val maxAgeSec: Float = 2.6f,
+)
+
 data class ServoGroupState(
   val servoPartId: String,
   val controlledPartIds: Set<String> = emptySet(),
@@ -1310,6 +1381,8 @@ data class GroundsPhysicsState(
   val ambientWaterPressurePsu: Float = 0f,
   val lightFactor: Float = 1f,
   val blastEvents: List<TntBlastEvent> = emptyList(),
+  val hiddenPressurePockets: List<HiddenPressurePocket> = emptyList(),
+  val severedWeldIds: Set<String> = emptySet(),
   val bodies: List<RigidBodyState> = emptyList(),
 )
 

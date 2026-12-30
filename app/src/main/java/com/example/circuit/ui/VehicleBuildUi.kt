@@ -269,6 +269,7 @@ fun VehicleBuildWorkspace(
   onUpdateTntForce: (Float) -> Unit = {},
   onUpdateTntRange: (Float) -> Unit = {},
   onUpdateTntPower: (Float) -> Unit = {},
+  onUpdateGunpowderCompressed: (Int) -> Unit = {},
   onUpdatePressureMeterTarget: (String) -> Unit = {},
   onUpdateReliefPsuLimit: (Float) -> Unit = {},
   onUpdateFlowPercent: (Float) -> Unit = {},
@@ -518,6 +519,7 @@ fun VehicleBuildWorkspace(
         onUpdateTntForce = onUpdateTntForce,
         onUpdateTntRange = onUpdateTntRange,
         onUpdateTntPower = onUpdateTntPower,
+        onUpdateGunpowderCompressed = onUpdateGunpowderCompressed,
         onUpdatePressureMeterTarget = onUpdatePressureMeterTarget,
         onUpdateReliefPsuLimit = onUpdateReliefPsuLimit,
         onUpdateFlowPercent = onUpdateFlowPercent,
@@ -2477,6 +2479,48 @@ fun DrawScope.drawVehiclePartVisual(
       )
     }
 
+    VehiclePartType.GUNPOWDER -> {
+      val fillAlpha = alphaMultiplier
+      val comp = part.gunpowderCompressed.coerceIn(1, 5)
+      // Dark charcoal powder crate body
+      drawRoundRect(
+        color = TrackSteelDark.copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(4f),
+      )
+      // Subtle powder grain dots
+      val grain = TextPrimary.copy(alpha = 0.26f * fillAlpha)
+      val r = (minOf(partSize.width, partSize.height) * 0.045f).coerceAtLeast(1.1f)
+      drawCircle(grain, r, Offset(topLeft.x + partSize.width * 0.26f, topLeft.y + partSize.height * 0.30f))
+      drawCircle(grain, r, Offset(topLeft.x + partSize.width * 0.54f, topLeft.y + partSize.height * 0.24f))
+      drawCircle(grain, r, Offset(topLeft.x + partSize.width * 0.72f, topLeft.y + partSize.height * 0.42f))
+      drawCircle(grain, r, Offset(topLeft.x + partSize.width * 0.34f, topLeft.y + partSize.height * 0.66f))
+      drawCircle(grain, r, Offset(topLeft.x + partSize.width * 0.66f, topLeft.y + partSize.height * 0.72f))
+      // Compression indicator stripes (1..5 amber/crimson bands)
+      val bandW = (partSize.width * 0.14f).coerceAtLeast(2.5f)
+      val bandGap = partSize.width * 0.03f
+      val totalW = comp * bandW + (comp - 1) * bandGap
+      var bx = topLeft.x + (partSize.width - totalW) * 0.5f
+      val bandColor = (if (comp >= 4) TntCrimson else DurabilityStressAmber).copy(alpha = 0.92f * fillAlpha)
+      repeat(comp) {
+        drawRoundRect(
+          color = bandColor,
+          topLeft = Offset(bx, topLeft.y + partSize.height * 0.44f),
+          size = Size(bandW, partSize.height * 0.14f),
+          cornerRadius = CornerRadius(1.5f),
+        )
+        bx += bandW + bandGap
+      }
+      drawRoundRect(
+        color = (if (isSelected) AccentCyan else DurabilityStressAmber).copy(alpha = fillAlpha),
+        topLeft = topLeft,
+        size = partSize,
+        cornerRadius = CornerRadius(4f),
+        style = Stroke(width = strokeWidth + 0.2f),
+      )
+    }
+
     VehiclePartType.PRESSURE_METER -> {
       val fillAlpha = alphaMultiplier
       val cx = topLeft.x + partSize.width * 0.5f
@@ -2527,10 +2571,10 @@ fun DrawScope.drawVehiclePartVisual(
       val alongSpan = abs(dirX) * partSize.width + abs(dirY) * partSize.height
       val crossSpan = abs(perpX) * partSize.width + abs(perpY) * partSize.height
 
-      // 1. Base mounting cap flush on the base edge (not a square box)
-      val baseCenter = Offset(cx - dirX * (alongSpan * 0.40f), cy - dirY * (alongSpan * 0.40f))
-      val baseHalfW = crossSpan * 0.28f
-      val baseThick = (alongSpan * 0.16f).coerceAtLeast(4f)
+      // 1. Thicker base mounting cap flush on the base edge (V3.07 remodel)
+      val baseCenter = Offset(cx - dirX * (alongSpan * 0.39f), cy - dirY * (alongSpan * 0.39f))
+      val baseHalfW = crossSpan * 0.34f
+      val baseThick = (alongSpan * 0.24f).coerceAtLeast(6f)
       drawLine(
         color = VehicleWheelFender.copy(alpha = fillAlpha),
         start = Offset(baseCenter.x - perpX * baseHalfW, baseCenter.y - perpY * baseHalfW),
@@ -2540,15 +2584,15 @@ fun DrawScope.drawVehiclePartVisual(
       )
       drawLine(
         color = accentStroke,
-        start = Offset(baseCenter.x - perpX * (baseHalfW * 0.92f), baseCenter.y - perpY * (baseHalfW * 0.92f)),
-        end = Offset(baseCenter.x + perpX * (baseHalfW * 0.92f), baseCenter.y + perpY * (baseHalfW * 0.92f)),
-        strokeWidth = 1.6f,
+        start = Offset(baseCenter.x - perpX * (baseHalfW * 0.90f), baseCenter.y - perpY * (baseHalfW * 0.90f)),
+        end = Offset(baseCenter.x + perpX * (baseHalfW * 0.90f), baseCenter.y + perpY * (baseHalfW * 0.90f)),
+        strokeWidth = 2.2f,
         cap = StrokeCap.Round,
       )
 
-      // 2. Central pillar extending from base cap to the blade hub
+      // 2. Thicker central pillar extending from base cap to the blade hub
       val hubCenter = Offset(cx + dirX * (alongSpan * 0.14f), cy + dirY * (alongSpan * 0.14f))
-      val pillarThick = (minDim * 0.16f).coerceAtLeast(3.6f)
+      val pillarThick = (minDim * 0.26f).coerceAtLeast(6f)
       drawLine(
         color = CasterForkSteel.copy(alpha = fillAlpha),
         start = baseCenter,
@@ -2560,21 +2604,21 @@ fun DrawScope.drawVehiclePartVisual(
         color = accentStroke,
         start = baseCenter,
         end = hubCenter,
-        strokeWidth = pillarThick * 0.45f,
+        strokeWidth = pillarThick * 0.48f,
         cap = StrokeCap.Round,
       )
 
-      // 3. Rotating blades at the pillar that extend & retract smoothly via |cos(propellerAngleRad)|
+      // 3. Slim rotating blades at the pillar that extend & retract smoothly via |cos(propellerAngleRad)|
       val extendFactor = (0.14f + 0.86f * abs(cos(propellerAngleRad.toDouble())).toFloat()).coerceIn(0.14f, 1f)
-      val bladeHalfSpan = crossSpan * 0.46f * extendFactor
-      val bladeWidth = (minDim * 0.13f).coerceAtLeast(3.2f)
+      val bladeHalfSpan = crossSpan * 0.47f * extendFactor
+      val bladeWidth = (minDim * 0.065f).coerceAtLeast(1.8f)
       val bladeTipA = Offset(hubCenter.x - perpX * bladeHalfSpan, hubCenter.y - perpY * bladeHalfSpan)
       val bladeTipB = Offset(hubCenter.x + perpX * bladeHalfSpan, hubCenter.y + perpY * bladeHalfSpan)
       drawLine(
         color = TrackSteelDark.copy(alpha = 0.65f * fillAlpha),
         start = bladeTipA,
         end = bladeTipB,
-        strokeWidth = bladeWidth + 1.8f,
+        strokeWidth = bladeWidth + 1.0f,
         cap = StrokeCap.Round,
       )
       drawLine(
@@ -2591,25 +2635,25 @@ fun DrawScope.drawVehiclePartVisual(
           color = (if (rotationalSupply > 0.1f || isSelected) AccentCyan else PropellerBladeSilver).copy(alpha = 0.85f * fillAlpha),
           start = Offset(hubCenter.x - perpX * tipMark, hubCenter.y - perpY * tipMark),
           end = bladeTipA,
-          strokeWidth = bladeWidth * 0.65f,
+          strokeWidth = (bladeWidth * 0.75f).coerceAtLeast(1.2f),
           cap = StrokeCap.Round,
         )
         drawLine(
           color = (if (rotationalSupply > 0.1f || isSelected) AccentCyan else PropellerBladeSilver).copy(alpha = 0.85f * fillAlpha),
           start = Offset(hubCenter.x + perpX * tipMark, hubCenter.y + perpY * tipMark),
           end = bladeTipB,
-          strokeWidth = bladeWidth * 0.65f,
+          strokeWidth = (bladeWidth * 0.75f).coerceAtLeast(1.2f),
           cap = StrokeCap.Round,
         )
       }
 
-      // 4. Center spinner cap drawn ON TOP after the blades
-      val capR = (minDim * 0.15f).coerceAtLeast(3.5f)
+      // 4. Thicker center spinner cap drawn ON TOP after the thin blades
+      val capR = (minDim * 0.20f).coerceAtLeast(4.8f)
       drawCircle(color = VehicleWheelFender.copy(alpha = fillAlpha), radius = capR, center = hubCenter)
-      drawCircle(color = accentStroke, radius = capR, center = hubCenter, style = Stroke(width = 1.8f))
+      drawCircle(color = accentStroke, radius = capR, center = hubCenter, style = Stroke(width = 2.4f))
       drawCircle(
         color = (if (rotationalSupply > 0.1f || isSelected) AccentCyan else PropellerBladeSilver).copy(alpha = fillAlpha),
-        radius = capR * 0.45f,
+        radius = capR * 0.46f,
         center = hubCenter,
       )
     }
@@ -3194,6 +3238,7 @@ private fun VehicleConfigCornerPanel(
   onUpdateTntForce: (Float) -> Unit = {},
   onUpdateTntRange: (Float) -> Unit = {},
   onUpdateTntPower: (Float) -> Unit = {},
+  onUpdateGunpowderCompressed: (Int) -> Unit = {},
   onUpdatePressureMeterTarget: (String) -> Unit = {},
   onUpdateReliefPsuLimit: (Float) -> Unit = {},
   onUpdateFlowPercent: (Float) -> Unit = {},
@@ -3635,6 +3680,24 @@ private fun VehicleConfigCornerPanel(
           accentColor = ModeAccentArmament,
           testTag = "config_tnt_power_slider",
           onValueChange = onUpdateTntPower,
+        )
+      }
+
+      if (selectedPart.type == VehiclePartType.GUNPOWDER) {
+        val compLevel = selectedPart.gunpowderCompressed.coerceIn(1, 5)
+        CompactConfigSlider(
+          label = "Compressed",
+          valueText = "${compLevel}x",
+          value = compLevel.toFloat(),
+          valueRange = 1f..5f,
+          accentColor = ModeAccentArmament,
+          testTag = "config_gunpowder_compressed_slider",
+          onValueChange = { onUpdateGunpowderCompressed(it.roundToInt().coerceIn(1, 5)) },
+        )
+        Text(
+          text = "Damage: ${String.format(java.util.Locale.US, "%.1f", 0.5f * compLevel)}x TNT  •  High Pressure",
+          style = MaterialTheme.typography.labelSmall,
+          color = TextSecondary,
         )
       }
 

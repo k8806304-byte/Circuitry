@@ -21,7 +21,7 @@ data class SaveSlotInfo(
 )
 
 data class SavedCircuitSnapshot(
-  val appVersion: String = "3.06",
+  val appVersion: String = "3.07",
   val savedAtMs: Long = 0L,
   val cameraOffsetX: Float = 0f,
   val cameraOffsetY: Float = 0f,

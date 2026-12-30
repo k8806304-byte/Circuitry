@@ -185,6 +185,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
   private var cachedClusterSource: List<VehiclePart>? = null
   private var cachedClusterWeldsSource: List<VehicleWeld>? = null
   private var cachedClusterDetachedSeparators: Set<String> = emptySet()
+  private var cachedClusterSeveredWelds: Set<String> = emptySet()
   private var cachedClusters: List<BodyCluster> = emptyList()
   private var lastSyncComponents: List<CircuitComponent>? = null
   private var lastSyncParts: List<VehiclePart>? = null
@@ -332,16 +333,19 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     parts: List<VehiclePart>,
     welds: List<VehicleWeld>,
     detachedSeparatorIds: Set<String>,
+    severedWeldIds: Set<String> = emptySet(),
   ): List<BodyCluster> {
     if (
       parts !== cachedClusterSource ||
         welds !== cachedClusterWeldsSource ||
-        detachedSeparatorIds != cachedClusterDetachedSeparators
+        detachedSeparatorIds != cachedClusterDetachedSeparators ||
+        severedWeldIds != cachedClusterSeveredWelds
     ) {
       cachedClusterSource = parts
       cachedClusterWeldsSource = welds
       cachedClusterDetachedSeparators = detachedSeparatorIds
-      cachedClusters = GroundsPhysicsEngine.clusterParts(parts, welds, detachedSeparatorIds)
+      cachedClusterSeveredWelds = severedWeldIds
+      cachedClusters = GroundsPhysicsEngine.clusterParts(parts, welds, detachedSeparatorIds, severedWeldIds)
     }
     return cachedClusters
   }
@@ -410,6 +414,7 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
                 state.vehicleParts,
                 state.vehicleWelds,
                 state.groundsState.triggeredSeparatorIds,
+                state.groundsState.severedWeldIds,
               ),
             welds = state.vehicleWelds,
             pulleyConnections = state.vehiclePulleys,
@@ -1184,6 +1189,23 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
+  fun updateSelectedGunpowderCompressed(level: Int) {
+    val clamped = level.coerceIn(1, 5)
+    _uiState.update { state ->
+      val id = state.selectedVehiclePartId ?: return@update state
+      state.copy(
+        vehicleParts =
+          state.vehicleParts.map { part ->
+            if (part.id == id && part.type == VehiclePartType.GUNPOWDER) {
+              part.copy(gunpowderCompressed = clamped)
+            } else {
+              part
+            }
+          },
+      )
+    }
+  }
+
   fun updateSelectedPressureMeterTarget(targetId: String) {
     _uiState.update { state ->
       val id = state.selectedVehiclePartId ?: return@update state
@@ -1785,6 +1807,13 @@ class CircuitViewModel(application: Application) : AndroidViewModel(application)
       val srcComp = state.components.find { it.id == toComponentId } ?: return@update state
       if (srcComp.type != ComponentType.SOURCE_INPUT) {
         return@update state
+      }
+      val boundType = srcComp.runtime.vehicleBoundSignalType
+      if (boundType != null && boundType != telemetrySource.signalType) {
+        return@update state.copy(
+          statusHint = "Node locked to ${boundType.displayName}",
+          statusHintIsError = true,
+        )
       }
       val filtered =
         state.vehicleConnections.filterNot {

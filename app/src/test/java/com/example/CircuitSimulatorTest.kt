@@ -1025,7 +1025,7 @@ class CircuitSimulatorTest {
     val encoded = CircuitSaveCodec.encode(snap, "V1.6 Vector2")
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
 
-    assertEquals("3.06", decoded.appVersion)
+    assertEquals("3.07", decoded.appVersion)
     val decTouch = decoded.components.first { it.id == "t1" }
     val decSplit = decoded.components.first { it.id == "v1" }
     val decMem = decoded.components.first { it.id == "m1" }
@@ -1413,7 +1413,7 @@ class CircuitSimulatorTest {
         "V1.8 Color & 8MEM",
       )
     val dec = CircuitSaveCodec.decode(json).getOrThrow()
-    assertEquals("3.06", dec.appVersion)
+    assertEquals("3.07", dec.appVersion)
     assertEquals("#A855F7", dec.components.first { it.id == "rgb1" }.config.rgbSourceHex)
     assertEquals(22, dec.components.first { it.id == "hex1" }.config.hexEncoderG)
     assertEquals("#22D3EE", dec.components.first { it.id == "lamp1" }.config.lampDefaultHex)
@@ -1456,7 +1456,7 @@ class CircuitSimulatorTest {
 
       assertTrue("Expected all debugger suites to pass, failures=${report.entries.filter { !it.passed }}", report.allPassed)
       assertEquals(0, report.failedCount)
-      assertEquals("3.06", report.appVersion)
+      assertEquals("3.07", report.appVersion)
       assertEquals(65, ComponentType.entries.size)
       val expectedPerComponent = 10 + 5 + ComponentType.entries.size * 4 // 10 + 5 + 260 = 275
       assertEquals(ComponentType.entries.size * expectedPerComponent, expectedCombos)
@@ -1486,7 +1486,7 @@ class CircuitSimulatorTest {
 
       assertTrue(progressUpdates.isNotEmpty())
       val logText = report.toDetailedTextLog()
-      assertTrue(logText.contains("CIRCUITRY V3.06 DEBUGGER PLAYTEST & BACKEND LOG"))
+      assertTrue(logText.contains("CIRCUITRY V3.07 DEBUGGER PLAYTEST & BACKEND LOG"))
       assertTrue(logText.contains("CATEGORY: BACKEND"))
       assertTrue(logText.contains("CATEGORY: COLOR"))
       assertTrue(logText.contains("CATEGORY: UI"))
@@ -1674,7 +1674,7 @@ class CircuitSimulatorTest {
   @Test
   fun `v2_0 update logs expose present and historical versions and open on build mode`() {
     val versions = com.example.circuit.data.UpdateLogsRepository.versions
-    assertTrue(versions.any { it.isPresent && it.version.contains("3.06") })
+    assertTrue(versions.any { it.isPresent && it.version.contains("3.07") })
     assertTrue(versions.any { !it.isPresent && it.version == "2.95" && it.title == "Advertisement" })
     assertTrue(versions.any { !it.isPresent && it.version == "2.9" })
     assertTrue(versions.any { !it.isPresent && it.version == "2.85" })
@@ -2470,7 +2470,7 @@ class CircuitSimulatorTest {
     assertEquals(SignalValue.NumberVal(77.5), steppedSui.first { it.id == "sui1" }.runtime.inputs["value"])
     val enc = CircuitSaveCodec.encode(SavedCircuitSnapshot(appVersion = CircuitSaveCodec.CURRENT_APP_VERSION, components = steppedSui, wires = emptyList()))
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("3.06", dec.appVersion)
+    assertEquals("3.07", dec.appVersion)
     assertEquals("#10B981", dec.components.first { it.id == "sui1" }.config.screenUiDefaultHex)
     assertEquals(false, dec.components.first { it.id == "btn_hold" }.config.uiPlacerHoldable)
   }
@@ -2579,7 +2579,7 @@ class CircuitSimulatorTest {
         ),
       )
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("3.06", dec.appVersion)
+    assertEquals("3.07", dec.appVersion)
     assertEquals(95f, dec.vehicleParts.first { it.id == "rdr" }.radarVisionDegrees, 0.01f)
     assertEquals(42f, dec.vehicleParts.first { it.id == "hsr" }.radarVisionDegrees, 0.01f)
   }
@@ -2716,7 +2716,7 @@ class CircuitSimulatorTest {
         ),
       )
     val dec = CircuitSaveCodec.decode(enc).getOrThrow()
-    assertEquals("3.06", dec.appVersion)
+    assertEquals("3.07", dec.appVersion)
     val decodedRot = dec.vehicleParts.first { it.id == "rot1" }
     assertEquals(1, decodedRot.buildLayer)
     assertEquals(30f, decodedRot.rotationAngleDeg ?: -1f, 0.01f)
@@ -2876,7 +2876,7 @@ class CircuitSimulatorTest {
           simTimeSec = ionSeaState.seaTimeSec,
         )
     }
-    assertTrue("Underwater Ionex must emit STEAM puffs", ionSeaState.vfxParticles.any { it.kind == com.example.circuit.model.GroundsParticleKind.STEAM })
+    assertTrue("V3.07: Underwater Ionex no longer emits STEAM puffs", ionSeaState.vfxParticles.none { it.kind == com.example.circuit.model.GroundsParticleKind.STEAM })
     assertTrue("Underwater Ionex must emit spaced BUBBLE particles", ionSeaState.vfxParticles.any { it.kind == com.example.circuit.model.GroundsParticleKind.BUBBLE })
     assertTrue("Underwater Ionex must generate calm ocean SeaRipples", ionSeaState.seaRipples.isNotEmpty())
 
@@ -3098,7 +3098,7 @@ class CircuitSimulatorTest {
         "Performance Update Rover",
       )
     val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
-    assertEquals("3.06", decoded.appVersion)
+    assertEquals("3.07", decoded.appVersion)
     val decIon = decoded.vehicleParts.first { it.id == "ionA" }
     assertEquals(120f, decIon.ionexThrustPreset, 0.01f)
     assertEquals(50f, decIon.ionexPowerPreset, 0.01f)
@@ -3272,7 +3272,7 @@ class CircuitSimulatorTest {
         "V2.9 Mechanical",
       )
     val dec28 = CircuitSaveCodec.decode(enc28).getOrThrow()
-    assertEquals("3.06", dec28.appVersion)
+    assertEquals("3.07", dec28.appVersion)
     assertEquals(com.example.circuit.model.VehicleControlMode.PRE_HARDMODE, dec28.controlMode)
     assertEquals(3, dec28.vehiclePulleys.size)
     assertEquals(95f, dec28.vehicleParts.first { it.id == "prp1" }.propellerThrustPreset, 0.01f)
@@ -3284,8 +3284,8 @@ class CircuitSimulatorTest {
 
   @Test
   fun v2_85_models_flywheel_persistence_propeller_spin_and_prismatic_size() {
-    assertEquals("3.06", CircuitSaveCodec.CURRENT_APP_VERSION)
-    assertEquals("3.06", SavedCircuitSnapshot(components = emptyList(), wires = emptyList()).appVersion)
+    assertEquals("3.07", CircuitSaveCodec.CURRENT_APP_VERSION)
+    assertEquals("3.07", SavedCircuitSnapshot(components = emptyList(), wires = emptyList()).appVersion)
 
     // 1. Prismatic Joint strictly uses its own size (no 1.35x overshoot, matches width/height by orientation)
     for (w in listOf(0.5f, 1f, 3f, 4f)) {
@@ -3637,7 +3637,7 @@ class CircuitSimulatorTest {
         controlMode = com.example.circuit.model.VehicleControlMode.PRE_HARDMODE,
       )
     val dec = CircuitSaveCodec.decode(CircuitSaveCodec.encode(saveSnap, "V2.9 Test")).getOrThrow()
-    assertEquals("3.06", dec.appVersion)
+    assertEquals("3.07", dec.appVersion)
     assertEquals(3, dec.vehiclePipes.size)
     assertFalse(dec.vehicleParts.first { it.id == "wn" }.isControllable)
     assertEquals(900f, dec.vehicleParts.first { it.id == "tnt9" }.tntForce, 0.01f)
@@ -3646,7 +3646,7 @@ class CircuitSimulatorTest {
 
   @Test
   fun v2_95_advertisement_settings_and_slides() {
-    assertEquals("3.06", CircuitSaveCodec.CURRENT_APP_VERSION)
+    assertEquals("3.07", CircuitSaveCodec.CURRENT_APP_VERSION)
     assertEquals(7, com.example.circuit.ui.AdvertisementConfig.TOTAL_SLIDES)
     assertEquals(7, com.example.circuit.ui.AdvertisementConfig.READY_SLIDES)
 
@@ -3655,7 +3655,7 @@ class CircuitSimulatorTest {
     assertTrue(state.copy(isAdvertisementOpen = true).isAdvertisementOpen)
 
     val latest = com.example.circuit.data.UpdateLogsRepository.versions.first { it.isPresent }
-    assertEquals("3.06", latest.version)
+    assertEquals("3.07", latest.version)
     assertTrue(com.example.circuit.data.UpdateLogsRepository.versions.any { it.version == "2.95" && it.title == "Advertisement" && !it.isPresent })
   }
 
@@ -4034,7 +4034,7 @@ class CircuitSimulatorTest {
         vehiclePipes = gasPipes,
       )
     val dec35 = CircuitSaveCodec.decode(CircuitSaveCodec.encode(snap35, "V3.05 Test")).getOrThrow()
-    assertEquals("3.06", dec35.appVersion)
+    assertEquals("3.07", dec35.appVersion)
     assertEquals(40f, dec35.vehicleParts.first { it.id == "rv35" }.reliefPsuLimit, 0.01f)
     assertEquals(100f, dec35.vehicleParts.first { it.id == "fr35" }.flowPercent, 0.01f)
     assertEquals(45f, dec35.vehicleParts.first { it.id == "g35" }.governorTargetRpm, 0.01f)
@@ -4187,5 +4187,147 @@ class CircuitSimulatorTest {
     val wh4 = wh2.copy(width = 4f, height = 4f)
     assertEquals(wh2.mass * 2f, wh3.mass, 0.001f)
     assertEquals(wh2.mass * 3f, wh4.mass, 0.001f)
+  }
+
+  @Test
+  fun v3_07_pairingPressureBuffsSmokeAndGunpowder() {
+    // 1. Circuitry pairing checks: Tachometer, Flow Restrictor, RPM Governor, TNT, Gunpowder all expose valid ports
+    assertTrue(com.example.circuit.model.VehiclePartType.TACHOMETER.connectionPorts.any { it.id == "rpm" })
+    assertTrue(com.example.circuit.model.VehiclePartType.FLOW_RESTRICTOR.connectionPorts.any { it.id == "flow" })
+    assertTrue(com.example.circuit.model.VehiclePartType.RPM_GOVERNOR.connectionPorts.any { it.id == "target_rpm" })
+    assertTrue(com.example.circuit.model.VehiclePartType.TNT.connectionPorts.any { it.id == "detonate" })
+    assertTrue(com.example.circuit.model.VehiclePartType.GUNPOWDER.connectionPorts.any { it.id == "ignite" })
+    assertEquals(com.example.circuit.model.VehicleCategory.ARMAMENT, com.example.circuit.model.VehiclePartType.GUNPOWDER.category)
+    assertEquals("Force", com.example.circuit.model.VehiclePartType.GUNPOWDER.subcategory)
+
+    // 2. Hidden liquidic pressure constants (1.5x thick) & pocket stepping
+    assertEquals(1.5f, com.example.circuit.engine.physics.PressureEnclosedSolver.PRESSURE_LIQUID_THICKNESS, 0.001f)
+    val initialPocket =
+      com.example.circuit.model.HiddenPressurePocket(x = 0f, y = 2f, pressurePsu = 200f, radius = 4f)
+    val steppedPockets =
+      com.example.circuit.engine.physics.PressureEnclosedSolver.stepHiddenPressurePockets(listOf(initialPocket), 0.1f)
+    assertEquals(1, steppedPockets.size)
+    assertTrue("Liquidic pressure pocket expands smoothly", steppedPockets.first().radius > initialPocket.radius)
+    assertTrue("Liquidic pressure decays thickly over time", steppedPockets.first().pressurePsu < initialPocket.pressurePsu)
+
+    // 3. TNT vs Gunpowder: Gunpowder deals 0.5x TNT damage at 1x, generates MORE invisible pressure, scales with Compressed (1..5)
+    val tnt = com.example.circuit.model.VehiclePart(id = "tnt37", type = com.example.circuit.model.VehiclePartType.TNT, gridX = 0f, gridY = 0f)
+    val gnp1 = com.example.circuit.model.VehiclePart(id = "gnp1", type = com.example.circuit.model.VehiclePartType.GUNPOWDER, gridX = 0f, gridY = 0f, gunpowderCompressed = 1)
+    val gnp5 = gnp1.copy(id = "gnp5", gunpowderCompressed = 5)
+    val triggerComp =
+      com.example.circuit.model.CircuitComponent(
+        id = "src37",
+        type = com.example.circuit.model.ComponentType.SOURCE_OUTPUT,
+        gridX = 0,
+        gridY = 0,
+        runtime = com.example.circuit.model.ComponentRuntime(outputs = mapOf("out" to com.example.circuit.model.SignalValue.BoolVal(true))),
+      )
+    fun runBlast(explosive: com.example.circuit.model.VehiclePart, portId: String): com.example.circuit.model.GroundsPhysicsState {
+      val target = com.example.circuit.model.VehiclePart(id = "tgt37", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 2.5f, gridY = 0f, durability = 300f)
+      val conn =
+        com.example.circuit.model.VehicleConnection(
+          direction = com.example.circuit.model.VehicleConnectionDirection.LOGICS_TO_VEHICLE,
+          fromComponentId = triggerComp.id,
+          fromPortId = "out",
+          toVehiclePartId = explosive.id,
+          toInputId = portId,
+        )
+      val parts = listOf(explosive, target)
+      val cl = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(parts)
+      return com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+        state = com.example.circuit.model.GroundsPhysicsState(vehicleY = 4f),
+        parts = parts,
+        connections = listOf(conn),
+        components = listOf(triggerComp),
+        dtSec = 0.04f,
+        cachedClusters = cl,
+      )
+    }
+    val tntState = runBlast(tnt, "detonate")
+    val gnp1State = runBlast(gnp1, "ignite")
+    val gnp5State = runBlast(gnp5, "ignite")
+    assertTrue("TNT creates hidden pressure pocket", tntState.hiddenPressurePockets.isNotEmpty())
+    assertTrue("Gunpowder creates MORE pressure than TNT", gnp1State.hiddenPressurePockets.first().pressurePsu > tntState.hiddenPressurePockets.first().pressurePsu)
+    assertTrue("Compressed 5x Gunpowder creates vastly more pressure than 1x", gnp5State.hiddenPressurePockets.first().pressurePsu > gnp1State.hiddenPressurePockets.first().pressurePsu * 4f)
+    assertEquals(tntState.blastEvents.first().power * 0.5f, gnp1State.blastEvents.first().power, 0.5f)
+    assertTrue("Compressed 5x multiplies Gunpowder damage", gnp5State.blastEvents.first().power > gnp1State.blastEvents.first().power * 4f)
+
+    // 4. Weakest weld pops off under crammed hidden pressure and splits vehicle group
+    val weakA = com.example.circuit.model.VehiclePart(id = "wkA", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 0f, gridY = 0f, durability = 20f)
+    val weakB = com.example.circuit.model.VehiclePart(id = "wkB", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 1f, gridY = 0f, durability = 20f)
+    val strongC = com.example.circuit.model.VehiclePart(id = "stC", type = com.example.circuit.model.VehiclePartType.BLOCK_1X1, gridX = 2f, gridY = 0f, durability = 200f)
+    val wWeak = com.example.circuit.model.VehicleWeld(id = "wWeak", partAId = weakA.id, partBId = weakB.id)
+    val wStrong = com.example.circuit.model.VehicleWeld(id = "wStrong", partAId = weakB.id, partBId = strongC.id)
+    val partsW = listOf(weakA, weakB, strongC)
+    val weldsW = listOf(wWeak, wStrong)
+    val clW = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(partsW, weldsW)
+    assertEquals(1, clW.size)
+    val crammedState =
+      com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+        state = com.example.circuit.model.GroundsPhysicsState(
+          vehicleY = 4f,
+          hiddenPressurePockets = listOf(
+            com.example.circuit.model.HiddenPressurePocket(x = 0.5f, y = 4.5f, pressurePsu = 250f, radius = 8f),
+          ),
+        ),
+        parts = partsW,
+        connections = emptyList(),
+        components = emptyList(),
+        dtSec = 0.04f,
+        cachedClusters = clW,
+        welds = weldsW,
+      )
+    assertTrue("Weakest weld pops off under crammed pressure", wWeak.id in crammedState.severedWeldIds)
+    val splitClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(partsW, weldsW, severedWeldIds = crammedState.severedWeldIds)
+    assertEquals("Severed weld splits vehicle into 2 independent groups", 2, splitClusters.size)
+
+    // 5. Ocean Ionex emits NO steam (bubbles/ripples remain); ground Ionex smoke bounces off terrain
+    val ionex = com.example.circuit.model.VehiclePart(id = "ion37", type = com.example.circuit.model.VehiclePartType.IONEX, gridX = 0f, gridY = 0f, ionexThrustPreset = 100f, ionexPowerPreset = 100f)
+    val ionKey = com.example.circuit.model.buildKeybindGroups(listOf(ionex), com.example.circuit.model.VehicleControlMode.EASY).first().groupKey
+    val seaState =
+      com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+        state = com.example.circuit.model.GroundsPhysicsState(vehicleY = -2f),
+        parts = listOf(ionex),
+        connections = emptyList(),
+        components = emptyList(),
+        dtSec = 0.04f,
+        cachedClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(ionex)),
+        layer = com.example.circuit.model.GroundsLayer.SEA,
+        controlMode = com.example.circuit.model.VehicleControlMode.EASY,
+        activeKeybindGroupKeys = setOf(ionKey),
+      )
+    assertTrue("Ocean Ionex must emit zero STEAM particles", seaState.vfxParticles.none { it.kind == com.example.circuit.model.GroundsParticleKind.STEAM })
+    val lowSmoke =
+      com.example.circuit.model.GroundsVfxParticle(
+        kind = com.example.circuit.model.GroundsParticleKind.ION_TRAIL,
+        x = 0f,
+        y = com.example.circuit.engine.physics.GroundsTerrain.terrainHeightAt(0f) + 0.05f,
+        vx = 2f,
+        vy = -8f,
+        ageSec = 0f,
+        maxAgeSec = 1f,
+        radius = 0.3f,
+      )
+    val bounceState =
+      com.example.circuit.engine.GroundsPhysicsEngine.stepVehicle(
+        state = com.example.circuit.model.GroundsPhysicsState(vehicleY = 2f, vfxParticles = listOf(lowSmoke)),
+        parts = listOf(ionex),
+        connections = emptyList(),
+        components = emptyList(),
+        dtSec = 0.04f,
+        cachedClusters = com.example.circuit.engine.GroundsPhysicsEngine.clusterParts(listOf(ionex)),
+        layer = com.example.circuit.model.GroundsLayer.INGROUNDS,
+      )
+    val bounced = bounceState.vfxParticles.first { it.kind == com.example.circuit.model.GroundsParticleKind.ION_TRAIL }
+    assertTrue("Ionex thrust smoke bounces upward off terrain", bounced.vy > 0f)
+    assertTrue("Ionex thrust smoke stays above ground", bounced.y >= com.example.circuit.engine.physics.GroundsTerrain.terrainHeightAt(bounced.x))
+
+    // 6. Save/load round-trip preserves gunpowderCompressed & appVersion 3.07
+    val snap = SavedCircuitSnapshot(components = emptyList(), wires = emptyList(), vehicleParts = listOf(gnp5))
+    val encoded = CircuitSaveCodec.encode(snap, "V307")
+    val decoded = CircuitSaveCodec.decode(encoded).getOrThrow()
+    assertEquals("3.07", decoded.appVersion)
+    assertEquals(5, decoded.vehicleParts.first().gunpowderCompressed)
+    assertEquals(com.example.circuit.model.VehiclePartType.GUNPOWDER, decoded.vehicleParts.first().type)
   }
 }

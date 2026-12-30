@@ -3,6 +3,7 @@ package com.example.circuit.engine.physics
 import com.example.circuit.model.EnclosedSpaceInfo
 import com.example.circuit.model.GasPortRole
 import com.example.circuit.model.GroundsLayer
+import com.example.circuit.model.HiddenPressurePocket
 import com.example.circuit.model.PipeConnection
 import com.example.circuit.model.VehicleControlMode
 import com.example.circuit.model.VehiclePart
@@ -26,6 +27,65 @@ object PressureEnclosedSolver {
   const val AIR_OVERPRESSURE_POP_PSU = 125f
   const val ENCLOSED_AIR_LEAK_FACTOR = 0.08f
   const val BASE_PRESSURE_PSU = 0f
+
+  // V3.07: Hidden liquidic pressure simulation (1.5x thicker than standard fluid)
+  const val PRESSURE_LIQUID_THICKNESS = 1.5f
+  const val PRESSURE_FORCE_PER_PSU = 0.24f
+  const val GUNPOWDER_TNT_DAMAGE_RATIO = 0.5f
+  const val GUNPOWDER_PRESSURE_BONUS = 1.85f
+  const val MAX_PRESSURE_POCKETS = 24
+
+  /**
+   * Advances invisible liquidic pressure pockets with 1.5x viscous spread and slower decay.
+   * Pressure created by Gas (bursts, venting, TNT, Gunpowder) lingers thickly and exerts force.
+   */
+  fun stepHiddenPressurePockets(
+    pockets: List<HiddenPressurePocket>,
+    dtSec: Float,
+  ): MutableList<HiddenPressurePocket> {
+    if (pockets.isEmpty()) return ArrayList(4)
+    val result = ArrayList<HiddenPressurePocket>(min(pockets.size + 4, MAX_PRESSURE_POCKETS))
+    val spreadRate = 2.6f / PRESSURE_LIQUID_THICKNESS
+    val decayRate = 0.72f / PRESSURE_LIQUID_THICKNESS
+    for (p in pockets) {
+      val nextAge = p.ageSec + dtSec
+      if (nextAge >= p.maxAgeSec || p.pressurePsu <= 1.2f) continue
+      val nextPsu = p.pressurePsu * (1f - decayRate * dtSec).coerceIn(0.4f, 0.999f)
+      val nextRadius = (p.radius + spreadRate * dtSec).coerceAtMost(28f)
+      result.add(
+        p.copy(
+          pressurePsu = nextPsu,
+          radius = nextRadius,
+          ageSec = nextAge,
+        ),
+      )
+    }
+    return result
+  }
+
+  /** Appends a hidden pressure pocket while respecting the MAX_PRESSURE_POCKETS cap. */
+  fun addHiddenPressurePocket(
+    pockets: MutableList<HiddenPressurePocket>,
+    pocket: HiddenPressurePocket,
+  ) {
+    if (pocket.pressurePsu <= 1f || pocket.radius <= 0.1f) return
+    if (pockets.size >= MAX_PRESSURE_POCKETS) {
+      // Replace the weakest pocket so big blasts/bursts are never dropped
+      var minIdx = 0
+      var minPsu = pockets[0].pressurePsu
+      for (i in 1 until pockets.size) {
+        if (pockets[i].pressurePsu < minPsu) {
+          minPsu = pockets[i].pressurePsu
+          minIdx = i
+        }
+      }
+      if (pocket.pressurePsu >= minPsu) {
+        pockets[minIdx] = pocket
+      }
+    } else {
+      pockets.add(pocket)
+    }
+  }
 
   data class GasNetworkStepResult(
     val partAirStored: Map<String, Float>,

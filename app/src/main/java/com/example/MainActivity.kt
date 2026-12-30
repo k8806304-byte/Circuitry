@@ -313,6 +313,7 @@ fun CircuitryGameScreen(viewModel: CircuitViewModel = viewModel()) {
           onUpdateTntForce = viewModel::updateSelectedTntForce,
           onUpdateTntRange = viewModel::updateSelectedTntRange,
           onUpdateTntPower = viewModel::updateSelectedTntPower,
+          onUpdateGunpowderCompressed = viewModel::updateSelectedGunpowderCompressed,
           onUpdatePressureMeterTarget = viewModel::updateSelectedPressureMeterTarget,
           onUpdateReliefPsuLimit = viewModel::updateSelectedReliefPsuLimit,
           onUpdateFlowPercent = viewModel::updateSelectedFlowPercent,

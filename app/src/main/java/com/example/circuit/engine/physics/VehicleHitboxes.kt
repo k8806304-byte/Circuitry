@@ -308,6 +308,7 @@ object VehicleHitboxes {
     parts: List<VehiclePart>,
     welds: List<VehicleWeld> = emptyList(),
     detachedSeparatorIds: Set<String> = emptySet(),
+    severedWeldIds: Set<String> = emptySet(),
   ): List<BodyCluster> {
     if (parts.isEmpty()) return emptyList()
     val partById = parts.associateBy { it.id }
@@ -330,11 +331,30 @@ object VehicleHitboxes {
       return false
     }
 
+    val severedPairs =
+      if (severedWeldIds.isEmpty()) emptySet()
+      else {
+        welds.asSequence()
+          .filter { it.id in severedWeldIds }
+          .map { if (it.partAId <= it.partBId) it.partAId to it.partBId else it.partBId to it.partAId }
+          .toSet()
+      }
+
+    fun isSeveredPair(aId: String, bId: String): Boolean {
+      if (severedPairs.isEmpty()) return false
+      val key = if (aId <= bId) aId to bId else bId to aId
+      return key in severedPairs
+    }
+
     val validWelds =
       welds.filter { w ->
         val pa = partById[w.partAId]
         val pb = partById[w.partBId]
-        w.partAId != w.partBId && pa != null && pb != null && !shouldSeverForSeparator(pa, pb)
+        w.id !in severedWeldIds &&
+          w.partAId != w.partBId &&
+          pa != null &&
+          pb != null &&
+          !shouldSeverForSeparator(pa, pb)
       }
 
     // Build adjacency map for Type 2 (Weld tool) — explicit welds only for top-actuated chains
@@ -521,7 +541,8 @@ object VehicleHitboxes {
             bodyAnchors.any { anchor ->
               partsSpatiallyTouch(anchor, cand) &&
                 (!isTopActuatedPart(anchor.type) || !isOnPartTopSide(anchor, cand)) &&
-                !shouldSeverForSeparator(anchor, cand)
+                !shouldSeverForSeparator(anchor, cand) &&
+                !isSeveredPair(anchor.id, cand.id)
             }
           if (touchesBodySideOrBottom) {
             attachedAutoIds.add(cand.id)
@@ -537,7 +558,10 @@ object VehicleHitboxes {
           for (cand in remainingAuto) {
             if (cand.id in attachedAutoIds) continue
             if (touchesAnyTopControlledOrTopFace(cand, groupParts)) continue
-            if (partsSpatiallyTouch(cur, cand) && !shouldSeverForSeparator(cur, cand)) {
+            if (partsSpatiallyTouch(cur, cand) &&
+              !shouldSeverForSeparator(cur, cand) &&
+              !isSeveredPair(cur.id, cand.id)
+            ) {
               attachedAutoIds.add(cand.id)
               localAttachQueue.add(cand)
             }
@@ -632,7 +656,7 @@ object VehicleHitboxes {
         val a = autoParts[i]
         for (j in i + 1 until n) {
           val b = autoParts[j]
-          if (shouldSeverForSeparator(a, b)) continue
+          if (shouldSeverForSeparator(a, b) || isSeveredPair(a.id, b.id)) continue
           if (partsSpatiallyTouch(a, b)) {
             union(i, j)
             autoAdj.getOrPut(a.id) { LinkedHashSet() }.add(b.id)

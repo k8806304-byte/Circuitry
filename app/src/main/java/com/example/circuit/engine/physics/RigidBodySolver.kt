@@ -6,6 +6,7 @@ import com.example.circuit.model.GroundsLayer
 import com.example.circuit.model.GroundsParticleKind
 import com.example.circuit.model.GroundsPhysicsState
 import com.example.circuit.model.GroundsVfxParticle
+import com.example.circuit.model.HiddenPressurePocket
 import com.example.circuit.model.PipeConnection
 import com.example.circuit.model.PulleyConnection
 import com.example.circuit.model.RigidBodyState
@@ -275,6 +276,28 @@ object RigidBodySolver {
     }
   }
 
+  /** Resolves a NUMBER port signal on a vehicle part (null if unwired or non-finite). */
+  fun resolvePartNumberSignal(
+    part: VehiclePart,
+    inputId: String,
+    connections: List<VehicleConnection>,
+    componentsById: Map<String, CircuitComponent>,
+  ): Float? {
+    val conn =
+      connections.lastOrNull {
+        it.direction == VehicleConnectionDirection.LOGICS_TO_VEHICLE &&
+          it.toVehiclePartId == part.id &&
+          it.toInputId == inputId
+      } ?: return null
+    val src = componentsById[conn.fromComponentId]?.runtime?.outputs?.get(conn.fromPortId) ?: return null
+    return when (src) {
+      is com.example.circuit.model.SignalValue.NumberVal ->
+        if (src.value.isNaN() || src.value.isInfinite()) null else src.value.toFloat()
+      is com.example.circuit.model.SignalValue.BoolVal -> if (src.value) 1f else 0f
+      else -> null
+    }
+  }
+
   /** Resolves whether a Separator's `activate` BOOL input is currently triggered. */
   fun resolveSeparatorTriggered(
     separator: VehiclePart,
@@ -411,15 +434,20 @@ object RigidBodySolver {
           if (rawSrcSupply <= 0.1f) continue
 
           val pulleyGear = (fromP.pulleyRadius / toP.pulleyRadius).coerceIn(0.35f, 2.8f)
+          val fromGovTarget =
+            if (fromP.type == VehiclePartType.RPM_GOVERNOR) {
+              (resolvePartNumberSignal(fromP, "target_rpm", connections, componentsById) ?: fromP.governorTargetRpm)
+                .coerceIn(5f, 300f)
+            } else 0f
           val effectiveOutRpm =
             if (fromP.type == VehiclePartType.RPM_GOVERNOR) {
-              min(rawSrcRpm, fromP.governorTargetRpm.coerceIn(5f, 300f))
+              min(rawSrcRpm, fromGovTarget)
             } else {
               rawSrcRpm * pulleyGear
             }
           val effectiveOutSupply =
             if (fromP.type == VehiclePartType.RPM_GOVERNOR) {
-              min(rawSrcSupply, fromP.governorTargetRpm.coerceIn(5f, 300f))
+              min(rawSrcSupply, fromGovTarget)
             } else {
               rawSrcSupply * pulleyGear
             }
@@ -436,15 +464,20 @@ object RigidBodySolver {
           if (toP.type == VehiclePartType.FLYWHEEL) {
             incomingUpstreamForce[toP.id] = max(incomingUpstreamForce[toP.id] ?: 0f, effectiveOutRpm)
           }
+          val toGovTarget =
+            if (toP.type == VehiclePartType.RPM_GOVERNOR) {
+              (resolvePartNumberSignal(toP, "target_rpm", connections, componentsById) ?: toP.governorTargetRpm)
+                .coerceIn(5f, 300f)
+            } else 0f
           val clampedRpm =
             if (toP.type == VehiclePartType.RPM_GOVERNOR) {
-              min(effectiveOutRpm, toP.governorTargetRpm.coerceIn(5f, 300f))
+              min(effectiveOutRpm, toGovTarget)
             } else {
               effectiveOutRpm
             }
           val clampedSupply =
             if (toP.type == VehiclePartType.RPM_GOVERNOR) {
-              min(effectiveOutSupply, toP.governorTargetRpm.coerceIn(5f, 300f))
+              min(effectiveOutSupply, toGovTarget)
             } else {
               effectiveOutSupply
             }
@@ -624,9 +657,32 @@ object RigidBodySolver {
       } else {
         state.triggeredSeparatorIds
       }
+    val nextSeveredWeldIds = HashSet<String>(state.severedWeldIds)
+    val severedPairs =
+      if (nextSeveredWeldIds.isEmpty()) emptySet()
+      else {
+        welds.asSequence()
+          .filter { it.id in nextSeveredWeldIds }
+          .map { if (it.partAId <= it.partBId) it.partAId to it.partBId else it.partBId to it.partAId }
+          .toSet()
+      }
+    fun isSeveredPair(aId: String, bId: String): Boolean {
+      if (severedPairs.isEmpty()) return false
+      val key = if (aId <= bId) aId to bId else bId to aId
+      return key in severedPairs
+    }
+    val activeWelds =
+      if (nextSeveredWeldIds.isEmpty()) welds else welds.filterNot { it.id in nextSeveredWeldIds }
+    val activePulleys =
+      if (severedPairs.isEmpty()) pulleyConnections
+      else pulleyConnections.filterNot { isSeveredPair(it.fromPartId, it.toPartId) }
+    val activePipes =
+      if (severedPairs.isEmpty()) pipeConnections
+      else pipeConnections.filterNot { isSeveredPair(it.fromPartId, it.toPartId) }
+
     val effectiveClusters =
       if (newlyTriggeredSeparators.isNotEmpty()) {
-        VehicleHitboxes.clusterParts(allInputParts, welds, nextTriggeredSeparators)
+        VehicleHitboxes.clusterParts(allInputParts, welds, nextTriggeredSeparators, nextSeveredWeldIds)
       } else {
         clusters
       }
@@ -641,7 +697,7 @@ object RigidBodySolver {
     val rotNet =
       solveRotationalNetwork(
         parts = allInputParts,
-        pulleys = pulleyConnections,
+        pulleys = activePulleys,
         connections = connections,
         componentsById = componentsById,
         controlMode = effectiveMode,
@@ -686,8 +742,9 @@ object RigidBodySolver {
               }
           }
           VehiclePartType.FLOW_RESTRICTOR -> {
-            var curFlow = (nextFlowPercent[part.id] ?: part.flowPercent).coerceIn(0f, 100f)
-            if (part.isControllable && checkKeybinds) {
+            val wireFlow = resolvePartNumberSignal(part, "flow", connections, componentsById)
+            var curFlow = (wireFlow ?: nextFlowPercent[part.id] ?: part.flowPercent).coerceIn(0f, 100f)
+            if (wireFlow == null && part.isControllable && checkKeybinds) {
               val inc = makeKeybindGroupKey(part.type, part.flowIncreaseKeybind) in activeKeybindGroupKeys
               val dec = makeKeybindGroupKey(part.type, part.flowDecreaseKeybind) in activeKeybindGroupKeys
               if (inc) curFlow = (curFlow + 60f * totalDt).coerceIn(0f, 100f)
@@ -755,7 +812,7 @@ object RigidBodySolver {
     val gasRes =
       PressureEnclosedSolver.stepGasAndDepth(
         parts = allInputParts,
-        pipes = pipeConnections,
+        pipes = activePipes,
         layer = layer,
         controlMode = effectiveMode,
         vehicleWorldY = primaryApproxY,
@@ -868,7 +925,7 @@ object RigidBodySolver {
               if (aActive || bActive) {
                 val dir = (if (aActive) 1f else 0f) + (if (bActive) -1f else 0f)
                 val eff = dir * part.propellerThrustPreset.coerceIn(0f, 500f) *
-                  (part.propellerPowerPreset.coerceIn(0f, 100f) / 100f) * rotScale * 1.45f
+                  (part.propellerPowerPreset.coerceIn(0f, 100f) / 100f) * rotScale * 4.35f
                 if (abs(eff) > 0.01f) {
                   propellerCommands[part.id] = eff
                 }
@@ -908,7 +965,7 @@ object RigidBodySolver {
                     else -> 0f
                   }
                 } ?: if (thrustConn != null) 100f else 0f
-              val eff = rawT * (pct / 100f) * rotScale * 1.45f
+              val eff = rawT * (pct / 100f) * rotScale * 4.35f
               if (abs(eff) > 0.01f) {
                 propellerCommands[part.id] = eff
               }
@@ -1190,9 +1247,22 @@ object RigidBodySolver {
           GroundsParticleKind.SPRING_BURST -> p.vy * (1f - 2.0f * totalDt).coerceIn(0f, 1f)
           GroundsParticleKind.AIR_POP -> p.vy + 2.4f * totalDt
         }
-      val nextY = p.y + nextVy * totalDt
+      var nextX = p.x + nextVx * totalDt
+      var nextY = p.y + nextVy * totalDt
+      var finalVx = nextVx
+      var finalVy = nextVy
+      // V3.07: Ionex thrust smoke collides, bounces, and deflects horizontally off the ground
+      if (p.kind == GroundsParticleKind.ION_TRAIL && layer == GroundsLayer.INGROUNDS) {
+        val groundY = GroundsTerrain.terrainHeightAt(nextX)
+        val halfR = p.radius * 0.5f
+        if (nextY - halfR <= groundY) {
+          nextY = groundY + halfR
+          finalVy = abs(nextVy) * 0.38f + 0.35f
+          finalVx = nextVx * 1.18f
+        }
+      }
       if (p.kind == GroundsParticleKind.BUBBLE && layer == GroundsLayer.SEA) {
-        val surfaceAt = GroundsTerrain.seaWaveHeightAt(p.x + nextVx * totalDt, nextTimeSec, activeRipples)
+        val surfaceAt = GroundsTerrain.seaWaveHeightAt(nextX, nextTimeSec, activeRipples)
         if (nextY >= surfaceAt) continue
       }
       val nextRadius =
@@ -1207,10 +1277,10 @@ object RigidBodySolver {
         }
       nextParticles.add(
         p.copy(
-          x = p.x + nextVx * totalDt,
+          x = nextX,
           y = nextY,
-          vx = nextVx,
-          vy = nextVy,
+          vx = finalVx,
+          vy = finalVy,
           ageSec = nextAge,
           radius = nextRadius,
         ),
@@ -1315,18 +1385,38 @@ object RigidBodySolver {
     val nextBlastEvents =
       state.blastEvents.filter { (nextTimeSec - it.birthTimeSec) < 1.25f }.toMutableList()
 
+    val nextPressurePockets =
+      PressureEnclosedSolver.stepHiddenPressurePockets(state.hiddenPressurePockets, totalDt)
+
     // Initialize durability for any newly seen parts
     for (p in allInputParts) {
       if (p.id !in nextDurability) nextDurability[p.id] = p.durability
     }
-    // Overpressure pops from Air Bag / Air Tank
+    // Overpressure pops from Air Bag / Air Tank -> Gas released creates invisible liquidic Pressure
     for (popId in gasRes.poppedPartIds) {
       if (popId !in nextBroken) {
         nextBroken.add(popId)
         nextDurability[popId] = 0f
+        val poppedPart = allInputParts.find { it.id == popId }
         val pos =
           bodies.firstNotNullOfOrNull { b -> b.worldShapes.find { it.part.id == popId }?.center }
         if (pos != null) {
+          val gasQty =
+            (state.partAirStored[popId] ?: gasRes.partAirStored[popId] ?: (poppedPart?.airCapacity ?: 25f) * 0.5f)
+              .coerceAtLeast(10f)
+          val popScale = if (poppedPart?.type == VehiclePartType.AIR_BAG) 1.45f else 1.25f
+          PressureEnclosedSolver.addHiddenPressurePocket(
+            nextPressurePockets,
+            HiddenPressurePocket(
+              x = pos.x,
+              y = pos.y,
+              pressurePsu = gasQty * popScale * PressureEnclosedSolver.PRESSURE_LIQUID_THICKNESS,
+              radius = (3.5f + sqrt(gasQty) * 0.25f).coerceIn(3.5f, 18f),
+              gasSourceQty = gasQty,
+              ageSec = 0f,
+              maxAgeSec = 2.8f,
+            ),
+          )
           for (k in 0 until 6) {
             val ang = (k / 6f) * TWO_PI
             nextParticles.add(
@@ -1344,6 +1434,30 @@ object RigidBodySolver {
           }
         }
       }
+    }
+
+    // Active Gas Output vents create localized invisible Pressure pockets behind nozzles
+    for ((outId, gThrust) in gasRes.gasOutputThrustByPart) {
+      if (gThrust <= 1f) continue
+      val found =
+        bodies.firstNotNullOfOrNull { b -> b.worldShapes.find { it.part.id == outId } } ?: continue
+      val topGrid = VehicleHitboxes.partTopDirectionGridDeg(found.part.effectiveRotationDeg)
+      val cosE = cos(found.effectiveAngleRad)
+      val sinE = sin(found.effectiveAngleRad)
+      val fwdX = topGrid.x * cosE - (-topGrid.y) * sinE
+      val fwdY = topGrid.x * sinE + (-topGrid.y) * cosE
+      PressureEnclosedSolver.addHiddenPressurePocket(
+        nextPressurePockets,
+        HiddenPressurePocket(
+          x = found.center.x - fwdX * (found.part.height * 0.85f),
+          y = found.center.y - fwdY * (found.part.height * 0.85f),
+          pressurePsu = (gThrust * 0.22f * PressureEnclosedSolver.PRESSURE_LIQUID_THICKNESS).coerceIn(6f, 220f),
+          radius = 2.6f,
+          gasSourceQty = gThrust * totalDt,
+          ageSec = 0f,
+          maxAgeSec = 0.45f,
+        ),
+      )
     }
 
     // Pneumatic Piston smooth extension (pushes welded parts to designated height)
@@ -1416,7 +1530,20 @@ object RigidBodySolver {
       }
     }
 
-    // Impact durability wear, hydrostatic crush damage, & TNT detonation check
+    fun localHiddenPressureAt(x: Float, y: Float): Float {
+      if (nextPressurePockets.isEmpty()) return 0f
+      var sum = 0f
+      for (pocket in nextPressurePockets) {
+        val d = hypot(x - pocket.x, y - pocket.y)
+        if (d < pocket.radius) {
+          val falloff = (1f - d / pocket.radius).coerceIn(0f, 1f)
+          sum += pocket.pressurePsu * falloff
+        }
+      }
+      return sum
+    }
+
+    // Impact durability wear, hydrostatic crush damage, & TNT / Gunpowder detonation check
     val tntToDetonate = mutableListOf<Triple<VehiclePart, Vec2f, MutableBody>>()
     for (body in bodies) {
       val dv = hypot(body.vx - body.prevVx, body.vy - body.prevVy)
@@ -1438,11 +1565,21 @@ object RigidBodySolver {
           }
         }
         nextDurability[part.id] = round3(dur)
+        val localPsu =
+          localHiddenPressureAt(ws.center.x, ws.center.y) +
+            if (layer == GroundsLayer.SEA) GroundsTerrain.waterPressurePsuAt(ws.center.y) else 0f
         if (part.type == VehiclePartType.TNT && part.id !in nextExplodedTnt) {
-          val partWaterPsu = if (layer == GroundsLayer.SEA) GroundsTerrain.waterPressurePsuAt(ws.center.y) else 0f
-          val pressureTrigger = partWaterPsu >= part.durability * 1.15f
+          val wireTrigger = resolvePartBoolSignal(part, "detonate", connections, componentsById) == true
+          val pressureTrigger = localPsu >= part.durability * 1.15f
           val forceTrigger = dv >= 14f
-          if (forceTrigger || pressureTrigger || dur <= 0f) {
+          if (wireTrigger || forceTrigger || pressureTrigger || dur <= 0f) {
+            tntToDetonate.add(Triple(part, ws.center, body))
+          }
+        } else if (part.type == VehiclePartType.GUNPOWDER && part.id !in nextExplodedTnt) {
+          val wireTrigger = resolvePartBoolSignal(part, "ignite", connections, componentsById) == true
+          val pressureTrigger = localPsu >= part.durability * 0.9f
+          val forceTrigger = dv >= 11f
+          if (wireTrigger || forceTrigger || pressureTrigger || dur <= 0f) {
             tntToDetonate.add(Triple(part, ws.center, body))
           }
         } else if (dur <= 0f) {
@@ -1451,22 +1588,56 @@ object RigidBodySolver {
       }
     }
 
-    // Execute TNT blasts (Force = fling, Range = radius, Power = durability damage)
-    for ((tnt, center, _) in tntToDetonate) {
-      if (tnt.id in nextExplodedTnt) continue
-      nextExplodedTnt.add(tnt.id)
-      nextBroken.add(tnt.id)
-      nextDurability[tnt.id] = 0f
-      val blastRange = tnt.tntRange.coerceIn(1f, 24f)
-      val blastForce = tnt.tntForce.coerceIn(10f, 800f)
-      val blastPower = tnt.tntPower.coerceIn(10f, 500f)
+    // Execute TNT & Gunpowder blasts (Gunpowder: 0.5x TNT damage, MORE pressure * Compressed 1..5)
+    for ((explosive, center, _) in tntToDetonate) {
+      if (explosive.id in nextExplodedTnt) continue
+      nextExplodedTnt.add(explosive.id)
+      nextBroken.add(explosive.id)
+      nextDurability[explosive.id] = 0f
+      val isGunpowder = explosive.type == VehiclePartType.GUNPOWDER
+      val compressed = if (isGunpowder) explosive.gunpowderCompressed.coerceIn(1, 5) else 1
+      val rawRange = explosive.tntRange.coerceIn(1f, 24f)
+      val rawForce = explosive.tntForce.coerceIn(10f, 3000f)
+      val rawPower = explosive.tntPower.coerceIn(10f, 1000f)
+      val blastRange =
+        if (isGunpowder) (rawRange * (0.85f + compressed * 0.14f)).coerceIn(2f, 24f)
+        else rawRange
+      val blastForce =
+        if (isGunpowder) rawForce * PressureEnclosedSolver.GUNPOWDER_TNT_DAMAGE_RATIO * compressed
+        else rawForce
+      val blastPower =
+        if (isGunpowder) rawPower * PressureEnclosedSolver.GUNPOWDER_TNT_DAMAGE_RATIO * compressed
+        else rawPower
+      val createdPressurePsu =
+        if (isGunpowder) {
+          (rawForce * 0.55f + rawPower * 0.85f) *
+            PressureEnclosedSolver.GUNPOWDER_PRESSURE_BONUS *
+            compressed *
+            PressureEnclosedSolver.PRESSURE_LIQUID_THICKNESS
+        } else {
+          (rawForce * 0.55f + rawPower * 0.85f) * PressureEnclosedSolver.PRESSURE_LIQUID_THICKNESS
+        }
+
+      PressureEnclosedSolver.addHiddenPressurePocket(
+        nextPressurePockets,
+        HiddenPressurePocket(
+          x = center.x,
+          y = center.y,
+          pressurePsu = createdPressurePsu,
+          radius = (blastRange * 1.15f).coerceIn(3f, 26f),
+          gasSourceQty = createdPressurePsu * 0.5f,
+          ageSec = 0f,
+          maxAgeSec = if (isGunpowder) 3.4f else 2.8f,
+        ),
+      )
+
       nextBlastEvents.add(
         TntBlastEvent(
           x = center.x,
           y = center.y,
           range = blastRange,
-          force = blastForce,
-          power = blastPower,
+          force = blastForce.coerceAtMost(3000f),
+          power = blastPower.coerceAtMost(1000f),
           birthTimeSec = nextTimeSec,
         ),
       )
@@ -1478,7 +1649,7 @@ object RigidBodySolver {
           val falloff = (1f - dist / blastRange).coerceIn(0.15f, 1f)
           val nx = if (dist > 0.05f) dx / dist else 0f
           val ny = if (dist > 0.05f) dy / dist else 1f
-          val impulse = blastForce * 0.35f * falloff
+          val impulse = blastForce.coerceAtMost(1500f) * 0.35f * falloff
           other.vx += nx * impulse * other.invMass
           other.vy += ny * impulse * other.invMass
         }
@@ -1508,6 +1679,62 @@ object RigidBodySolver {
             radius = if (k % 2 == 0) 0.7f else 0.24f,
           ),
         )
+      }
+    }
+
+    // V3.07: Pressure creates outward Force on unanchored contents & pops weakest welded joint when crammed
+    if (nextPressurePockets.isNotEmpty()) {
+      for (pocket in nextPressurePockets) {
+        val reachRadius = pocket.radius * 1.35f
+        for (body in bodies) {
+          val dx = body.comX - pocket.x
+          val dy = body.comY - pocket.y
+          val dist = hypot(dx, dy)
+          if (dist <= reachRadius) {
+            val falloff = (1f - dist / reachRadius).coerceIn(0.12f, 1f)
+            val nx = if (dist > 0.08f) dx / dist else 0f
+            val ny = if (dist > 0.08f) dy / dist else 1f
+            val forceMag =
+              pocket.pressurePsu *
+                PressureEnclosedSolver.PRESSURE_FORCE_PER_PSU *
+                PressureEnclosedSolver.PRESSURE_LIQUID_THICKNESS *
+                falloff
+            body.vx += nx * forceMag * totalDt * body.invMass
+            body.vy += ny * forceMag * totalDt * body.invMass
+          }
+        }
+      }
+    }
+
+    // Crammed pressure pops the weakest welded joint (plus disconnects its links on next re-cluster)
+    if (activeWelds.isNotEmpty() && (nextPressurePockets.isNotEmpty() || gasRes.enclosedSpaces.isNotEmpty())) {
+      val shapeCenterById = HashMap<String, Vec2f>(allInputParts.size)
+      for (b in bodies) {
+        for (ws in b.worldShapes) shapeCenterById[ws.part.id] = ws.center
+      }
+      var weakestWeld: VehicleWeld? = null
+      var weakestStrength = Float.MAX_VALUE
+      for (w in activeWelds) {
+        val pa = allInputParts.find { it.id == w.partAId } ?: continue
+        val pb = allInputParts.find { it.id == w.partBId } ?: continue
+        if (pa.id in nextBroken || pb.id in nextBroken) continue
+        val ca = shapeCenterById[pa.id] ?: continue
+        val cb = shapeCenterById[pb.id] ?: continue
+        val midX = (ca.x + cb.x) * 0.5f
+        val midY = (ca.y + cb.y) * 0.5f
+        val enclosedPsu =
+          gasRes.enclosedSpaces
+            .filter { pa.id in it.enclosingPartIds || pb.id in it.enclosingPartIds }
+            .maxOfOrNull { it.pressurePsu } ?: 0f
+        val crammedPsu = localHiddenPressureAt(midX, midY) + enclosedPsu
+        val jointStrength = min(pa.durability, pb.durability) * 1.1f
+        if (crammedPsu > jointStrength && jointStrength < weakestStrength) {
+          weakestStrength = jointStrength
+          weakestWeld = w
+        }
+      }
+      if (weakestWeld != null) {
+        nextSeveredWeldIds.add(weakestWeld.id)
       }
     }
 
@@ -1764,6 +1991,8 @@ object RigidBodySolver {
       ambientWaterPressurePsu = gasRes.ambientWaterPressurePsu,
       lightFactor = gasRes.lightFactor,
       blastEvents = nextBlastEvents,
+      hiddenPressurePockets = nextPressurePockets,
+      severedWeldIds = nextSeveredWeldIds,
       bodies = nextBodyStates,
     )
   }
@@ -2133,26 +2362,12 @@ object RigidBodySolver {
           ),
         )
 
-        // Ocean interaction: evaporated steam + evenly spaced bubbles + ripple
+        // Ocean interaction: evenly spaced bubbles + ripple (V3.07: steam removed underwater)
         if (layer == GroundsLayer.SEA) {
           val waterY = GroundsTerrain.seaWaveHeightAt(nozzleX, timeSec, activeRipples)
           if (nozzleY <= waterY + 0.5f) {
             // Surface disturbance ripple
             addRippleThrottled(nozzleX, (0.14f + 0.12f * thrustScale), minAgeGap = 0.16f, minDist = 0.9f)
-
-            // Evaporated steam puff rising above surface
-            particles.add(
-              GroundsVfxParticle(
-                kind = GroundsParticleKind.STEAM,
-                x = nozzleX + ((timeSec * 31.7f) % 0.4f - 0.2f),
-                y = waterY + 0.18f,
-                vx = -fwdX * 0.9f,
-                vy = 1.6f + 0.7f * thrustScale,
-                ageSec = 0f,
-                maxAgeSec = 0.75f,
-                radius = 0.22f + 0.1f * thrustScale,
-              ),
-            )
 
             // Evenly spaced water bubbles along the submerged trail
             val intervalSec = (0.11f / thrustScale.coerceIn(0.55f, 1.6f)).coerceIn(0.065f, 0.16f)
@@ -2266,7 +2481,7 @@ object RigidBodySolver {
           ionTorque += tq
         } else if (ws.part.type == VehiclePartType.IONEX) {
           val tp = ionexCommands[ws.part.id] ?: continue
-          val effThrust = max(0f, tp.first) * (tp.second.coerceIn(0f, 100f) / 100f) * 3.0f
+          val effThrust = max(0f, tp.first) * (tp.second.coerceIn(0f, 100f) / 100f) * 7.5f
           if (effThrust <= 0.01f) continue
           val topGrid = VehicleHitboxes.partTopDirectionGridDeg(ws.part.effectiveRotationDeg)
           val localFwdX = topGrid.x

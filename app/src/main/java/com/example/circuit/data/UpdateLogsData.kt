@@ -11,9 +11,22 @@ object UpdateLogsRepository {
   val versions: List<UpdateLogVersion> =
     listOf(
       UpdateLogVersion(
+        version = "3.07",
+        title = "Hidden Pressure, Gunpowder, Pairing Fixes & Propulsion Buffs",
+        isPresent = true,
+        highlights =
+          listOf(
+            "Circuitry pairing fixes: Tachometer RPM now links properly in Connections, Flow Restrictor (Flow %), RPM Governor (Target RPM), TNT (Detonate), and Gunpowder (Ignite) all expose wire inputs, and Source Input nodes now enforce locked signal-type checks.",
+            "Hidden liquidic pressure system: gas (Air Bag/Tank bursts, active Gas Output vents, TNT, and Gunpowder) creates 1.5x thicker invisible pressure that pushes unanchored bodies with outward force and pops the weakest welded joint into a separate vehicle group when crammed.",
+            "Propeller & Ionex buffs: Propeller is now 3x stronger with a remodeled thicker base cap, pillar, and center hub cap paired with thin blades; Ionex is now 2.5x stronger.",
+            "Smoke & steam physics: removed underwater Ionex steam in Ocean, and Ionex thrust smoke now collides, bounces, and deflects off the ground.",
+            "New Armaments (Force) part — Gunpowder: deals 0.5x TNT damage, generates far more pressure than TNT when ignited by wire, pressure, or impact, and features a Compressed (1–5) multiplier config.",
+          ),
+      ),
+      UpdateLogVersion(
         version = "3.06",
         title = "Side Welding, Constant Gas Output, RPM Sync & Tank Tracks",
-        isPresent = true,
+        isPresent = false,
         highlights =
           listOf(
             "Welding fix: functional and structural parts touching the sides or bottom of a top-actuated joint host (Servo, Separator, Pneumatic Piston, Revolute, Prismatic) now weld to the vehicle body during run while keeping the must-be-welded top face isolated.",

@@ -926,6 +926,7 @@ private fun telemetrySourceForPortId(portId: String): VehicleTelemetrySource? =
     "heat_target" -> VehicleTelemetrySource.HEAT_TARGET
     "wheel_speed" -> VehicleTelemetrySource.WHEEL_SPEED
     "pressure_psu" -> VehicleTelemetrySource.PRESSURE_PSU
+    "rpm" -> VehicleTelemetrySource.TACHOMETER_RPM
     else -> null
   }
 

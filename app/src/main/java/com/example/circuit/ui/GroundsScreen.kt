@@ -200,9 +200,9 @@ fun GroundsScreen(
   val bgParts = remember(vehicleParts) { vehicleParts.filter { it.buildLayer == 2 } }
   val fgParts = remember(vehicleParts) { vehicleParts.filter { it.buildLayer == 1 } }
   val clusterByBodyId =
-    remember(fgParts, vehicleWelds, groundsState.triggeredSeparatorIds) {
+    remember(fgParts, vehicleWelds, groundsState.triggeredSeparatorIds, groundsState.severedWeldIds) {
       GroundsPhysicsEngine
-        .clusterParts(fgParts, vehicleWelds, groundsState.triggeredSeparatorIds)
+        .clusterParts(fgParts, vehicleWelds, groundsState.triggeredSeparatorIds, groundsState.severedWeldIds)
         .associateBy { it.bodyId }
     }
   val isSea = viewedLayer == GroundsLayer.SEA

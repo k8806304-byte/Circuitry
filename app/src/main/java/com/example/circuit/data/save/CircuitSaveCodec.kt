@@ -22,7 +22,7 @@ import com.example.circuit.model.rgbToHex
 
 object CircuitSaveCodecImpl {
   const val CURRENT_SCHEMA_VERSION = 1
-  const val CURRENT_APP_VERSION = "3.06"
+  const val CURRENT_APP_VERSION = "3.07"
 
   fun encode(snapshot: SavedCircuitSnapshot, slotName: String = "Circuit"): String {
     val sb = StringBuilder(2048)
@@ -122,6 +122,7 @@ object CircuitSaveCodecImpl {
       sb.append("\"tntForce\": ").append(safeJsonNumber(part.tntForce.toDouble())).append(", ")
       sb.append("\"tntRange\": ").append(safeJsonNumber(part.tntRange.toDouble())).append(", ")
       sb.append("\"tntPower\": ").append(safeJsonNumber(part.tntPower.toDouble())).append(", ")
+      sb.append("\"gunpowderCompressed\": ").append(part.gunpowderCompressed.coerceIn(1, 5)).append(", ")
       sb.append("\"pressureMeterTargetId\": ").append(encodeJsonString(part.pressureMeterTargetId)).append(", ")
       sb.append("\"reliefPsuLimit\": ").append(safeJsonNumber(part.reliefPsuLimit.toDouble())).append(", ")
       sb.append("\"flowPercent\": ").append(safeJsonNumber(part.flowPercent.toDouble())).append(", ")
@@ -349,6 +350,7 @@ object CircuitSaveCodecImpl {
           val tntForce = ((map["tntForce"] as? Number)?.toFloat() ?: 180f).coerceIn(10f, 3000f)
           val tntRange = ((map["tntRange"] as? Number)?.toFloat() ?: 6f).coerceIn(1f, 24f)
           val tntPower = ((map["tntPower"] as? Number)?.toFloat() ?: 120f).coerceIn(10f, 1000f)
+          val gunpowderCompressed = ((map["gunpowderCompressed"] as? Number)?.toInt() ?: 1).coerceIn(1, 5)
           val pressureMeterTargetId = (map["pressureMeterTargetId"] as? String).orEmpty()
           val reliefPsuLimit = (map["reliefPsuLimit"] as? Number)?.toFloat() ?: 60f
           val flowPercent = (map["flowPercent"] as? Number)?.toFloat() ?: 50f
@@ -412,6 +414,7 @@ object CircuitSaveCodecImpl {
             tntForce = tntForce,
             tntRange = tntRange,
             tntPower = tntPower,
+            gunpowderCompressed = gunpowderCompressed,
             pressureMeterTargetId = pressureMeterTargetId,
             reliefPsuLimit = reliefPsuLimit,
             flowPercent = flowPercent,

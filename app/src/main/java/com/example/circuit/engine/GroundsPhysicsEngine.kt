@@ -50,7 +50,8 @@ object GroundsPhysicsEngine {
     parts: List<VehiclePart>,
     welds: List<VehicleWeld> = emptyList(),
     detachedSeparatorIds: Set<String> = emptySet(),
-  ): List<BodyCluster> = VehicleHitboxes.clusterParts(parts, welds, detachedSeparatorIds)
+    severedWeldIds: Set<String> = emptySet(),
+  ): List<BodyCluster> = VehicleHitboxes.clusterParts(parts, welds, detachedSeparatorIds, severedWeldIds)
 
   fun computeMassProperties(parts: List<VehiclePart>): BodyMassProperties =
     VehicleHitboxes.computeMassProperties(parts)
